@@ -110,6 +110,17 @@ pub fn elided(ui: &Ui, at: Pos2, label: &str, width: f32) {
 /// A colour field with a few quick samples.
 /// A colour sample that opens a palette: ready colours with one click,
 /// and sliders for an exact choice below.
+/// A place for the small picture of an object in a list.
+pub fn small_picture(ui: &mut Ui, t: Option<&egui::TextureHandle>) {
+    let (r, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
+    ui.painter().rect_filled(r, 4, CARD);
+    if let Some(t) = t {
+        let s = t.resolution_vec2();
+        let fit = egui::Rect::from_center_size(r.center(), s * (24.0 / s.x.max(s.y).max(1.0)));
+        ui.painter().image(t.id(), fit, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+    }
+}
+
 /// Taking a colour from the page: which colour button asked and what was clicked.
 #[derive(Clone, Copy)]
 pub struct Dropper {

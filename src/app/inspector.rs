@@ -654,6 +654,9 @@ impl App {
                 }
             });
         }
+        if n == 1 {
+            self.effect_list(ui, &first);
+        }
         section(ui, "Actions");
         ui.horizontal_wrapped(|ui| {
             if n == 1 && ui.button(tr("Duplicate")).on_hover_text(tr("A copy of the panel with everything in it")).clicked() {
@@ -774,12 +777,7 @@ impl App {
         }
         super::widgets::fold(ui, "Shape", true, |ui| {
         if let Some(s) = self.shape_cards(ui, "") {
-            for id in &ids {
-                if let Some(p) = self.page_mut().panel_mut(*id) {
-                    p.set_shape(geom::shape(s, p.bbox()));
-                    aim::pull_in(p);
-                }
-            }
+            self.give_shape(&ids, s);
         }
         });
         if self.page().kind == PageKind::Print {
@@ -811,6 +809,54 @@ impl App {
         if n == 1 {
             ui.add_space(6.0);
             ui.label(RichText::new(tr("Shift and click selects several panels at once.")).size(12.0).color(MUTED));
+        }
+    }
+
+    /// Every effect and tone of the panel, the top one first.
+    fn effect_list(&mut self, ui: &mut Ui, k: &Panel) {
+        let list: Vec<Object> = k.layers.iter().rev().flat_map(|l| l.objects.iter().rev()).filter(|o| matches!(o.kind, Kind::Tone(_))).cloned().collect();
+        if list.is_empty() && k.sketch.is_none() {
+            return;
+        }
+        section(ui, "Effects in this panel");
+        let (mut open, mut gone) = (None, None);
+        for o in &list {
+            let mini = self.mini(ui.ctx(), o);
+            ui.push_id(o.id, |ui| ui.horizontal(|ui| {
+                let mut seen = o.visible;
+                if super::side::toggle(ui, true, &mut seen, tr("Visible effect"), tr("Hidden effect"))
+                    && let Some(o) = self.page_mut().object_mut(o.id)
+                {
+                    o.visible = seen;
+                }
+                super::widgets::small_picture(ui, mini.as_ref());
+                if ui.add_sized(egui::vec2(120.0, 24.0), egui::Button::new(tr(o.title())).truncate()).on_hover_text(tr("Opens the settings of this effect")).clicked() {
+                    open = Some(o.id);
+                }
+                if ui.add_enabled(!o.locked, egui::Button::new(tr("Delete"))).clicked() {
+                    gone = Some(o.id);
+                }
+            }));
+        }
+        if k.sketch.is_some() {
+            ui.horizontal(|ui| {
+                ui.add_space(24.0 + ui.spacing().item_spacing.x);
+                super::widgets::small_picture(ui, None);
+                ui.add_sized(egui::vec2(120.0, 24.0), egui::Label::new(tr("Drawn by hand")).truncate()).on_hover_text(tr("Its settings are under Look"));
+                if ui.button(tr("Delete")).clicked()
+                    && let Some(p) = self.page_mut().panel_mut(k.id)
+                {
+                    p.sketch = None;
+                }
+            });
+        }
+        if let Some(id) = gone
+            && let Some(p) = self.page_mut().panel_mut(k.id)
+        {
+            p.layers.iter_mut().for_each(|l| l.objects.retain(|o| o.id != id));
+        }
+        if let Some(id) = open {
+            self.select_object(Some(id));
         }
     }
 

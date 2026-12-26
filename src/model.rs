@@ -549,6 +549,13 @@ pub struct Object {
 }
 
 impl Object {
+    /// The name for lists. Older comics call every effect after its kind only.
+    pub fn title(&self) -> &str {
+        match &self.kind {
+            Kind::Tone(t) if ToneKind::ALL.iter().any(|k| k.1 == self.name) => t.title(),
+            _ => &self.name,
+        }
+    }
     pub fn new(name: &str, pos: P, size: P, kind: Kind) -> Self {
         Object {
             loose: String::new(),
@@ -1330,7 +1337,30 @@ pub struct ToneObj {
     pub rays: Rays,
 }
 
+/// Ready tones of dots and lines.
+pub fn tones() -> Vec<(&'static str, ToneObj)> {
+    let dots = |k: ToneKind, from: f32, to: f32| ToneObj { from, to, ..ToneObj::new(k) };
+    vec![
+        ("Light dots", dots(ToneKind::Dots, 0.12, 0.12)),
+        ("Medium dots", dots(ToneKind::Dots, 0.3, 0.3)),
+        ("Dark dots", dots(ToneKind::Dots, 0.55, 0.55)),
+        ("Gradient down", dots(ToneKind::Dots, 0.0, 0.7)),
+        ("Gradient up", dots(ToneKind::Dots, 0.7, 0.0)),
+        ("Hatching", dots(ToneKind::Lines, 0.25, 0.25)),
+        ("Line gradient", dots(ToneKind::Lines, 0.05, 0.6)),
+        ("Crosshatch", dots(ToneKind::Cross, 0.25, 0.25)),
+        ("Grain", ToneObj { pitch: 0.9, ..dots(ToneKind::Grain, 0.18, 0.18) }),
+    ]
+}
+
 impl ToneObj {
+    /// The name of the ready effect it was made from, or of its kind.
+    pub fn title(&self) -> &'static str {
+        let bare = |t: &ToneObj| ToneObj { seed: 0, center: [0.5; 2], area: vec![], ..t.clone() };
+        let me = bare(self);
+        effects().into_iter().chain(tones()).find(|(_, t)| bare(t) == me).map(|x| x.0)
+            .or_else(|| ToneKind::ALL.iter().find(|k| k.0 == self.kind).map(|k| k.1)).unwrap_or("Screentone")
+    }
     /// A printing grid: a tone that may give moiré with another one.
     pub fn is_screen(&self) -> bool {
         matches!(self.kind, ToneKind::Dots | ToneKind::Lines | ToneKind::Cross)
@@ -1555,5 +1585,18 @@ mod tests {
         p.mend();
         let k = &p.pages[0].panels[0];
         assert_eq!((k.layers[0].name.as_str(), k.layers[0].objects[0].name.as_str()), ("Background", "Balloon"));
+    }
+
+    #[test]
+    fn effects_keep_their_own_names() {
+        let mut names = std::collections::HashSet::new();
+        for (name, t) in effects().into_iter().chain(tones()) {
+            let moved = ToneObj { center: [0.2, 0.7], seed: 9, ..t };
+            assert_eq!(moved.title(), name);
+            // An older comic, in which the effect has only the name of its kind.
+            let kind = ToneKind::ALL.iter().find(|k| k.0 == moved.kind).unwrap().1;
+            assert_eq!(Object::new(kind, [0.0; 2], [1.0; 2], Kind::Tone(moved)).title(), name);
+            assert!(names.insert(name), "{name}");
+        }
     }
 }

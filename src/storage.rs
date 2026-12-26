@@ -166,6 +166,23 @@ pub fn write_sources_off(off: &[crate::online::Source]) -> Result<()> {
     Ok(std::fs::write(d.join("sources-off.txt"), s)?)
 }
 
+/// Whether the panels around a changed one adapt to it.
+pub fn read_follow() -> bool {
+    !data_dir().is_some_and(|d| d.join("neighbours-stay.txt").exists())
+}
+
+pub fn write_follow(on: bool) -> Result<()> {
+    let d = data_dir().context(tr("No data folder"))?;
+    std::fs::create_dir_all(&d)?;
+    let f = d.join("neighbours-stay.txt");
+    if on && f.exists() {
+        std::fs::remove_file(f)?;
+    } else if !on {
+        std::fs::write(f, "")?;
+    }
+    Ok(())
+}
+
 /// The export settings used last, kept for the next run.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct SavedExport {

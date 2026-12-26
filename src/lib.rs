@@ -9,6 +9,7 @@ pub mod convert;
 pub mod curve;
 pub mod demo;
 pub mod export;
+pub mod fit;
 pub mod geom;
 pub mod i18n;
 pub mod lang;

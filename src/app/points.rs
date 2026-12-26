@@ -153,7 +153,7 @@ impl App {
             return false;
         }
         let page = self.page();
-        let mut all = if linked { curve::follow(orig, i, old, new, |n| geom::gutter_for(page, n)) } else { vec![] };
+        let mut all = if linked && self.follow { curve::follow(orig, i, old, new, |n| geom::gutter_for(page, n)) } else { vec![] };
         all.push((i, new.to_vec()));
         let mut next = orig.to_vec();
         for (j, v) in all {

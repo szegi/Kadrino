@@ -567,7 +567,7 @@ impl App {
             if let Some(e) = self.hit_edge(m, s) {
                 let page = self.page();
                 let normal = geom::edge_normal(&page.panels[e.0].corners(), e.1);
-                let group = if shift { vec![(e, true)] } else { geom::linked_edges(page, e) };
+                let group = if shift || !self.follow { vec![(e, true)] } else { geom::linked_edges(page, e) };
                 let d = Drag::Edge { group, orig: page.panels.clone(), start: p, normal };
                 self.panels = vec![self.page().panels[e.0].id];
                 return Some(d);
@@ -1129,7 +1129,7 @@ impl App {
         if self.layout_mode() && self.tool == PanelTool::Edit {
             let group = match (&self.drag, resp.hover_pos()) {
                 (Some(Drag::Edge { group, .. }), _) => group.clone(),
-                (None, Some(s)) if self.hit_vertex(m, s).is_none() => self.hit_edge(m, s).map(|e| geom::linked_edges(self.page(), e)).unwrap_or_default(),
+                (None, Some(s)) if self.hit_vertex(m, s).is_none() => self.hit_edge(m, s).map(|e| if self.follow { geom::linked_edges(self.page(), e) } else { vec![(e, true)] }).unwrap_or_default(),
                 _ => vec![],
             };
             for ((pi, ei), _) in group {

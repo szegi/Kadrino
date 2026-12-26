@@ -260,6 +260,10 @@ pub struct App {
     nudged: f64,
     /// The page before trying layouts and right after the last one.
     tried: Option<(Page, Page)>,
+    /// Outlines of the panels before the first of the shapes tried in a row, and after the last one.
+    shape_tried: Option<[Vec<(u64, Vec<crate::curve::Node>)>; 2]>,
+    /// Neighbouring panels adapt when one changes.
+    pub follow: bool,
     /// The shape of the knife and of a new panel.
     pub cut: geom::Cut,
     pub new_shape: &'static str,
@@ -413,6 +417,8 @@ impl App {
             stack_bg: false,
             nudged: -9.0,
             tried: None,
+            shape_tried: None,
+            follow: storage::read_follow(),
             cut: geom::Cut::Straight,
             new_shape: geom::SHAPES[0],
             view: View { center: [105.0, 148.0], zoom: 2.0, fit: true, rect: egui::Rect::ZERO, fitted: true },
@@ -1239,7 +1245,7 @@ impl App {
 
     pub fn add_tone(&mut self, t: ToneObj, at: Option<P>) {
         let panel = self.target(at);
-        let name = ToneKind::ALL.iter().find(|k| k.0 == t.kind).map_or("Screentone", |k| k.1);
+        let name = t.title();
         if panel.is_none() && self.page().panels.is_empty() {
             // Without panels the effect covers the page, right above the background.
             let r = self.page().bleed_rect();
@@ -1306,6 +1312,40 @@ impl App {
         // The first panel already waits for a background and characters.
         self.panels = crate::convert::reading_order(&self.page().panels, rtl).first().map(|&i| self.page().panels[i].id).into_iter().collect();
         self.tried = Some((base, self.page().clone()));
+    }
+
+    /// A ready shape for the panels; the neighbours take the room that is left.
+    pub fn give_shape(&mut self, ids: &[u64], name: &str) {
+        // The next shape is tried on the outlines from before the first one, so the neighbours come back.
+        let lines = |p: &Page| p.panels.iter().map(|k| (k.id, k.nodes())).collect::<Vec<_>>();
+        let now = lines(self.page());
+        let base = match self.shape_tried.take() {
+            Some([base, last]) if last == now => base,
+            _ => now.clone(),
+        };
+        let follow = self.follow;
+        let page = self.page_mut();
+        for (k, ((_, v), (_, old))) in page.panels.iter_mut().zip(now.iter().zip(&base)) {
+            if v != old {
+                *k = canvas::reflow(k, old);
+            }
+        }
+        for id in ids {
+            let Some(was) = page.panel(*id).map(|k| k.bbox()) else { continue };
+            let new = crate::geom::shape(name, was);
+            let near = if follow { crate::fit::around(page, *id, was, &new, ids) } else { vec![] };
+            if let Some(k) = page.panel_mut(*id) {
+                k.set_shape(new);
+                aim::pull_in(k);
+            }
+            for (q, v) in near {
+                if let Some(k) = page.panel_mut(q) {
+                    *k = canvas::reflow(k, &v);
+                    aim::pull_in(k);
+                }
+            }
+        }
+        self.shape_tried = Some([base, lines(self.page())]);
     }
 
     pub fn add_script(&mut self, i: usize, at: Option<P>) {

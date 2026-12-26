@@ -114,6 +114,12 @@ impl App {
             PanelTool::Add => tr("Choose a shape and draw the place for the panel on the page."),
         };
         ui.collapsing(tr("How it works"), |ui| ui.label(RichText::new(hint).size(12.0).color(MUTED)));
+        if matches!(self.tool, PanelTool::Edit | PanelTool::Points)
+            && ui.checkbox(&mut self.follow, tr("Neighbours adapt")).on_hover_text(tr("When you move an edge, bend it or choose a shape, the panels around fill the room and keep the gutter. Shift turns this off for one move.")).changed()
+            && let Err(e) = crate::storage::write_follow(self.follow)
+        {
+            self.fail(format!("{e:#}"));
+        }
         if self.tool == PanelTool::Points {
             self.points_box(ui);
         }
@@ -572,18 +578,7 @@ impl App {
 
     fn tones_tab(&mut self, ui: &mut Ui) {
         title(ui, "Effects and tones", tr("Click to add to the selected panel, or drag onto the page. They stay sharp in print."));
-        let dots = |k: ToneKind, f: f32, t: f32| ToneObj { from: f, to: t, ..ToneObj::new(k) };
-        let all: Vec<(&str, ToneObj)> = vec![
-            (tr("Light dots"), dots(ToneKind::Dots, 0.12, 0.12)),
-            (tr("Medium dots"), dots(ToneKind::Dots, 0.3, 0.3)),
-            (tr("Dark dots"), dots(ToneKind::Dots, 0.55, 0.55)),
-            (tr("Gradient down"), dots(ToneKind::Dots, 0.0, 0.7)),
-            (tr("Gradient up"), dots(ToneKind::Dots, 0.7, 0.0)),
-            (tr("Hatching"), dots(ToneKind::Lines, 0.25, 0.25)),
-            (tr("Line gradient"), dots(ToneKind::Lines, 0.05, 0.6)),
-            (tr("Crosshatch"), dots(ToneKind::Cross, 0.25, 0.25)),
-            (tr("Grain"), ToneObj { pitch: 0.9, ..dots(ToneKind::Grain, 0.18, 0.18) }),
-        ];
+        let all = crate::model::tones();
         section(ui, "Special effects");
         let fx = effects();
         self.cards(ui, 84.0, 98.0, fx.len(), |s, ui, i, size| {
@@ -997,17 +992,11 @@ impl App {
                 if toggle(ui, false, &mut free, tr("Unlocked object"), tr("Locked")) {
                     o.locked = !free;
                 }
-                let (r, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
-                ui.painter().rect_filled(r, 4, CARD);
-                if let Some(t) = minis.get(&o.id) {
-                    let s = t.resolution_vec2();
-                    let fit = egui::Rect::from_center_size(r.center(), s * (24.0 / s.x.max(s.y).max(1.0)));
-                    ui.painter().image(t.id(), fit, egui::Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-                }
+                super::widgets::small_picture(ui, minis.get(&o.id));
                 let name: String = match &o.kind {
                     Kind::Bubble(b) => b.text.text.clone(),
                     Kind::Text(t) => t.text.text.clone(),
-                    _ => tr(&o.name).into(),
+                    _ => tr(o.title()).into(),
                 };
                 // The selected row also has two arrows.
                 let room = ui.available_width() - 18.0 - if object == Some(o.id) { 66.0 } else { 0.0 };
@@ -1114,7 +1103,7 @@ fn layout_card(ui: &mut Ui, size: egui::Vec2, sheet_of: &Page, panels: &[Panel],
     resp
 }
 
-fn toggle(ui: &mut Ui, eye: bool, v: &mut bool, on: &str, off: &str) -> bool {
+pub(super) fn toggle(ui: &mut Ui, eye: bool, v: &mut bool, on: &str, off: &str) -> bool {
     let g = match (eye, *v) {
         (true, true) => Glyph::Eye,
         (true, false) => Glyph::EyeOff,
