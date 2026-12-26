@@ -1643,7 +1643,7 @@ impl App {
         let mut done = false;
         area.show(ui.ctx(), |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
-                let e = ui.add(egui::TextEdit::multiline(&mut text.text).desired_width(w).desired_rows(2).font(FontId::proportional(16.0)));
+                let e = ui.add(egui::TextEdit::multiline(&mut text.text).align(Align2::LEFT_TOP).desired_width(w).desired_rows(2).font(FontId::proportional(16.0)));
                 if !e.has_focus() && !e.lost_focus() {
                     e.request_focus();
                     if std::mem::take(&mut self.fresh_text) || i18n::is(&text.text, "Type text") {

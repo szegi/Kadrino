@@ -1,21 +1,21 @@
-wait 60
+wait 40
 key ctrl N
 wait 40
-click 566 278
+click 766 395
 wait 50
-click 39 98
+key K
 wait 30
 film target/film/03-bend
 wait 15
-click 178 130
-wait 15
-click 560 250
-wait 15
-drag 697 250 760 230
+click 428 380
+wait 20
+click 855 500
 wait 30
-drag 570 435 570 480
+drag 736 441 780 420
+wait 30
+drag 855 545 855 590
 wait 40
-wait 50
+wait 60
 cut
 wait 30
 quit

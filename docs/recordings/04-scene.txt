@@ -1,27 +1,31 @@
-wait 60
+wait 40
 key ctrl N
 wait 40
-click 328 94
+click 330 196
 wait 40
-click 39 330
-wait 20
+key K
+wait 30
 film target/film/04-scene
 wait 15
-click 297 380
-wait 25
-click 39 272
-wait 15
-click 129 253
-wait 25
-click 39 155
-wait 15
-click 297 273
-wait 15
+click 736 600
+wait 40
+click 627 434
+wait 40
+click 155 424
+wait 35
+key C
+wait 30
+click 254 237
+wait 35
+key B
+wait 30
+click 155 131
+wait 20
 text Not tonight!
 wait 15
 key ctrl Enter
 wait 30
-wait 50
+wait 60
 cut
 wait 30
 quit

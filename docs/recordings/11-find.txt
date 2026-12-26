@@ -1,0 +1,27 @@
+wait 40
+key ctrl N
+wait 40
+click 566 395
+wait 50
+film target/film/11-find
+wait 10
+key ctrl K
+wait 15
+text dark
+wait 25
+key Enter
+wait 35
+key ctrl K
+wait 10
+text export
+wait 20
+key Enter
+wait 45
+click 855 235
+wait 30
+click 660 305
+wait 40
+wait 60
+cut
+wait 30
+quit

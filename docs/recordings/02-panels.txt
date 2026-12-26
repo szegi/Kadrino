@@ -1,27 +1,27 @@
-wait 60
+wait 40
 key ctrl N
 wait 40
-click 328 94
+click 330 196
 wait 40
-click 39 98
+key K
 wait 30
 film target/film/02-panels
 wait 15
-click 129 473
+click 129 361
+wait 30
+click 428 432
 wait 25
-click 129 603
+drag 640 320 860 200
 wait 25
-click 234 130
+drag 736 450 736 590
+wait 25
+click 428 325
 wait 15
-drag 560 330 850 200
-wait 25
-drag 700 420 700 580
-wait 25
-click 143 130
-wait 10
-click 520 700
-wait 20
-wait 50
+click 600 710
+wait 30
+click 1300 222
+wait 30
+wait 60
 cut
 wait 30
 quit

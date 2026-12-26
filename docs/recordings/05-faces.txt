@@ -1,13 +1,13 @@
-wait 60
+wait 40
 key ctrl N
 wait 40
-click 545 168
+click 556 284
 wait 30
-click 366 278
+click 365 300
 wait 50
 film target/film/05-faces
 wait 15
-double 690 480
+double 736 520
 wait 40
 key ArrowRight
 wait 20
@@ -25,7 +25,7 @@ key 1
 wait 30
 key 2
 wait 30
-wait 50
+wait 60
 cut
 wait 30
 quit

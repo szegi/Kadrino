@@ -1,22 +1,22 @@
-wait 60
+wait 40
 key ctrl N
 wait 40
-click 566 278
+click 566 395
 wait 50
 film target/film/09-action-bar
 wait 10
-click 610 620
+click 640 650
+wait 35
+click 621 801
 wait 25
-click 649 802
-wait 25
-drag 640 640 530 660
+drag 640 650 560 670
 wait 25
 key H
 wait 25
 key Delete
 wait 35
-click 764 789
-wait 30
+click 940 786
+wait 40
 wait 60
 cut
 wait 30

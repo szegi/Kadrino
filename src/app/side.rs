@@ -968,7 +968,7 @@ impl App {
         if self.script_edit {
             let hint = tr("PANEL 1\nNARRATOR: The city never sleeps.\nANNA (whispers): Do you hear that?\nMARK (shouts): Run!\nSFX: BOOM!");
             let old = self.project.script.clone();
-            if ui.add(egui::TextEdit::multiline(&mut self.project.script).hint_text(hint).desired_rows(20).desired_width(f32::INFINITY)).changed() {
+            if ui.add(egui::TextEdit::multiline(&mut self.project.script).align(egui::Align2::LEFT_TOP).hint_text(hint).desired_rows(20).desired_width(f32::INFINITY)).changed() {
                 self.script_changed(&old);
             }
             if !self.project.script.trim().is_empty() && ui.add(super::widgets::main_button("Spread over this page’s panels")).on_hover_text(tr("Places all the balloons at once, panel by panel")).clicked() {

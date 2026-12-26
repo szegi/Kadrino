@@ -1206,7 +1206,7 @@ fn spots(ui: &mut Ui, o: &mut Object) {
 }
 
 fn text_box(ui: &mut Ui, t: &mut TextStyle, focus: &mut bool) -> bool {
-    let e = ui.add(egui::TextEdit::multiline(&mut t.text).desired_rows(3).desired_width(f32::INFINITY));
+    let e = ui.add(egui::TextEdit::multiline(&mut t.text).align(egui::Align2::LEFT_TOP).desired_rows(3).desired_width(f32::INFINITY));
     // Asked before the store opens: both take the same lock.
     let on = e.has_focus();
     ui.data_mut(|d| d.insert_temp(egui::Id::unique("writing"), on));

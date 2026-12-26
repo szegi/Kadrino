@@ -1,58 +1,33 @@
-wait 60
+wait 40
 key ctrl N
 wait 40
-click 328 94
+click 566 395
 wait 50
-click 39 98
-wait 20
-click 225 603
+click 565 136
 wait 25
-click 39 330
-wait 20
-click 560 220
-wait 8
-click 297 500
+key Delete
 wait 15
-click 820 220
-wait 8
-click 297 500
+click 779 131
+wait 25
+key Delete
 wait 15
-click 560 600
-wait 8
-click 153 500
+click 637 472
+wait 25
+key Delete
 wait 15
-click 820 600
-wait 8
-click 153 500
+click 802 468
+wait 25
+key Delete
 wait 15
-click 39 272
-wait 15
-click 560 220
-wait 8
-click 129 253
-wait 15
-click 820 220
-wait 8
-click 225 253
-wait 15
-click 560 600
-wait 8
-click 129 253
-wait 15
-click 820 600
-wait 8
-click 225 253
-wait 15
-key Escape
-click 39 560
-wait 20
+key S
+wait 30
 film target/film/08-script
 wait 10
-click 200 300
+click 250 300
 text PANEL 1\nANNA: Where is my sandwich?\nPANEL 2\nMARK: No idea!\nPANEL 3\nANNA (whispers): Someone ate it.\nPANEL 4\nMARK (thinks): It was great.
 wait 15
-click 200 494
-wait 60
+click 192 495
+wait 70
 wait 60
 cut
 wait 30

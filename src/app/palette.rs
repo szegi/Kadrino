@@ -124,7 +124,7 @@ impl App {
                 return;
             }
             pal.at = (pal.at.min(n - 1) + n + down as usize - (up as usize)) % n;
-            egui::ScrollArea::vertical().max_height(360.0).auto_shrink([false, true]).show(ui, |ui| {
+            egui::ScrollArea::vertical().max_height(360.0).min_scrolled_height((n as f32 * 34.0).min(360.0)).auto_shrink([false, true]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for (i, (name, _, key, what)) in list.iter().enumerate() {
                     let r = row(ui, name, key, i == pal.at);

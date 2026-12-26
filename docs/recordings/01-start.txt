@@ -1,23 +1,23 @@
-wait 60
+wait 40
 key ctrl N
 wait 40
-click 328 94
+click 330 196
 wait 40
 film target/film/01-start
 wait 10
 key ctrl N
 wait 40
-move 366 278
+move 366 395
 wait 10
-move 766 278
+move 766 395
 wait 15
-click 545 168
+click 556 284
 wait 30
-move 566 486
+move 766 300
 wait 15
-click 566 278
-wait 30
-double 696 190
+click 565 300
+wait 40
+double 736 235
 wait 15
 key ctrl A
 text When the plan was perfect
@@ -25,7 +25,7 @@ wait 10
 key ctrl Enter
 wait 20
 key Escape
-wait 50
+wait 60
 cut
 wait 30
 quit
