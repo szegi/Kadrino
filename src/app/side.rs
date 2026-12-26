@@ -151,18 +151,20 @@ impl App {
         ui.horizontal(|ui| {
             let w = ((ui.available_width() - 12.0) / 2.0).clamp(90.0, 190.0);
             let now = tf("Mood: {}", &[&self.mood.map_or(tr("any"), tr)]);
-            theme::combo("mood").width(w).height(420.0).truncate().selected_text(now).show_ui(ui, |ui| {
+            // A long name is cut to its half of the row.
+            let half = vec2(w, ui.spacing().interact_size.y);
+            ui.allocate_ui(half, |ui| theme::combo("mood").width(w).height(420.0).truncate().selected_text(now).show_ui(ui, |ui| {
                 ui.selectable_value(&mut self.mood, None, tr("Any mood"));
                 for m in layouts::MOODS {
                     ui.selectable_value(&mut self.mood, Some(m), tr(m));
                 }
-            });
+            }));
             let name = |n: usize| match n { 0 => tr("any").to_string(), 7 => "7+".into(), n => n.to_string() };
-            theme::combo("how-many").width(w).height(420.0).truncate().selected_text(tf("Panels: {}", &[&name(self.how_many)])).show_ui(ui, |ui| {
+            ui.allocate_ui(half, |ui| theme::combo("how-many").width(w).height(420.0).truncate().selected_text(tf("Panels: {}", &[&name(self.how_many)])).show_ui(ui, |ui| {
                 for n in 0..=7 {
                     ui.selectable_value(&mut self.how_many, n, if n == 0 { tr("Any number").into() } else { name(n) });
                 }
-            });
+            }));
         });
         let fits = |i: usize| self.how_many == 0 || layouts::counts()[i].min(7) == self.how_many;
         let mut list: Vec<usize> = (0..layouts::TEMPLATES.len()).filter(|&i| fits(i) && layouts::TEMPLATES[i].matches(self.mood, &self.search)).collect();
@@ -273,7 +275,7 @@ impl App {
         self.cards(ui, 120.0, 100.0, BubbleShape::ALL.len(), |s, ui, i, size| {
             let (shape, name) = BubbleShape::ALL[i];
             let t = s.thumb(ui.ctx(), &format!("balloon{i}"), || {
-                let mut b = BubbleObj::new(shape, "Hey!");
+                let mut b = BubbleObj::new(shape, tr("Hey!"));
                 b.text.size_pt = 17.0;
                 let sz = [34.0, 17.0];
                 b.auto_size = false;
@@ -677,15 +679,19 @@ impl App {
         }
         let ctx = ui.ctx().clone();
         let mut go = false;
-        ui.horizontal(|ui| {
-            let w = ui.available_width() - 74.0;
-            let e = ui.add(egui::TextEdit::singleline(&mut self.online.query.text).hint_text(tr("E.g. dragon, city, explosion")).desired_width(w));
-            go |= e.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        // The buttons take their room first; a row wider than the panel would push its edge at every visit.
+        let row = vec2(ui.available_width(), ui.spacing().interact_size.y);
+        ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
             go |= ui.button(tr("Search")).clicked();
+            let e = ui.add(egui::TextEdit::singleline(&mut self.online.query.text).hint_text(tr("E.g. dragon, city, explosion")).desired_width(ui.available_width() - 2.0));
+            go |= e.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
         });
         let mut picked = false;
-        ui.horizontal(|ui| {
-            let list = theme::combo("source").width(ui.available_width() - 90.0).height(360.0).truncate().selected_text(tr(self.online.query.source.about().name));
+        ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button(tr("Sources…")).on_hover_text(tr("Turn sources on and off")).clicked() {
+                self.online.shown = OnlineView::Sources;
+            }
+            let list = theme::combo("source").width(ui.available_width() - 2.0).height(360.0).truncate().selected_text(tr(self.online.query.source.about().name));
             super::widgets::combo_list(ui, list, on.len(), |ui, find| {
                 for a in on.iter().filter(|a| super::widgets::found(tr(a.name), find)) {
                     if ui.selectable_value(&mut self.online.query.source, a.source, format!("{}  ·  {}", tr(a.name), a.license)).clicked() {
@@ -694,9 +700,6 @@ impl App {
                     }
                 }
             });
-            if ui.button(tr("Sources…")).on_hover_text(tr("Turn sources on and off")).clicked() {
-                self.online.shown = OnlineView::Sources;
-            }
         });
         go |= picked;
         switched |= picked;
@@ -828,7 +831,7 @@ impl App {
             section(ui, head);
             for a in list {
                 let mut on = !self.online.off.contains(&a.source);
-                if super::widgets::tick(ui, &mut on, RichText::new(tr(a.name)).strong()).changed() {
+                if super::widgets::tick(ui, &mut on, tr(a.name)).changed() {
                     self.online.off.retain(|s| *s != a.source);
                     if !on {
                         self.online.off.push(a.source);

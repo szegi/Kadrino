@@ -1505,7 +1505,8 @@ impl App {
                             self.regroup();
                         }
                     }
-                    if ui.button(tr("Duplicate")).on_hover_text("Ctrl+D").clicked() {
+                    // In a narrow place it stays under More.
+                    if inside.width() > 470.0 && ui.button(tr("Duplicate")).on_hover_text("Ctrl+D").clicked() {
                         self.duplicate_all(&all, 5.0);
                     }
                     ui.menu_button(tr("More"), |ui| self.menu_items(ui)).response.on_hover_text(tr("The same menu as under the right mouse button"));

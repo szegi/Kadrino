@@ -30,6 +30,24 @@ const COMMANDS: &[(&str, &str, &str, Act)] = &[
     ("Redo", "forward", "Ctrl+Y", |a, _| a.step_history(false)),
     ("Page settings", "format size colour margin numbers manga", "", |a, _| a.show_page()),
     ("Add page", "new", "", |a, _| a.add_page()),
+    ("Add page without panels", "empty cover", "", |a, _| a.add_bare_page()),
+    ("Add Webtoon strip", "new page scroll", "", |a, _| a.add_strip()),
+    ("Move page earlier", "order", "", |a, _| a.shift_page(false)),
+    ("Move page later", "order", "", |a, _| a.shift_page(true)),
+    ("Delete page", "remove", "", |a, _| a.delete_page()),
+    ("Delete what is selected", "remove object panel", "Delete", |a, _| {
+        if a.object.is_none() && a.panels.is_empty() {
+            return a.say("Nothing is selected");
+        }
+        a.delete_selection();
+    }),
+    ("Duplicate what is selected", "copy object panel", "Ctrl+D", |a, _| {
+        let all = a.picked_objects();
+        if all.is_empty() {
+            return a.say("Nothing is selected");
+        }
+        a.duplicate_all(&all, 5.0);
+    }),
     ("Add spread", "two pages wide", "", |a, _| a.add_spread()),
     ("Duplicate page", "copy", "", |a, _| a.duplicate_page()),
     ("Duplicate as worksheet", "school empty balloons", "", |a, _| a.worksheet()),
@@ -40,6 +58,11 @@ const COMMANDS: &[(&str, &str, &str, Act)] = &[
         a.view.fit |= a.view.fitted;
     }),
     ("Guides", "lines margin", "", |a, _| a.guides = !a.guides),
+    ("Snapping", "guides align edges", "", |a, _| a.snap = !a.snap),
+    ("Larger text and buttons", "size zoom interface", "", |_, c| c.set_zoom_factor(((c.zoom_factor() + 0.1) * 10.0).round() / 10.0)),
+    ("Smaller text and buttons", "size zoom interface", "", |_, c| c.set_zoom_factor(((c.zoom_factor() - 0.1) * 10.0).round() / 10.0)),
+    ("Language: English", "translation", "", |a, _| a.set_language(i18n::Lang::English)),
+    ("Language: Polish", "translation", "", |a, _| a.set_language(i18n::Lang::Polish)),
     ("Shades of grey", "colour black white", "G", |a, _| {
         a.grey = !a.grey;
         a.drawn = None;
@@ -86,6 +109,7 @@ const COMMANDS: &[(&str, &str, &str, Act)] = &[
         a.online.shown = OnlineView::Sources;
     }),
     ("Save the licence list…", "credits authors", "", |a, _| a.save_licenses()),
+    ("Quit", "close exit end", "", |_, c| c.send_viewport_cmd(egui::ViewportCommand::Close)),
     ("Help", "keys shortcuts", "", |a, _| a.show_help = true),
 ];
 
@@ -137,6 +161,10 @@ impl App {
                 }
             });
         });
+        if pick.is_some() {
+            // The command works on the page, so nothing may cover it.
+            self.close_windows();
+        }
         match pick {
             Some(n @ 2000..) => self.go_to(n - 2000),
             Some(n @ 1000..) => self.open_tab(Tab::ALL[n - 1000].0),

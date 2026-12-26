@@ -66,17 +66,13 @@ impl App {
                         self.add_page();
                     }
                     if ui.button(tr("Add page without panels")).on_hover_text(tr("An empty page for a cover or one big picture")).clicked() {
-                        self.add_page();
-                        self.page_mut().panels.clear();
+                        self.add_bare_page();
                     }
                     if ui.button(tr("Add spread")).on_hover_text(tr("One wide canvas for two facing pages")).clicked() {
                         self.add_spread();
                     }
                     if ui.button(tr("Add Webtoon strip")).clicked() {
-                        let mut p = Page::webtoon("Webtoon", 400.0);
-                        p.panels.push(Panel::new(crate::model::Rect::new(4.0, 12.0, 96.0, 90.0).poly()));
-                        self.project.pages.push(p);
-                        self.go_to(self.project.pages.len() - 1);
+                        self.add_strip();
                     }
                     if ui.button(tr("Duplicate page")).clicked() {
                         self.duplicate_page();
@@ -84,19 +80,15 @@ impl App {
                     if ui.button(tr("Duplicate as worksheet")).on_hover_text(tr("The same pictures with empty balloons to fill in by pen")).clicked() {
                         self.worksheet();
                     }
-                    if ui.button(tr("Move earlier")).clicked() && self.page > 0 {
-                        self.project.pages.swap(self.page, self.page - 1);
-                        self.page -= 1;
+                    if ui.button(tr("Move earlier")).clicked() {
+                        self.shift_page(false);
                     }
-                    if ui.button(tr("Move later")).clicked() && self.page + 1 < self.project.pages.len() {
-                        self.project.pages.swap(self.page, self.page + 1);
-                        self.page += 1;
+                    if ui.button(tr("Move later")).clicked() {
+                        self.shift_page(true);
                     }
                     ui.separator();
                     if ui.add_enabled(self.project.pages.len() > 1, egui::Button::new(tr("Delete page"))).clicked() {
-                        let gone = self.project.pages.remove(self.page);
-                        self.deleted(tf("Page deleted: {}", &[&gone.name]));
-                        self.go_to(self.page.min(self.project.pages.len() - 1));
+                        self.delete_page();
                     }
                 });
                 ui.menu_button(tr("View"), |ui| {
@@ -253,7 +245,7 @@ impl App {
         self.roomy = false;
     }
 
-    fn set_language(&mut self, l: Lang) {
+    pub fn set_language(&mut self, l: Lang) {
         i18n::set(l);
         // The pictures of ready pages and sound effects have words on them.
         self.thumbs.clear();
@@ -286,7 +278,14 @@ impl App {
         let id = egui::Id::unique("start");
         let modal = egui::Modal::new(id).show(ctx, |ui| {
             ui.set_width(816.0);
-            super::widgets::heading(ui, "How shall we start?");
+            ui.horizontal(|ui| {
+                super::widgets::heading(ui, "How shall we start?");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if super::widgets::glyph_button(ui, Glyph::Close, tr("Close")).clicked() {
+                        pick = Some(99);
+                    }
+                });
+            });
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 for (i, n) in [tr("Empty A4 page"), tr("Empty Webtoon strip"), tr("Sample comic"), tr("Open a file…")].into_iter().enumerate() {
@@ -827,8 +826,9 @@ impl App {
             return Some(t.clone());
         }
         let r = page.trim();
-        let r = crate::model::Rect::new(r.x0, r.y0, r.x1, r.y1.min(r.x0 + r.w() * 2.0));
-        let pm = self.store.render(&page, r, 760.0 / r.w().max(r.h()), true).ok()?;
+        // A long strip keeps a readable width and scrolls.
+        let k = if r.h() > r.w() * 2.0 { (532.0 / r.w()).min(8000.0 / r.h()) } else { 760.0 / r.w().max(r.h()) };
+        let pm = self.store.render(&page, r, k, true).ok()?;
         let mut data = pm.data().to_vec();
         if ink != export::Ink::Color {
             for c in data.as_chunks_mut::<4>().0 {
@@ -851,16 +851,23 @@ impl App {
         ui.painter().rect_filled(r, 8, theme::desk());
         if let Some(t) = t {
             let s = t.resolution_vec2();
+            if s.y > s.x * 2.0 {
+                let w = r.width() - 24.0;
+                ui.scope_builder(egui::UiBuilder::new().max_rect(r.shrink(12.0)), |ui| {
+                    egui::ScrollArea::vertical().id_salt(("export-strip", i)).max_height(r.height() - 24.0).show(ui, |ui| ui.image((t.id(), vec2(w, w * s.y / s.x))));
+                });
+            } else {
             let k = ((r.width() - 24.0) / s.x).min((r.height() - 24.0) / s.y);
             let at = egui::Rect::from_center_size(r.center(), s * k);
             ui.painter().rect_filled(at.expand(1.0), 1, Color32::from_black_alpha(60));
             ui.painter().image(t.id(), at, egui::Rect::from_min_max(egui::Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
+            }
         }
         let p = &self.project.pages[i];
         let size = match self.export.format {
             0 => format!("{} × {} mm", super::widgets::number(p.w as f64, 0..=1), super::widgets::number(p.h as f64, 0..=1)),
             1 => { let k = self.export.dpi / 25.4; format!("{:.0} × {:.0} px", p.w * k, p.h * k) }
-            2 => { let w = export::PLATFORMS[self.export.platform].1 as f32; format!("{w:.0} px") }
+            2 => { let w = export::PLATFORMS[self.export.platform].1 as f32; format!("{w:.0} × {:.0} px", w * p.h / p.w) }
             _ => { let k = export::share_scale(p); format!("{:.0} × {:.0} px", p.w * k, p.h * k) }
         };
         ui.horizontal(|ui| {
@@ -1028,7 +1035,7 @@ impl App {
             self.phone.ppi = 96.0 * ppp;
         }
         let mut open = true;
-        egui::Window::new(tr("Phone preview")).open(&mut open).collapsible(false).resizable(false).pivot(Align2::RIGHT_TOP).default_pos(pos2(ctx.content_rect().right() - 4.0, 50.0)).show(ctx, |ui| {
+        egui::Window::new(tr("Phone preview")).order(egui::Order::Foreground).open(&mut open).collapsible(false).resizable(false).pivot(Align2::RIGHT_TOP).default_pos(pos2(ctx.content_rect().right() - 4.0, 50.0)).show(ctx, |ui| {
             let dev = PHONES[self.phone.device];
             ui.horizontal(|ui| {
                 theme::combo("phone").width(160.0).selected_text(tr(dev.0)).show_ui(ui, |ui| {
@@ -1099,7 +1106,7 @@ impl App {
         let Some(list) = self.issues.clone() else { return };
         let mut open = true;
         let mut jump = None;
-        egui::Window::new(tr("Check before publishing")).open(&mut open).collapsible(false).default_pos(ctx.content_rect().center() - vec2(200.0, 160.0)).default_width(400.0).default_height(320.0).show(ctx, |ui| {
+        egui::Window::new(tr("Check before publishing")).order(egui::Order::Foreground).open(&mut open).collapsible(false).default_pos(ctx.content_rect().center() - vec2(200.0, 160.0)).default_width(400.0).default_height(320.0).show(ctx, |ui| {
             if list.is_empty() {
                 ui.label(tr("No problems found. Balloons don’t overlap, text is inside the safe area and the images have enough pixels."));
             }
@@ -1177,7 +1184,7 @@ impl App {
             return;
         };
         let (mut open, mut new) = (true, c.clone());
-        let mut w = egui::Window::new(tr("Face and pose")).open(&mut open).collapsible(false).resizable(false);
+        let mut w = egui::Window::new(tr("Face and pose")).order(egui::Order::Foreground).open(&mut open).collapsible(false).resizable(false);
         if fresh && let Some(o) = self.page().object(id) {
             // It opens beside the character, on the side with more room.
             let (v, b) = (&self.view, crate::geom::bbox(&o.corners()));

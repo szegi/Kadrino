@@ -80,7 +80,9 @@ fn fill(source: &str, to: &str, vals: &[&dyn Display]) -> String {
         used[i] = true;
         let Some(v) = vals.get(i) else { continue };
         let digits = hole.split_once(":.").and_then(|(_, n)| n.trim_end_matches('}').parse::<usize>().ok());
-        out += &digits.map_or_else(|| v.to_string(), |d| format!("{v:.d$}"));
+        let text = digits.map_or_else(|| v.to_string(), |d| format!("{v:.d$}"));
+        // Polish writes fractions with a comma.
+        out += &if digits.is_some() && now() == Lang::Polish { text.replace('.', ",") } else { text };
     }
     out + &to[at..]
 }

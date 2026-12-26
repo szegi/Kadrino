@@ -399,6 +399,7 @@ pub struct App {
     pub per_episode: usize,
     /// The interface size saved last.
     ui_size: f32,
+    ui_shown: f32,
     status: (String, f64, bool),
     /// The message is about something already finished, so the next action clears it.
     status_old: bool,
@@ -550,6 +551,7 @@ impl App {
             tip: None,
             per_episode: 20,
             ui_size,
+            ui_shown: ui_size,
             strip: strip::Strip::new(Worker::new(store.clone(), wake(ctx.clone()))),
             show_webtoon: false,
             status: (String::new(), 0.0, false),
@@ -666,12 +668,25 @@ impl App {
     /// The interface size stays for the next run.
     fn keep_ui_size(&mut self, ctx: &Context) {
         let z = ctx.zoom_factor();
-        let ok = z.clamp(0.7, 2.0);
+        // Larger than this, the buttons at the edges would leave the window.
+        let window = ctx.content_rect().size() * z;
+        let most = ((window.x / 1090.0).min(window.y / 640.0) * 20.0).floor() / 20.0;
+        let most = most.clamp(1.0, 2.0);
+        let chosen = if z == self.ui_shown { self.ui_size } else { z.clamp(0.7, most) };
+        if z > most && z > self.ui_shown {
+            self.say("This is the largest size that fits in this window");
+        }
+        // A window made smaller for a moment does not forget the chosen size.
+        let ok = chosen.min(most);
         if ok != z {
             ctx.set_zoom_factor(ok);
         }
-        if ok != self.ui_size {
+        if ok != self.ui_shown {
             self.view.fit |= self.view.fitted;
+            self.ui_shown = ok;
+        }
+        let ok = chosen;
+        if ok != self.ui_size {
             self.ui_size = ok;
             if let Some(d) = storage::data_dir() {
                 let _ = std::fs::create_dir_all(&d).and_then(|_| std::fs::write(d.join("ui-scale.txt"), ok.to_string()));
@@ -723,6 +738,16 @@ impl App {
                 }
             }
         };
+        // A project that nobody has named takes the name of its file.
+        if ["My comic", "My webtoon"].iter().any(|n| crate::i18n::is(&self.project.name, n))
+            && let Some(name) = path.file_stem().map(|n| n.to_string_lossy().into_owned())
+        {
+            let clean = self.project == self.committed;
+            self.project.name = name;
+            if clean {
+                self.committed.name = self.project.name.clone();
+            }
+        }
         match storage::save(&path, &self.project, &self.store) {
             Ok(()) => {
                 self.say(tf("Saved {}", &[&path.display()]));
@@ -1030,6 +1055,19 @@ impl App {
     /// After typing a balloon that nobody moved looks for its place again, now with its real
     /// size. When there is no room beside the face, the character steps down.
     pub fn settle_balloon(&mut self) {
+        if self.settle.is_none() {
+            return;
+        }
+        // The place found for the balloon belongs to the step that added it, so one undo takes back both.
+        let clean = self.project == self.committed;
+        self.find_place();
+        if clean && self.project != self.committed {
+            self.committed = self.project.clone();
+            self.dirty = true;
+        }
+    }
+
+    fn find_place(&mut self) {
         let Some((id, at)) = self.settle.take() else { return };
         let page = self.page_mut();
         let Some(o) = page.object(id).cloned() else { return };
@@ -1674,7 +1712,8 @@ impl App {
             self.deleted(if n == 1 { tr("The object is deleted").into() } else { tf("Objects deleted: {n}", &[&n]) });
         } else if !self.panels.is_empty() {
             let ids = std::mem::take(&mut self.panels);
-            self.deleted(tf("Panels deleted with their contents: {n}", &[&ids.len()]));
+            let full = ids.iter().filter_map(|id| self.page().panel(*id)).any(|k| k.objects().next().is_some());
+            self.deleted(tf(if full { "Panels deleted with their contents: {n}" } else { "Panels deleted: {n}" }, &[&ids.len()]));
             aim::remove_panels(self.page_mut(), &ids);
         }
     }
@@ -1724,6 +1763,41 @@ impl App {
         self.duplicate_all(std::slice::from_ref(o), shift);
     }
 
+    /// Only one window covers the page at a time.
+    pub fn close_windows(&mut self) {
+        (self.start, self.export.open, self.show_webtoon, self.show_help) = (false, false, false, false);
+    }
+
+    /// A page with no panel, for a cover or one big picture.
+    pub fn add_bare_page(&mut self) {
+        self.add_page();
+        self.page_mut().panels.clear();
+    }
+
+    pub fn add_strip(&mut self) {
+        let mut p = Page::webtoon("Webtoon", 400.0);
+        p.panels.push(Panel::new(crate::model::Rect::new(4.0, 12.0, 96.0, 90.0).poly()));
+        self.project.pages.push(p);
+        self.go_to(self.project.pages.len() - 1);
+    }
+
+    pub fn shift_page(&mut self, later: bool) {
+        let to = if later { self.page + 1 } else { self.page.wrapping_sub(1) };
+        if to < self.project.pages.len() {
+            self.project.pages.swap(self.page, to);
+            self.page = to;
+        }
+    }
+
+    pub fn delete_page(&mut self) {
+        if self.project.pages.len() < 2 {
+            return self.say("The only page stays");
+        }
+        let gone = self.project.pages.remove(self.page);
+        self.deleted(tf("Page deleted: {}", &[&gone.name]));
+        self.go_to(self.page.min(self.project.pages.len() - 1));
+    }
+
     fn shortcuts(&mut self, ctx: &Context) {
         if self.ask_save.is_some() || self.recovery.is_some() {
             return;
@@ -1737,6 +1811,7 @@ impl App {
             self.leave(AfterSave::Open);
         }
         if cmd && hit(Key::E) {
+            self.close_windows();
             if shift && self.export.last.is_some() {
                 self.run_export(ctx, true);
             } else {
@@ -1752,6 +1827,7 @@ impl App {
             return;
         }
         if cmd && hit(Key::N) {
+            self.close_windows();
             self.start = true;
         }
         // Zooms the page; the size of the program's own text is in the View menu.
