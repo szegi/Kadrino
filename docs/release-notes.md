@@ -1,4 +1,11 @@
-The first release of Kadrino, a native comic editor for Windows, macOS and Linux, in English and Polish.
+Kadrino is a native comic editor for Windows, macOS and Linux, in English and Polish.
+
+New in 0.2.0:
+
+- Neighbouring panels take the room left by a panel with a new shape and keep the gutter; "Neighbours adapt" in the Panels tab turns this off
+- A selected panel lists its effects with their names, an eye and Delete
+
+What the program has:
 
 - Seventeen ready pages, comics and memes, and everything on them can be changed
 - Panels that split and bend, 88 layouts, balloons that keep away from faces, meme captions that choose their own size
