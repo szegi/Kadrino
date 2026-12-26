@@ -230,6 +230,22 @@ pub fn note_hint(key: &str) {
     }
 }
 
+/// Lists that were left unfolded with "More".
+pub fn read_more() -> std::collections::BTreeSet<String> {
+    let s = data_dir().and_then(|d| std::fs::read_to_string(d.join("more.txt")).ok()).unwrap_or_default();
+    s.lines().map(str::to_string).collect()
+}
+
+/// A lost note only means that a list starts folded.
+pub fn note_more(what: &str, open: bool) {
+    let mut v = read_more();
+    if open { v.insert(what.into()) } else { v.remove(what) };
+    if let Some(d) = data_dir() {
+        let _ = std::fs::create_dir_all(&d);
+        let _ = std::fs::write(d.join("more.txt"), v.into_iter().collect::<Vec<_>>().join("\n"));
+    }
+}
+
 /// The light, the dark or the system theme.
 pub fn read_look() -> crate::app::Look {
     let s = data_dir().and_then(|d| std::fs::read_to_string(d.join("theme.txt")).ok()).unwrap_or_default();

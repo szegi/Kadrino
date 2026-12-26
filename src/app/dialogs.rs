@@ -983,10 +983,11 @@ impl App {
     }
 
     fn webtoon_window(&mut self, ctx: &Context) {
-        let mut open = self.show_webtoon;
+        if !self.show_webtoon {
+            return;
+        }
         let mut go = None;
-        egui::Window::new(tr("Pages to a Webtoon strip")).open(&mut open).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
-            ui.set_width(380.0);
+        self.show_webtoon = dialog(ctx, "Pages to a Webtoon strip", 380.0, |ui| {
             ui.label(tr("The panels line up one below another in reading order. A longer gap slows the pace."));
             super::widgets::slider(ui, "in a row", &mut self.pacing.inside, 2.0..=60.0, " mm");
             super::widgets::slider(ui, "between rows", &mut self.pacing.between, 2.0..=120.0, " mm");
@@ -1009,7 +1010,6 @@ impl App {
             });
             ui.label(RichText::new(tr("The strip becomes a new page. The originals stay unchanged.")).size(12.0).color(theme::muted()));
         });
-        self.show_webtoon = open;
         if let Some(all) = go {
             let src = if all { self.project.pages.clone() } else { vec![self.page().clone()] };
             let w = crate::convert::to_webtoon(&src, self.pacing, self.project.rtl);
@@ -1204,8 +1204,10 @@ impl App {
     }
 
     fn help_window(&mut self, ctx: &Context) {
-        let mut open = self.show_help;
-        egui::Window::new(tr("Help")).open(&mut open).collapsible(false).default_pos(ctx.content_rect().center() - vec2(230.0, 330.0)).resizable(false).default_width(460.0).vscroll(true).max_height(ctx.content_rect().height() - 90.0).show(ctx, |ui| {
+        if !self.show_help {
+            return;
+        }
+        self.show_help = dialog(ctx, "Help", 580.0, |ui| {
             super::widgets::section(ui, "Your first comic in 5 steps");
             for (i, s) in [
                 tr("In the Panels tab click a ready page layout."),
@@ -1277,8 +1279,24 @@ impl App {
                 self.save_own_licences();
             }
         });
-        self.show_help = open;
     }
+}
+
+/// A window in the middle over the dimmed program. Says whether it stays open.
+fn dialog(ctx: &Context, title: &'static str, width: f32, add: impl FnOnce(&mut Ui)) -> bool {
+    let mut shut = false;
+    let tall = ctx.content_rect().height() - 140.0;
+    let modal = egui::Modal::new(egui::Id::unique(title)).show(ctx, |ui| {
+        ui.set_width(width);
+        ui.horizontal(|ui| {
+            super::widgets::heading(ui, title);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                shut = super::widgets::glyph_button(ui, Glyph::Close, tr("Close")).clicked();
+            });
+        });
+        egui::ScrollArea::vertical().max_height(tall).min_scrolled_height(tall).show(ui, add);
+    });
+    !(shut || modal.should_close())
 }
 
 /// A big button for a purpose of the export.

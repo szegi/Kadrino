@@ -1136,7 +1136,13 @@ impl App {
 
 /// How many of the cards show: a few or all, as the person last chose.
 fn more_or_fewer(ui: &Ui, what: &'static str, few: usize, all: usize) -> usize {
-    let open = ui.data(|d| d.get_temp::<bool>(egui::Id::unique("more").with(what)).unwrap_or(false));
+    let key = egui::Id::unique("more").with(what);
+    // The choice from the last run is read once.
+    let open = ui.data(|d| d.get_temp::<bool>(key)).unwrap_or_else(|| {
+        let was = crate::storage::read_more().contains(what);
+        ui.data_mut(|d| d.insert_temp(key, was));
+        was
+    });
     if open { all } else { few.min(all) }
 }
 
@@ -1148,6 +1154,7 @@ fn more_button(ui: &mut Ui, what: &'static str, few: usize, all: usize) {
     let open = ui.data(|d| d.get_temp::<bool>(key).unwrap_or(false));
     if ui.button(if open { tr("Fewer").into() } else { tf("More ({})", &[&(all - few)]) }).clicked() {
         ui.data_mut(|d| d.insert_temp(key, !open));
+        crate::storage::note_more(what, !open);
     }
 }
 
