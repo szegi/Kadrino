@@ -1,0 +1,29 @@
+wait 60
+key ctrl N
+wait 40
+click 966 486
+wait 50
+film target/film/05-faces
+wait 15
+double 690 480
+wait 40
+key ArrowRight
+wait 20
+key ArrowRight
+wait 20
+key ArrowRight
+wait 20
+key shift ArrowRight
+wait 20
+key shift ArrowRight
+wait 20
+key Enter
+wait 15
+key 1
+wait 30
+key 2
+wait 30
+wait 50
+cut
+wait 30
+quit

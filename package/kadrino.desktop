@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Kadrino
+Comment=Put comics together from ready elements
+Exec=kadrino %f
+Icon=kadrino
+Categories=Graphics;
+MimeType=application/x-kadrino;

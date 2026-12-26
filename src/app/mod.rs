@@ -1,0 +1,2392 @@
+//! The editor's interface.
+mod multi;
+mod canvas;
+mod dialogs;
+mod inspector;
+#[cfg(test)]
+mod monkey;
+#[cfg(feature = "ui-test")]
+mod robot;
+mod points;
+mod side;
+mod strip;
+mod texts;
+mod widgets;
+
+use crate::assets::{self, CharSpec};
+use crate::bubble;
+use crate::geom::{self, add, sub};
+use crate::aim::{self, tail_down};
+use crate::i18n::{self, Lang, tf, tr};
+use crate::layouts;
+use crate::library::Library;
+use crate::model::*;
+use crate::online::{self, Hit};
+use crate::render::{Request, Store, Worker};
+use crate::storage;
+use egui::{Color32, Context, Key, TextureHandle};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+pub const ACCENT: Color32 = Color32::from_rgb(198, 61, 36);
+/// The accent as text on a light ground.
+pub const ACCENT_DARK: Color32 = Color32::from_rgb(173, 50, 28);
+pub const ACCENT_SOFT: Color32 = Color32::from_rgb(251, 230, 224);
+pub const INK: Color32 = Color32::from_rgb(35, 31, 32);
+pub const MUTED: Color32 = Color32::from_rgb(98, 91, 88);
+pub const DESK: Color32 = Color32::from_rgb(218, 214, 211);
+/// Fields, cards and buttons at rest.
+pub const CARD: Color32 = Color32::from_rgb(241, 238, 236);
+pub const HOVER: Color32 = Color32::from_rgb(226, 220, 216);
+pub const LINE: Color32 = Color32::from_rgb(226, 221, 217);
+/// An outline that carries a meaning, 3.4:1 on a panel.
+pub const EDGE: Color32 = Color32::from_rgb(142, 135, 129);
+pub const GUIDE: Color32 = Color32::from_rgb(0, 140, 170);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    Panels,
+    Bubbles,
+    Text,
+    People,
+    Elements,
+    Tones,
+    Online,
+    Draw,
+    Script,
+    Layers,
+}
+
+impl Tab {
+    /// The key that opens the tab.
+    pub fn key(self) -> Key {
+        match self {
+            Tab::Panels => Key::K,
+            Tab::Bubbles => Key::B,
+            Tab::Text => Key::T,
+            Tab::People => Key::C,
+            Tab::Elements => Key::I,
+            Tab::Tones => Key::X,
+            Tab::Online => Key::W,
+            Tab::Draw => Key::R,
+            Tab::Script => Key::S,
+            Tab::Layers => Key::L,
+        }
+    }
+
+    pub const ALL: [(Tab, &'static str); 10] = [
+        (Tab::Panels, "Panels"),
+        (Tab::Bubbles, "Balloons"),
+        (Tab::Text, "Text"),
+        (Tab::People, "Characters"),
+        (Tab::Elements, "Pictures"),
+        (Tab::Tones, "Effects"),
+        (Tab::Online, "Internet"),
+        (Tab::Draw, "Draw"),
+        (Tab::Script, "Script"),
+        (Tab::Layers, "Layers"),
+    ];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PanelTool {
+    Edit,
+    /// Points and curves on the edges.
+    Points,
+    Knife,
+    Add,
+}
+
+/// Computing a photo look in the background.
+struct PhotoJob {
+    id: u64,
+    /// The photo before the look was applied.
+    from: String,
+    want: Photo,
+    job: online::Job<Asset>,
+}
+
+/// What the cursor carries while dragging from the panel to the canvas.
+#[derive(Clone, Debug)]
+pub enum Drop {
+    Bubble(BubbleShape),
+    /// A ready colour set from `BUBBLE_LOOKS`.
+    BubbleLook(usize),
+    /// A balloon with tails to two people.
+    Duo,
+    Text,
+    Sfx(usize),
+    /// A sound effect style with one's own word.
+    OwnSfx(usize, String),
+    Person(CharSpec),
+    Elem(usize),
+    Tone(ToneObj),
+    Layout(usize),
+    MyLayout(usize),
+    Script(usize),
+    Library(String),
+    Online(Hit),
+}
+
+pub struct Brush {
+    pub width: f32,
+    pub color: Rgb,
+    pub taper: bool,
+    pub eraser: bool,
+    pub layer: String,
+}
+
+pub struct View {
+    /// The page point in the middle of the screen and screen points per millimetre.
+    pub center: P,
+    pub zoom: f32,
+    pub fit: bool,
+    /// Where the canvas stands in the window.
+    pub rect: egui::Rect,
+    /// The whole page was shown and nobody has moved the view since.
+    pub fitted: bool,
+}
+
+/// The three parts of the Internet tab.
+#[derive(Clone, Copy, PartialEq)]
+pub enum OnlineView {
+    Search,
+    Library,
+    Sources,
+}
+
+pub struct OnlineState {
+    pub query: online::Query,
+    pub results: Vec<Hit>,
+    pub searched: String,
+    pub more: bool,
+    pub job: Option<online::Job<online::Results>>,
+    pub error: Option<String>,
+    /// Files being downloaded and the place they should go to.
+    pub downloads: Vec<(Hit, Option<P>, online::Job<(Vec<Vec<u8>>, Hit)>)>,
+    /// A failed download that can be tried again.
+    pub retry: Option<(Hit, Option<P>)>,
+    pub thumbs: Vec<(String, online::Job<Vec<u8>>)>,
+    pub failed: std::collections::HashSet<String>,
+    /// Licences being read from the pages of pictures: the page and the answer.
+    pub checks: Vec<(String, online::Job<Hit>)>,
+    pub shown: OnlineView,
+    /// Sources turned off by the person.
+    pub off: Vec<online::Source>,
+    pub filter: String,
+}
+
+pub struct ExportState {
+    pub open: bool,
+    /// Enter in the window means saving.
+    pub go: bool,
+    /// The place saved to last, for doing it again with one key.
+    pub last: Option<PathBuf>,
+    pub format: usize,
+    pub dpi: f32,
+    pub bleed: bool,
+    /// Spreads printed as two separate pages.
+    pub split: bool,
+    pub all: bool,
+    pub platform: usize,
+    pub jpeg: bool,
+    pub job: Option<online::Job<(String, PathBuf)>>,
+    pub track: Arc<crate::export::Track>,
+    pub ink: crate::export::Ink,
+    /// The last saved place, to open with one click.
+    pub saved: Option<PathBuf>,
+    pub cmyk: bool,
+    /// Two pages on a sheet, to fold and staple.
+    pub booklet: bool,
+    pub gray: bool,
+    /// A note for the confirmation: what is missing from the saved files.
+    pub left: String,
+    /// How many important notes the check has when the window opens.
+    pub notes: usize,
+    /// Print profiles: from the system and picked by the person.
+    pub profiles: Option<Vec<(String, PathBuf)>>,
+    pub profile: usize,
+}
+
+pub struct Phone {
+    pub open: bool,
+    pub scroll: f32,
+    pub device: usize,
+    pub real_size: bool,
+    pub ppi: f32,
+    pub calibrate: bool,
+    pub worker: Worker,
+    pub tex: Option<(TextureHandle, crate::model::Rect, u64)>,
+    pub asked: Option<(u64, [i32; 4])>,
+}
+
+pub enum AfterSave {
+    Nothing,
+    /// A choice from the "How do you want to start?" window.
+    Start(usize),
+    Open,
+    /// A project dropped on the window.
+    OpenPath(PathBuf),
+    Quit,
+}
+
+pub struct App {
+    pub project: Project,
+    /// The last state kept in history; a difference makes a new undo step.
+    committed: Project,
+    undo: Vec<Project>,
+    redo: Vec<Project>,
+    last_change: f64,
+    pub store: Arc<Store>,
+    pub library: Library,
+    pub path: Option<PathBuf>,
+    pub dirty: bool,
+    autosaved: f64,
+    autosave_due: bool,
+    recovery: Option<PathBuf>,
+    ask_save: Option<AfterSave>,
+    quitting: bool,
+
+    pub page: usize,
+    pub tab: Tab,
+    pub tool: PanelTool,
+    /// The selected point or edge in "Points" mode.
+    grip: Option<(u64, points::Grip)>,
+    fresh: Option<std::time::Instant>,
+    /// A new background goes on top of the old one instead of replacing it.
+    stack_bg: bool,
+    /// When the arrow keys were last used; a series of presses is one undo step.
+    nudged: f64,
+    /// The page before trying layouts and right after the last one.
+    tried: Option<(Page, Page)>,
+    /// The shape of the knife and of a new panel.
+    pub cut: geom::Cut,
+    pub new_shape: &'static str,
+    pub view: View,
+    pub panels: Vec<u64>,
+    pub object: Option<u64>,
+    pub layer: String,
+    clipboard: Vec<Object>,
+    /// What went into the system clipboard with the copied objects, to tell them from newer content.
+    copied: String,
+    /// The preview shows shades of grey.
+    grey: bool,
+    /// Further selected objects; the main one is in `object`.
+    pub more: Vec<u64>,
+    drag: Option<canvas::Drag>,
+    /// The page from before the drag; Escape goes back to it.
+    before_drag: Option<Page>,
+    /// An object picked in the layer list. It can be moved even when another hides it.
+    held: Option<u64>,
+    /// The right button hit a place where it opens a menu.
+    pub menu: bool,
+    /// Whether the cursor stood in a text field in the previous frame.
+    typing: bool,
+    /// A change of a character's look covers the same characters in the whole comic.
+    pub alike: bool,
+    /// The balloon lettering chosen last: font, size, capitals, spacing.
+    pub last_text: Option<(String, f32, bool, f32)>,
+    /// A clicked character replaces the selected one instead of standing next to it.
+    pub swap: bool,
+    /// Animals in the Characters tab are shown on human bodies.
+    pub dressed: bool,
+    /// People and animals in the Characters tab are shown and added as black outlines.
+    pub bare: bool,
+    photo_jobs: Vec<PhotoJob>,
+    pub editing: Option<u64>,
+    pub focus_text: bool,
+    /// The tab from before drawing; Escape goes back to it.
+    pub back_tab: Tab,
+    /// "Clear outlines" from the View menu.
+    pub edges: bool,
+    /// Writing on the page starts with all letters selected.
+    pub fresh_text: bool,
+    /// What was just deleted, until when to say it and the length of the history then.
+    pub toast: Option<(String, f64, usize)>,
+    /// The search field of the tab takes the cursor.
+    pub find: bool,
+    /// The balloon added last, for adding another one like it.
+    pub last_bubble: Option<Drop>,
+    /// The window with faces was open in the previous frame.
+    pub look_open: bool,
+    /// The character whose window with faces and poses is open.
+    pub look_for: Option<u64>,
+    pub snap: bool,
+    pub guides: bool,
+    /// Perspective grid: the vanishing point in page fractions. Only a help on screen.
+    pub perspective: bool,
+    pub vanish: P,
+    pub brush: Brush,
+
+    worker: Worker,
+    tex: Option<(TextureHandle, crate::model::Rect, u64)>,
+    drawn: Option<Page>,
+    asked: Option<[i32; 5]>,
+    serial: u64,
+    pub render_ms: f32,
+    thumbs: HashMap<String, TextureHandle>,
+    thumb_budget: u32,
+
+    pub search: String,
+    pub mood: Option<&'static str>,
+    /// The wanted number of panels in a layout; 0 means any.
+    pub how_many: usize,
+    /// The word that letter-shaped panels are made from.
+    pub word: String,
+    pub grid: (usize, usize),
+    pub person: CharSpec,
+    pub person_name: String,
+    /// The same for the character on the page.
+    pub placed_name: String,
+    /// The window with ready pages.
+    pub start: bool,
+    pub cat: usize,
+    pub script_edit: bool,
+    pub pacing: crate::convert::Pacing,
+    pub online: OnlineState,
+    pub export: ExportState,
+    pub phone: Phone,
+    pub issues: Option<Vec<crate::export::Issue>>,
+    pub show_help: bool,
+    /// The next drag on the canvas draws a balloon outline.
+    pub texts: texts::Texts,
+    pub bubble_pen: bool,
+    /// The next outline in the Tones tab marks where the tone goes.
+    pub tone_pen: bool,
+    /// The name typed when saving one's own layout.
+    pub layout_name: String,
+    pub strip: strip::Strip,
+    pub show_webtoon: bool,
+    /// Panels are hidden so that the canvas gets the whole window.
+    pub roomy: bool,
+    /// Number of panels per episode when splitting a strip.
+    pub per_episode: usize,
+    /// The interface size saved last.
+    ui_size: f32,
+    status: (String, f64, bool),
+    /// The message is about something already finished, so the next action clears it.
+    status_old: bool,
+    #[cfg(feature = "ui-test")]
+    robot: Option<robot::Robot>,
+}
+
+impl App {
+    pub fn new(ctx: &Context, open: Option<PathBuf>) -> Self {
+        let edges = storage::data_dir().is_some_and(|d| d.join("outlines.txt").exists());
+        style(ctx, edges);
+        letters_of_window(ctx);
+        let ui_size = storage::data_dir().and_then(|d| std::fs::read_to_string(d.join("ui-scale.txt")).ok()).and_then(|s| s.trim().parse().ok()).filter(|z| (0.7..=2.0).contains(z)).unwrap_or(1.0);
+        ctx.set_zoom_factor(ui_size);
+        let store = Arc::new(Store::default());
+        let wake = |c: Context| move || c.request_repaint();
+        storage::rename_old_files();
+        i18n::set(storage::read_lang().unwrap_or(Lang::English));
+        let project = Project::new(tr("My comic"));
+        let mut a = App {
+            committed: project.clone(),
+            project,
+            undo: vec![],
+            redo: vec![],
+            last_change: 0.0,
+            library: Library::open(),
+            path: None,
+            dirty: false,
+            autosaved: 0.0,
+            autosave_due: false,
+            recovery: storage::autosave_path().filter(|p| p.exists() && open.is_none()),
+            ask_save: None,
+            quitting: false,
+            page: 0,
+            tab: Tab::Panels,
+            tool: PanelTool::Edit,
+            grip: None,
+            fresh: None,
+            stack_bg: false,
+            nudged: -9.0,
+            tried: None,
+            cut: geom::Cut::Straight,
+            new_shape: geom::SHAPES[0],
+            view: View { center: [105.0, 148.0], zoom: 2.0, fit: true, rect: egui::Rect::ZERO, fitted: true },
+            panels: vec![],
+            object: None,
+            layer: L_INK.into(),
+            clipboard: vec![],
+            copied: String::new(),
+            grey: false,
+            more: vec![],
+            drag: None,
+            before_drag: None,
+            held: None,
+            swap: false,
+            dressed: false,
+            bare: false,
+            typing: false,
+            menu: false,
+            alike: false,
+            last_text: None,
+            photo_jobs: vec![],
+            editing: None,
+            focus_text: false,
+            back_tab: Tab::Elements,
+            edges,
+            fresh_text: false,
+            toast: None,
+            find: false,
+            last_bubble: None,
+            look_open: false,
+            look_for: None,
+            snap: true,
+            guides: true,
+            perspective: false,
+            vanish: [0.5, 0.35],
+            brush: Brush { width: 1.6, color: BLACK, taper: true, eraser: false, layer: L_INK.into() },
+            worker: Worker::new(store.clone(), wake(ctx.clone())),
+            tex: None,
+            drawn: None,
+            asked: None,
+            serial: 0,
+            render_ms: 0.0,
+            thumbs: HashMap::new(),
+            thumb_budget: 0,
+            search: String::new(),
+            mood: None,
+            how_many: 0,
+            word: String::new(),
+            grid: (3, 2),
+            person: assets::cast()[0].1.clone(),
+            person_name: String::new(),
+            placed_name: String::new(),
+            start: open.is_none(),
+            cat: 0,
+            script_edit: true,
+            pacing: Default::default(),
+            online: OnlineState {
+                retry: None,
+                query: online::Query { text: String::new(), source: online::Source::Commons, media: online::Media::Any, look: online::Look::Any, public_domain: false, page: 0 },
+                results: vec![],
+                searched: String::new(),
+                more: false,
+                job: None,
+                error: None,
+                downloads: vec![],
+                thumbs: vec![],
+                checks: vec![],
+                failed: Default::default(),
+                shown: OnlineView::Search,
+                off: storage::read_sources_off(),
+                filter: String::new(),
+            },
+            export: ExportState { open: false, go: false, last: None, format: 3, ink: crate::export::Ink::Color, dpi: 300.0, notes: 0, left: String::new(), bleed: false, split: true, all: true, platform: 0, jpeg: true, job: None, track: Default::default(), saved: None, cmyk: false, booklet: false, gray: false, profiles: None, profile: 0 },
+            phone: Phone {
+                open: false,
+                scroll: 0.0,
+                device: 0,
+                real_size: false,
+                ppi: 0.0,
+                calibrate: false,
+                worker: Worker::new(store.clone(), wake(ctx.clone())),
+                tex: None,
+                asked: None,
+            },
+            issues: None,
+            show_help: false,
+            texts: Default::default(),
+            bubble_pen: false,
+            tone_pen: false,
+            layout_name: String::new(),
+            roomy: false,
+            per_episode: 20,
+            ui_size,
+            strip: strip::Strip::new(Worker::new(store.clone(), wake(ctx.clone()))),
+            show_webtoon: false,
+            status: (String::new(), 0.0, false),
+            status_old: true,
+            store,
+            #[cfg(feature = "ui-test")]
+            robot: robot::Robot::from_env(),
+        };
+        storage::read_export(&mut a.export);
+        #[cfg(feature = "ui-test")]
+        if a.robot.is_some() {
+            a.start = false;
+        }
+        if let Some(p) = open {
+            a.open_path(p);
+        }
+        a
+    }
+
+    pub fn page(&self) -> &Page {
+        &self.project.pages[self.page]
+    }
+    pub fn page_mut(&mut self) -> &mut Page {
+        &mut self.project.pages[self.page]
+    }
+
+    pub fn say(&mut self, s: impl Into<String>) {
+        self.status = (tr(&s.into()).into(), 5.0, false);
+        self.status_old = false;
+    }
+    pub fn fail(&mut self, s: impl Into<String>) {
+        self.status = (tr(&s.into()).into(), 9.0, true);
+        self.status_old = false;
+    }
+
+    pub fn select_object(&mut self, id: Option<u64>) {
+        if self.object != id {
+            self.editing = None;
+        }
+        self.object = id;
+        self.more.clear();
+        if id.is_some() {
+            self.panels.clear();
+        }
+    }
+
+    pub fn go_to(&mut self, page: usize) {
+        self.page = page.min(self.project.pages.len() - 1);
+        self.panels.clear();
+        self.select_object(None);
+        self.view.fit = true;
+        self.phone.scroll = 0.0;
+    }
+
+    // ---------------------------------------------------- project and files
+
+    fn reset(&mut self, mut p: Project, path: Option<PathBuf>) {
+        p.pages.iter_mut().for_each(sync_fills);
+        self.committed = p.clone();
+        self.project = p;
+        self.path = path;
+        self.undo.clear();
+        self.redo.clear();
+        self.dirty = false;
+        self.script_edit = self.project.script.trim().is_empty();
+        self.issues = None;
+        // In a finished comic the first click should select a character, not a panel.
+        let used = self.project.pages.iter().any(|p| !p.objects.is_empty() || p.panels.iter().any(|k| k.objects().next().is_some()));
+        self.tab = if used { Tab::Bubbles } else { Tab::Panels };
+        self.go_to(0);
+    }
+
+    pub fn open_path(&mut self, p: PathBuf) {
+        match storage::load(&p, &self.store) {
+            Ok(q) => {
+                self.drop_autosave();
+                let lost = q.used_assets().iter().filter(|id| self.store.get(id).is_none()).count();
+                self.say(tf("Opened {}", &[&p.display()]));
+                self.reset(q, Some(p));
+                if lost > 0 {
+                    self.fail(tf("Images missing from the project: {lost}. Everything else is intact", &[&lost]));
+                }
+            }
+            Err(e) => self.fail(tf("Could not open the project: {e:#}", &[&format!("{:#}", e)])),
+        }
+    }
+
+    /// The interface size stays for the next run.
+    fn keep_ui_size(&mut self, ctx: &Context) {
+        let z = ctx.zoom_factor();
+        let ok = z.clamp(0.7, 2.0);
+        if ok != z {
+            ctx.set_zoom_factor(ok);
+        }
+        if ok != self.ui_size {
+            self.view.fit |= self.view.fitted;
+            self.ui_size = ok;
+            if let Some(d) = storage::data_dir() {
+                let _ = std::fs::create_dir_all(&d).and_then(|_| std::fs::write(d.join("ui-scale.txt"), ok.to_string()));
+            }
+        }
+    }
+
+    /// Outlines around every control, for those who need stronger contrast.
+    pub fn set_edges(&mut self, ctx: &Context, on: bool) {
+        self.edges = on;
+        style(ctx, on);
+        if let Some(d) = storage::data_dir() {
+            let f = d.join("outlines.txt");
+            let _ = if on { std::fs::create_dir_all(&d).and_then(|_| std::fs::write(f, "on")) } else { std::fs::remove_file(f) };
+        }
+    }
+
+    fn pick_open(&mut self) {
+        if let Some(p) = ask(|| rfd::FileDialog::new().add_filter(tr("Kadrino project"), &["comic"]).pick_file()) {
+            self.open_path(p);
+        }
+    }
+
+    pub fn save(&mut self, ask_path: bool) -> bool {
+        let path = match (&self.path, ask_path) {
+            (Some(p), false) => p.clone(),
+            _ => {
+                let name = format!("{}.comic", file_name(&self.project.name));
+                let Some(p) = ask(|| rfd::FileDialog::new().add_filter(tr("Kadrino project"), &["comic"]).set_file_name(name).save_file()) else { return false };
+                if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("comic")) {
+                    p
+                } else {
+                    // The system window asked about another name, so nothing is overwritten silently.
+                    let mut q = p.into_os_string();
+                    q.push(".comic");
+                    if std::path::Path::new(&q).exists() {
+                        self.fail(tf("The file {} already exists. Choose another name", &[&q.to_string_lossy()]));
+                        return false;
+                    }
+                    q.into()
+                }
+            }
+        };
+        match storage::save(&path, &self.project, &self.store) {
+            Ok(()) => {
+                self.say(tf("Saved {}", &[&path.display()]));
+                self.path = Some(path);
+                self.dirty = false;
+                self.drop_autosave();
+                true
+            }
+            Err(e) => {
+                self.fail(format!("{e:#}"));
+                false
+            }
+        }
+    }
+
+    fn drop_autosave(&mut self) {
+        self.autosave_due = false;
+        if let Some(p) = storage::autosave_path() {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+
+    /// Does the action, but asks first when there are unsaved changes.
+    pub fn leave(&mut self, then: AfterSave) {
+        if self.dirty {
+            self.ask_save = Some(then);
+        } else {
+            self.finish_leave(then);
+        }
+    }
+
+    fn finish_leave(&mut self, then: AfterSave) {
+        // The backup goes away only when the work is really being abandoned.
+        match then {
+            AfterSave::Nothing => {}
+            AfterSave::Start(n) => self.begin_with(n),
+            AfterSave::Open => self.pick_open(),
+            AfterSave::OpenPath(p) => self.open_path(p),
+            AfterSave::Quit => {
+                self.drop_autosave();
+                self.dirty = false;
+                self.quitting = true;
+            }
+        }
+    }
+
+    // -------------------------------------------------------------- history
+
+    fn track_changes(&mut self, ctx: &Context) {
+        let now = ctx.input(|i| i.time);
+        if self.project == self.committed {
+            self.last_change = now;
+            self.status_old = true;
+            return;
+        }
+        let busy = ctx.input(|i| i.pointer.any_down()) || self.drag.is_some();
+        // Typing is merged into one undo step.
+        let typing = (ctx.egui_wants_keyboard_input() && now - self.last_change < 1.2) || now - self.nudged < 0.6;
+        if busy || typing {
+            ctx.request_repaint_after_secs(0.3);
+            return;
+        }
+        let old = std::mem::replace(&mut self.committed, self.project.clone());
+        self.undo.push(old);
+        if std::mem::replace(&mut self.status_old, true) {
+            self.status.0.clear();
+        }
+        if self.undo.len() > 200 {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+        self.dirty = true;
+        self.autosave_due = true;
+        self.last_change = now;
+    }
+
+    pub fn step_history(&mut self, back: bool) {
+        if back && !self.photo_jobs.is_empty() {
+            self.photo_jobs.clear();
+            return self.say("Photo change cancelled");
+        }
+        // A change not committed yet must be undoable too.
+        if self.project != self.committed {
+            self.undo.push(std::mem::replace(&mut self.committed, self.project.clone()));
+            self.redo.clear();
+        }
+        let (from, to) = if back { (&mut self.undo, &mut self.redo) } else { (&mut self.redo, &mut self.undo) };
+        let Some(p) = from.pop() else { return };
+        // A change on another page: go there so that it can be seen.
+        let same = |i: usize| p.pages.get(i) == self.project.pages.get(i);
+        let place = if same(self.page) { (0..p.pages.len().max(self.project.pages.len())).find(|&i| !same(i)) } else { None };
+        to.push(std::mem::replace(&mut self.project, p.clone()));
+        self.committed = p;
+        self.dirty = true;
+        self.autosave_due = true;
+        self.drag = None;
+        self.editing = None;
+        // The held point may be gone now, and its number would mean another one.
+        self.grip = None;
+        self.toast = None;
+        // A message about the change just undone would no longer be true.
+        self.status.0.clear();
+        self.page = self.page.min(self.project.pages.len() - 1);
+        if let Some(i) = place {
+            self.go_to(i);
+            self.say(tf("{} a change on page {}", &[&(if back { tr("Undid") } else { tr("Redid") }), &(self.page + 1)]));
+        }
+        // What came back is selected, so that it can be moved or deleted again at once.
+        let page = &self.project.pages[self.page];
+        let old = if back { self.redo.last() } else { self.undo.last() }.and_then(|p| p.pages.iter().find(|p| p.id == page.id));
+        let new: Vec<u64> = old.map_or(vec![], |old| page.all_objects().filter(|o| !o.fills_panel() && old.object(o.id).is_none()).map(|o| o.id).collect());
+        if (1..=20).contains(&new.len()) {
+            return self.pick_many(new);
+        }
+        self.panels.retain(|id| page.panel(*id).is_some());
+        self.more.retain(|id| page.object(*id).is_some());
+        self.object = self.object.filter(|id| page.object(*id).is_some()).or_else(|| self.more.pop());
+    }
+
+    fn autosave(&mut self, ctx: &Context) {
+        let now = ctx.input(|i| i.time);
+        if self.autosave_due && now - self.last_change > 3.0 && now - self.autosaved > 15.0 {
+            self.autosaved = now;
+            self.autosave_due = false;
+            if let Some(p) = storage::autosave_path() {
+                let (project, store) = (self.project.clone(), self.store.clone());
+                std::thread::spawn(move || {
+                    if let Err(e) = storage::save(&p, &project, &store) {
+                        eprintln!("Autosave: {e:#}");
+                    }
+                });
+            }
+        }
+    }
+
+    // ------------------------------------------------------- adding content
+
+    /// The panel a new element goes to.
+    pub fn target(&self, at: Option<P>) -> Option<u64> {
+        let p = self.page();
+        match at {
+            Some(x) => p.panel_at(x),
+            None => self
+                .panels
+                .first()
+                .copied()
+                .filter(|id| p.panel(*id).is_some())
+                .or_else(|| self.object.and_then(|o| p.owner(o)))
+                .or_else(|| p.panel_at(self.view.center))
+                .or_else(|| p.panels.first().map(|k| k.id)),
+        }
+    }
+
+    fn spot(&self, panel: Option<u64>, at: Option<P>) -> P {
+        at.unwrap_or_else(|| match panel.and_then(|id| self.page().panel(id)) {
+            Some(k) => {
+                let c = geom::centroid(&k.poly);
+                // On a spread the middle of a panel falls into the spine, so new things land beside the fold.
+                let on_fold = self.page().spread && (c[0] - self.page().w / 2.0).abs() < 15.0;
+                if on_fold { [c[0] - k.bbox().w() / 4.0, c[1]] } else { c }
+            }
+            None => self.view.center,
+        })
+    }
+
+    fn room(&self, panel: Option<u64>) -> P {
+        let r = panel.and_then(|id| self.page().panel(id)).map_or(self.page().safe(), |k| k.bbox());
+        [r.w(), r.h()]
+    }
+
+    /// Puts the object back after a text change. A growing balloon stays inside the panel and page if it was inside before.
+    pub fn retext(&mut self, mut new: Object) {
+        let Some(old) = self.page().object(new.id).cloned() else { return };
+        if let (Kind::Text(a), Kind::Text(b)) = (&old.kind, &new.kind)
+            && b.stretch && a.stretch && a.text.text != b.text.text && !b.text.text.trim().is_empty() && !a.text.text.trim().is_empty()
+        {
+            new.size[0] = (new.size[0] * wide(&a.text, &b.text.text)).clamp(3.0, 2000.0);
+        }
+        refit(&mut new);
+        let id = new.id;
+        // A balloon that fitted in its panel grows down, not over the neighbours.
+        if let (Kind::Bubble(b), Some(k)) = (&new.kind, self.page().owner(id).and_then(|k| self.page().panel(k)))
+            && b.auto_size && b.shape != BubbleShape::Custom && !b.text.text.trim().is_empty()
+        {
+            let most = k.bbox().w() * 0.95;
+            if new.size[0] > most && old.size[0] <= most + 0.1 {
+                new.size = bubble::size_within(b, most);
+            }
+        }
+        if let Some(x) = self.page_mut().object_mut(id) {
+            *x = new;
+        }
+        aim::keep_in(self.page_mut(), id, geom::bbox(&old.corners()));
+    }
+
+    pub fn put(&mut self, panel: Option<u64>, layer: &str, o: Object) -> u64 {
+        let id = o.id;
+        self.page_mut().insert(panel, layer, o);
+        // A new thing on a hidden or locked layer would look lost.
+        if let Some(l) = panel.and_then(|k| self.page_mut().panel_mut(k)).map(|k| k.layer_mut(layer))
+            && (!l.visible || l.locked)
+        {
+            (l.visible, l.locked) = (true, false);
+            self.say(tf("The {layer} layer was hidden or locked. It is on again", &[&layer]));
+        }
+        self.select_object(Some(id));
+        id
+    }
+
+    /// A balloon from a freehand outline: the text adapts to the shape.
+    pub fn add_drawn_bubble(&mut self, custom: Vec<P>, c: P, size: P) {
+        let mut b = BubbleObj { custom, auto_size: false, ..BubbleObj::new(BubbleShape::Custom, tr("Type text")) };
+        b.tails.push(Tail { tip: tail_down(size), width: (size[0] * 0.14).clamp(2.5, 7.0), bend: 0.15, ..Tail::default() });
+        let mut o = Object::new("Own balloon", c, size, Kind::Bubble(b));
+        o.pop = Pop::Full;
+        let id = self.put(self.page().panel_at(c), L_TEXT, o);
+        self.aim_tail(id, None);
+        self.bubble_pen = false;
+        self.write_here();
+    }
+
+    /// Copies the lettering and line of the selected balloon to all balloons of the project.
+    pub fn restyle_bubbles(&mut self, like: &BubbleObj, all: bool) -> usize {
+        let loud = |b: &BubbleObj| matches!(b.shape, BubbleShape::Shout | BubbleShape::Flash);
+        let (mut n, now) = (0, self.page);
+        for (_, p) in self.project.pages.iter_mut().enumerate().filter(|(i, _)| all || *i == now) {
+            let mut ids = vec![];
+            for o in p.all_objects_mut() {
+                let Kind::Bubble(b) = &mut o.kind else { continue };
+                // A shout has its own lettering and changes only along with other shouts.
+                if loud(b) != loud(like) {
+                    continue;
+                }
+                let was = geom::bbox(&o.corners());
+                let Kind::Bubble(b) = &mut o.kind else { continue };
+                b.text = TextStyle { text: std::mem::take(&mut b.text.text), vertical: b.text.vertical, ..like.text.clone() };
+                (b.stroke, b.stroke_w, b.line) = (like.stroke, like.stroke_w, like.line);
+                refit(o);
+                ids.push((o.id, was));
+                n += 1;
+            }
+            ids.into_iter().for_each(|(id, was)| aim::keep_in(p, id, was));
+        }
+        n
+    }
+
+    pub fn add_bubble(&mut self, b: BubbleObj, at: Option<P>) -> u64 {
+        let panel = self.target(at);
+        // The selected character is the one who speaks.
+        let who = self.object;
+        let mut pos = self.spot(panel, at);
+        let mut b = b;
+        let calm = !matches!(b.shape, BubbleShape::Shout | BubbleShape::Flash);
+        if let Some((font, pt, caps, line)) = self.last_text.clone().filter(|_| calm) {
+            // The next balloon looks like the one that just got new lettering.
+            (b.text.font, b.text.size_pt, b.text.caps, b.text.line_h) = (font, pt, caps, line);
+        } else if self.page().kind == PageKind::Webtoon {
+            b.text.size_pt = b.text.size_pt.max(11.0);
+        } else if let Some(pt) = self.usual_letters() {
+            // One size in the whole comic; only the first balloon looks at its panel.
+            b.text.size_pt = pt;
+        } else {
+            // In a big panel the letters are bigger too.
+            b.text.size_pt *= (self.room(panel)[0] / 75.0).clamp(1.15, 1.5);
+        }
+        // A balloon wider than the panel grows down instead.
+        let size = bubble::size_within(&b, self.room(panel)[0] * 0.92);
+        if b.shape.has_tail() && b.tails.is_empty() {
+            b.tails.push(Tail { tip: tail_down(size), width: (size[0] * 0.14).clamp(2.5, 7.0), bend: 0.15, ..Tail::default() });
+        }
+        let name = BubbleShape::ALL.iter().find(|s| s.0 == b.shape).map_or("Balloon", |s| s.1);
+        if at.is_none()
+            && let Some(k) = panel.and_then(|id| self.page().panel(id))
+        {
+            pos = aim::free_spot(k, size, who);
+        }
+        // On a page without panels it goes over the head of the one who speaks.
+        if at.is_none()
+            && panel.is_none()
+            && let Some(o) = who.and_then(|w| self.page().object(w)).filter(|o| matches!(o.kind, Kind::Character(_)))
+        {
+            let (m, r) = (aim::mouth(o), self.page().trim());
+            pos = [m[0], (m[1] - m[2] * 1.7 - size[1] * 0.8).max(r.y0 + size[1] / 2.0 + 3.0)];
+        }
+        let mut o = Object::new(name, pos, size, Kind::Bubble(b));
+        o.pop = Pop::Full;
+        let id = self.put(panel, L_TEXT, o);
+        self.aim_tail(id, who);
+        id
+    }
+
+    /// The size of letters used most often in the balloons of this comic.
+    fn usual_letters(&self) -> Option<f32> {
+        let mut all: Vec<(f32, usize)> = vec![];
+        for o in self.project.pages.iter().flat_map(|p| p.all_objects()) {
+            if let Kind::Bubble(b) = &o.kind
+                && !matches!(b.shape, BubbleShape::Shout | BubbleShape::Flash)
+            {
+                match all.iter_mut().find(|x| (x.0 - b.text.size_pt).abs() < 0.05) {
+                    Some(x) => x.1 += 1,
+                    None => all.push((b.text.size_pt, 1)),
+                }
+            }
+        }
+        all.into_iter().max_by_key(|x| x.1).map(|x| x.0)
+    }
+
+    /// Attaches the first tail to the given or nearest character in the panel.
+    fn aim_tail(&mut self, id: u64, who: Option<u64>) {
+        let page = self.page_mut();
+        let Some(panel) = page.owner(id).and_then(|k| page.panel(k)) else { return };
+        let Some(at) = page.object(id).map(|o| o.pos) else { return };
+        let far = |o: &Object| {
+            let m = aim::mouth(o);
+            (m[0] - at[0]).hypot(m[1] - at[1])
+        };
+        let near = panel.objects().filter(|o| o.visible && aim::speaks(o)).min_by(|a, b| (Some(b.id) == who).cmp(&(Some(a.id) == who)).then(far(a).total_cmp(&far(b)))).map(|o| o.id);
+        if let Some(Kind::Bubble(b)) = page.object_mut(id).map(|o| &mut o.kind)
+            && let Some(t) = b.tails.first_mut()
+        {
+            t.to = near.unwrap_or(0);
+        }
+        aim::follow(page);
+    }
+
+    /// Attaches tails that nobody placed by hand to the nearest characters.
+    pub fn aim_all(&mut self) {
+        let ids: Vec<u64> = self.page().panels.iter().flat_map(|k| k.objects()).filter(|o| matches!(&o.kind, Kind::Bubble(b) if b.shape.has_tail() && b.tails.first().is_some_and(|t| t.to == 0))).map(|o| o.id).collect();
+        if !self.page().all_objects().any(aim::speaks) {
+            return self.say("There are no characters or animals on this page for the tails to point at");
+        }
+        ids.iter().for_each(|id| self.aim_tail(*id, None));
+        self.say(tf("Tails aimed: {}", &[&ids.len()]));
+    }
+
+    pub fn add_sfx(&mut self, i: usize, text: Option<&str>, at: Option<P>) {
+        let s = &assets::sfx()[i];
+        let panel = self.target(at);
+        let k = (self.room(panel)[0] * 0.6 / s.size[0]).min(1.4);
+        let mut t = s.obj.clone();
+        let mut size = [s.size[0] * k, s.size[1] * k];
+        if let Some(x) = text {
+            // A longer word gets a wider lettering and the letters keep their proportions.
+            size[0] = (size[0] * wide(&t.text, x)).max(8.0);
+            t.text.text = x.into();
+            let k = (self.room(panel)[0] * 0.85 / size[0]).min(1.0);
+            size = [size[0] * k, size[1] * k];
+        }
+        // A sound lands beside faces and balloons.
+        let place = match panel.and_then(|id| self.page().panel(id)) {
+            Some(k) if at.is_none() => aim::free_spot(k, size, None),
+            _ => self.spot(panel, at),
+        };
+        let mut o = Object::new(text.unwrap_or(s.text), place, size, Kind::Text(t));
+        o.rot = s.rot;
+        o.pop = Pop::Full;
+        self.put(panel, L_TEXT, o);
+        self.write_here();
+    }
+
+    /// Two lines of a meme on the panel or the whole page. The upper one waits for words.
+    pub fn add_meme_text(&mut self) {
+        let panel = self.target(None);
+        let r = panel.and_then(|id| self.page().panel(id)).map_or(self.page().trim(), |k| k.bbox());
+        self.put(panel, L_TEXT, crate::starters::meme_text(tr("BOTTOM TEXT"), r, false));
+        self.put(panel, L_TEXT, crate::starters::meme_text(tr("TOP TEXT"), r, true));
+        self.write_here();
+    }
+
+    /// The clipboard from outside: a picture goes in like a file, words become a text.
+    fn paste(&mut self, img: Option<Arc<egui::ColorImage>>, words: Option<String>) {
+        if let Some(i) = img {
+            let raw: Vec<u8> = i.pixels().iter().flat_map(|p| p.to_srgba_unmultiplied()).collect();
+            let mut png = std::io::Cursor::new(vec![]);
+            let made = image::RgbaImage::from_raw(i.resolution()[0] as u32, i.resolution()[1] as u32, raw).ok_or(()).and_then(|x| x.write_to(&mut png, image::ImageFormat::Png).map_err(|_| ()));
+            if made.is_err() {
+                return self.fail("Could not read the picture from the clipboard");
+            }
+            return match self.store.import(tr("Pasted picture"), png.into_inner(), tr("Own file"), tr("from the clipboard"), "") {
+                Ok(a) => {
+                    let _ = self.library.add(&a);
+                    self.add_asset(&a, true, None, None);
+                }
+                Err(e) => self.fail(format!("{e:#}")),
+            };
+        }
+        match words {
+            Some(w) if w != self.copied => {
+                let w: String = w.trim().chars().take(2000).collect();
+                if !w.is_empty() {
+                    self.accept_drop(Drop::Text, None);
+                    self.focus_text = false;
+                    if let Some(mut o) = self.object.and_then(|id| self.page().object(id)).cloned() {
+                        if let Kind::Text(t) = &mut o.kind {
+                            t.text.text = w;
+                        }
+                        self.retext(o);
+                    }
+                }
+            }
+            _ if !self.clipboard.is_empty() => self.duplicate_all(&self.clipboard.clone(), 6.0),
+            _ => {}
+        }
+    }
+
+    /// The system clipboard gets the words of the copied objects, so that a picture
+    /// copied earlier in another program is not pasted instead of them.
+    pub fn note_copy(&mut self, ctx: &Context) {
+        let words: Vec<&str> = self.clipboard.iter().filter_map(|o| match &o.kind {
+            Kind::Bubble(b) => Some(b.text.text.as_str()),
+            Kind::Text(t) => Some(t.text.text.as_str()),
+            _ => None,
+        }).filter(|t| !t.trim().is_empty()).collect();
+        self.copied = if words.is_empty() { "Kadrino".into() } else { words.join("\n") };
+        ctx.copy_text(self.copied.clone());
+    }
+
+    /// The current page as a picture in the system clipboard, ready for a chat.
+    pub fn copy_page(&mut self, ctx: &Context) {
+        let page = crate::numbers::shown(&self.project, self.page);
+        match self.store.render(&page, page.trim(), crate::export::share_scale(&page).min(4000.0 / page.h), true) {
+            Ok(pm) => {
+                ctx.copy_image(egui::ColorImage::from_rgba_premultiplied([pm.width() as usize, pm.height() as usize], pm.data()));
+                self.say("The page is in the clipboard. Paste it into a chat or a post");
+            }
+            Err(e) => self.fail(format!("{e:#}")),
+        }
+    }
+
+    pub fn add_person(&mut self, c: CharSpec, at: Option<P>) {
+        let panel = self.target(at);
+        let room = self.room(panel);
+        let (fw, fh) = assets::frame(&c);
+        let small = fh < assets::CHAR_H;
+        let h = if small { (room[1] * 0.5).min(room[0] * 0.7) } else { (room[1] * 0.8).min(room[0] * 1.5) };
+        let mut pos = self.spot(panel, at);
+        let who: Vec<&Object> = panel.and_then(|id| self.page().panel(id)).into_iter().flat_map(|k| k.objects()).filter(|o| matches!(o.kind, Kind::Character(_))).collect();
+        if at.is_none() {
+            pos[1] += room[1] * if small { 0.2 } else { 0.08 };
+            // The next person stands beside the others, in the loosest place of the panel.
+            if let Some(b) = panel.and_then(|id| self.page().panel(id)).map(|k| k.bbox()).filter(|_| !who.is_empty()) {
+                let alone = |x: f32| who.iter().map(|o| (o.pos[0] - x).abs()).fold(f32::MAX, f32::min);
+                pos[0] = [0.5, 0.25, 0.75, 0.12, 0.88].map(|k| b.x0 + b.w() * k).into_iter().fold(pos[0], |a, x| if alone(x) > alone(a) + 1.0 { x } else { a });
+            }
+        }
+        // A character sticking out of the frame would hide the new one, so the new one sticks out too.
+        let pop = who.iter().map(|o| o.pop).find(|p| *p != Pop::None).unwrap_or(Pop::None);
+        let mut o = Object::new(if small { "Animal" } else { "Character" }, pos, [h * fw / fh, h], Kind::Character(c));
+        o.pop = pop;
+        self.put(panel, L_COLOR, o);
+    }
+
+    pub fn add_elem(&mut self, i: usize, at: Option<P>) {
+        let e = &assets::catalogue()[i];
+        match self.store.import(e.name, e.svg.clone().into_bytes(), tr("Artwork built into Kadrino"), "Kadrino", "") {
+            Ok(a) => self.add_asset(&a, e.cat == "Backgrounds", (e.cat == "Paper").then_some(60.0), at),
+            Err(e) => self.fail(format!("{e:#}")),
+        }
+    }
+
+    pub fn add_asset(&mut self, a: &Asset, fill: bool, tile: Option<f32>, at: Option<P>) {
+        let panel = self.target(at);
+        if fill && self.page().panels.is_empty() && self.page().kind == PageKind::Print {
+            return self.page_background(a);
+        }
+        let room = self.room(panel);
+        let fill = fill && panel.is_some();
+        let k = (room[0] * 0.5 / a.w).min(room[1] * 0.5 / a.h);
+        let img = ImageObj { asset: a.id.clone(), fill, focus: a.focus, zoom: 1.0, tile, recolor: Default::default(), photo: Default::default(), origin: None, turn: 0.0, shift: [0.0; 2] };
+        let mut spot = self.spot(panel, at);
+        // Pictures added one after another do not hide each other.
+        let taken = |s: P| self.page().all_objects().any(|o| !o.fills_panel() && (o.pos[0] - s[0]).hypot(o.pos[1] - s[1]) < 3.0);
+        for _ in 0..12 {
+            if at.is_none() && !fill && taken(spot) {
+                spot = add(spot, [room[0] * 0.07, room[1] * 0.04]);
+            }
+        }
+        let mut o = Object::new(&a.name, spot, [a.w * k, a.h * k], Kind::Image(img));
+        let keep = self.stack_bg;
+        let below = |l: &Layer| l.objects.iter().any(|x| matches!(&x.kind, Kind::Image(i) if i.fill));
+        if fill && keep && panel.and_then(|id| self.page().panel(id)).is_some_and(|k| k.layers.iter().any(|l| l.name == L_BG && below(l))) {
+            // Half see-through, so both pictures show.
+            o.opacity = 0.5;
+            self.say("The second background lies on the first. Change its opacity on the right");
+        }
+        if fill && let Some(l) = panel.and_then(|id| self.page_mut().panel_mut(id)).map(|k| k.layer_mut(L_BG)) {
+            // The previous background would be invisible anyway.
+            let n = l.objects.len();
+            if !keep {
+                l.objects.retain(|x| x.locked || !matches!(&x.kind, Kind::Image(i) if i.fill && i.tile.is_none()));
+            }
+            if l.objects.len() < n {
+                self.say("The new background replaced the old one");
+            }
+        }
+        self.put(panel, if fill || tile.is_some() { L_BG } else { L_COLOR }, o);
+    }
+
+    /// On a page without panels a background covers the whole page and lies under everything else.
+    fn page_background(&mut self, a: &Asset) {
+        let r = self.page().bleed_rect();
+        let k = (r.w() / a.w).max(r.h() / a.h);
+        let img = ImageObj { asset: a.id.clone(), fill: false, focus: a.focus, zoom: 1.0, tile: None, recolor: Default::default(), photo: Default::default(), origin: None, turn: 0.0, shift: [0.0; 2] };
+        let mut o = Object::new(&a.name, r.center(), [a.w * k, a.h * k], Kind::Image(img));
+        o.loose = L_BG.into();
+        let keep = self.stack_bg;
+        let id = o.id;
+        let all = &mut self.page_mut().objects;
+        if !keep {
+            all.retain(|x| x.locked || x.loose != L_BG);
+        }
+        let at = all.iter().rposition(|x| x.loose == L_BG).map_or(0, |i| i + 1);
+        if at > 0 {
+            // Half see-through, so both pictures show.
+            o.opacity = 0.5;
+        }
+        all.insert(at, o);
+        self.select_object(Some(id));
+    }
+
+    pub fn add_tone(&mut self, t: ToneObj, at: Option<P>) {
+        let panel = self.target(at);
+        let name = ToneKind::ALL.iter().find(|k| k.0 == t.kind).map_or("Screentone", |k| k.1);
+        if panel.is_none() && self.page().panels.is_empty() {
+            // Without panels the effect covers the page, right above the background.
+            let r = self.page().bleed_rect();
+            let mut o = Object::new(name, r.center(), [r.w(), r.h()], Kind::Tone(t));
+            o.loose = L_COLOR.into();
+            let id = o.id;
+            let all = &mut self.page_mut().objects;
+            let at = all.iter().rposition(|x| x.loose == L_BG).map_or(0, |i| i + 1);
+            all.insert(at, o);
+            return self.select_object(Some(id));
+        }
+        let Some(panel) = panel else {
+            return self.fail("An effect needs a panel. Drop it on one or choose a layout in the Panels tab");
+        };
+        let o = Object::new(name, [0.0; 2], [1.0; 2], Kind::Tone(t));
+        let id = o.id;
+        // A tone goes under the characters, to the very bottom of the layer.
+        if let Some(k) = self.page_mut().panel_mut(panel) {
+            k.layer_mut(L_COLOR).objects.insert(0, o);
+        }
+        self.select_object(Some(id));
+        self.sync_fills();
+    }
+
+    /// The outlined part of the panel gets a tone: the selected one or a new one.
+    pub fn tone_on(&mut self, pts: Vec<P>) {
+        let r = crate::geom::bbox(&pts);
+        let Some(panel) = self.page().panel_at(r.center()).filter(|_| r.w() > 2.0 && r.h() > 2.0) else {
+            return self.fail("Outline a place inside a panel in one stroke");
+        };
+        let old = self.object.filter(|id| self.page().owner(*id) == Some(panel) && self.page().object(*id).is_some_and(|o| matches!(o.kind, Kind::Tone(_))));
+        let Some(k) = self.page_mut().panel_mut(panel) else { return };
+        let b = k.bbox();
+        let id = old.unwrap_or_else(|| {
+            let o = Object::new("Tone on a part", b.center(), [b.w(), b.h()], Kind::Tone(ToneObj::new(ToneKind::Dots)));
+            let id = o.id;
+            // Shade or hair lies on the character, so the tone goes on top of the colour.
+            k.layer_mut(L_COLOR).objects.push(o);
+            id
+        });
+        if let Some(Kind::Tone(t)) = self.page_mut().object_mut(id).map(|o| &mut o.kind) {
+            t.set_outline(&pts, b);
+        }
+        self.select_object(Some(id));
+        self.tone_pen = false;
+    }
+
+    pub fn use_layout(&mut self, panels: Vec<Panel>) {
+        // The next layout is tried on the page from before the first try, so nothing gets lost on the way.
+        let base = match self.tried.take() {
+            Some((base, last)) if last == *self.page() => base,
+            _ => self.page().clone(),
+        };
+        *self.page_mut() = base.clone();
+        let rtl = self.project.rtl;
+        let fills = |p: &Page| p.all_objects().filter(|o| o.fills_panel()).count();
+        let before = fills(self.page());
+        layouts::apply(self.page_mut(), panels, rtl);
+        let lost = before.saturating_sub(fills(self.page()));
+        if lost > 0 {
+            self.say(tf("Backgrounds and tones without room: {lost}. They return when a layout has more panels", &[&lost]));
+        }
+        self.select_object(None);
+        // The first panel already waits for a background and characters.
+        self.panels = crate::convert::reading_order(&self.page().panels, rtl).first().map(|&i| self.page().panels[i].id).into_iter().collect();
+        self.tried = Some((base, self.page().clone()));
+    }
+
+    pub fn add_script(&mut self, i: usize, at: Option<P>) {
+        use crate::script::Item;
+        match crate::script::parse(&self.project.script).get(i).cloned() {
+            Some(Item::Line { text, shape, .. }) => {
+                self.add_bubble(BubbleObj::new(shape, &text), at);
+            }
+            Some(Item::Sfx(t)) => {
+                let known = assets::sfx().iter().position(|s| s.text.trim_matches('!').eq_ignore_ascii_case(t.trim_matches('!')));
+                self.add_sfx(known.unwrap_or(0), Some(&t), at);
+            }
+            _ => return,
+        }
+        if !self.project.used_lines.contains(&i) {
+            self.project.used_lines.push(i);
+        }
+    }
+
+    /// Lays the unused lines out over the next panels of the page.
+    pub fn spread_script(&mut self) {
+        use crate::script::Item;
+        let items = crate::script::parse(&self.project.script);
+        let order = crate::convert::reading_order(&self.page().panels, self.project.rtl);
+        let ids: Vec<u64> = order.iter().map(|&i| self.page().panels[i].id).collect();
+        if ids.is_empty() {
+            return self.fail("There are no panels on this page. Choose a layout in the Panels tab");
+        }
+        // A "Panel" heading moves on to the next panel; without headings
+        // the lines are shared out evenly.
+        let has_heads = items.iter().any(|i| matches!(i, Item::Heading(h) if h.to_lowercase().starts_with("panel")));
+        let mut groups: Vec<Vec<usize>> = vec![vec![]];
+        let mut first_page = true;
+        let mut seen = false;
+        for (i, it) in items.iter().enumerate() {
+            match it {
+                Item::Heading(h) if h.to_lowercase().starts_with("panel") => {
+                    // An empty panel in the script takes a place on the page too.
+                    if seen || !groups[0].is_empty() {
+                        groups.push(vec![]);
+                    }
+                    seen = true;
+                }
+                Item::Heading(_) => {
+                    // The next script page is a different page.
+                    if !first_page && groups.iter().any(|g| !g.is_empty()) {
+                        break;
+                    }
+                    first_page = false;
+                }
+                Item::Line { .. } | Item::Sfx(_) if !self.project.used_lines.contains(&i) => groups.last_mut().unwrap().push(i),
+                _ => {}
+            }
+        }
+        if !has_heads {
+            let all: Vec<usize> = groups.concat();
+            let per = all.len().div_ceil(ids.len()).max(1);
+            groups = all.chunks(per).map(|c| c.to_vec()).collect();
+        }
+        let mut n = 0;
+        for (g, id_of) in groups.iter().zip(&ids) {
+            let b = self.page().panel(*id_of).unwrap().bbox();
+            let mut y = b.y0 + 3.0;
+            for (k, &line) in g.iter().enumerate() {
+                let left = (k % 2 == 0) != self.project.rtl;
+                self.add_script(line, Some(b.center()));
+                let Some(o) = self.object.and_then(|o| self.page_mut().object_mut(o)) else { continue };
+                let x = if left { b.x0 + 3.0 + o.size[0] / 2.0 } else { b.x1 - 3.0 - o.size[0] / 2.0 };
+                // Slanted lettering takes more room than straight one.
+                let h = geom::bbox(&o.corners()).h();
+                o.pos = [x, (y + h / 2.0).min(b.y1 - h / 2.0).max(b.y0 + h / 2.0)];
+                y += h * 0.85 + 2.0;
+                n += 1;
+                let (id, size, me) = (o.id, o.size, o.pos);
+                // A balloon on a face looks for free room nearby.
+                let mut k = self.page().panel(*id_of).unwrap().clone();
+                k.layers.iter_mut().for_each(|l| l.objects.retain(|x| x.id != id));
+                let hides = k.objects().filter(|x| x.visible && aim::speaks(x)).map(aim::mouth).any(|m| (m[0] - me[0]).abs() < size[0] / 2.0 + m[2] && (m[1] - me[1]).abs() < size[1] / 2.0 + m[2]);
+                if hides {
+                    let new = aim::free_spot(&k, size, None);
+                    if let Some(o) = self.page_mut().object_mut(id) {
+                        o.pos = new;
+                    }
+                }
+                self.aim_tail(id, None);
+            }
+        }
+        self.say(if n == 0 { tr("All the lines are already on the pages").into() } else { tf("Lines placed: {n}", &[&n]) });
+    }
+
+    pub fn accept_drop(&mut self, d: Drop, at: Option<P>) {
+        // A background or an effect goes to every selected panel.
+        let many = at.is_none() && self.object.is_none() && self.panels.len() > 1;
+        if many && (matches!(d, Drop::Tone(_)) || matches!(d, Drop::Elem(i) if assets::catalogue()[i].cat == "Backgrounds")) {
+            let all = std::mem::take(&mut self.panels);
+            for id in &all {
+                self.select_object(None);
+                self.panels = vec![*id];
+                self.accept_drop(d.clone(), None);
+            }
+            self.select_object(None);
+            self.panels = all;
+            return self.say(tf("Added to panels: {}", &[&self.panels.len()]));
+        }
+        if matches!(d, Drop::Bubble(_) | Drop::BubbleLook(_) | Drop::Duo) {
+            self.last_bubble = Some(d.clone());
+        }
+        match d {
+            Drop::Bubble(s) => {
+                self.add_bubble(BubbleObj::new(s, tr("Type text")), at);
+                self.write_here();
+            }
+            Drop::Duo => {
+                let id = self.add_bubble(BubbleObj::new(BubbleShape::Oval, tr("Type text")), at);
+                let page = self.page_mut();
+                let first = page.object(id).and_then(|o| if let Kind::Bubble(b) = &o.kind { b.tails.first().cloned() } else { None });
+                let at = page.object(id).map_or([0.0; 2], |o| o.pos);
+                let far = |o: &Object| (o.pos[0] - at[0]).hypot(o.pos[1] - at[1]);
+                let other = page
+                    .owner(id)
+                    .and_then(|k| page.panel(k))
+                    .and_then(|k| k.objects().filter(|o| o.visible && aim::speaks(o) && first.as_ref().is_some_and(|t| t.to != o.id)).min_by(|a, b| far(a).total_cmp(&far(b))))
+                    .map(|o| o.id);
+                if let (Some(t), Some(Kind::Bubble(b))) = (first, page.object_mut(id).map(|o| &mut o.kind)) {
+                    b.tails.push(Tail { tip: [-t.tip[0], t.tip[1]], bend: -t.bend, to: other.unwrap_or(0), ..t });
+                }
+                aim::follow(page);
+                self.write_here();
+            }
+            Drop::BubbleLook(i) => {
+                self.add_bubble(BubbleObj::look(i, tr("Type text")), at);
+                self.write_here();
+            }
+            Drop::Text => {
+                let panel = self.target(at);
+                let mut o = Object::new("Text", self.spot(panel, at), [60.0, 8.0], Kind::Text(TextObj::plain(tr("Type text"))));
+                o.pop = Pop::Full;
+                refit(&mut o);
+                self.put(panel, L_TEXT, o);
+                self.write_here();
+            }
+            Drop::Sfx(i) => self.add_sfx(i, None, at),
+            Drop::OwnSfx(i, t) => self.add_sfx(i, Some(&t), at),
+            Drop::Person(c) => self.add_person(c, at),
+            Drop::Elem(i) => self.add_elem(i, at),
+            Drop::Tone(t) => self.add_tone(t, at),
+            Drop::Layout(i) => {
+                let k = layouts::TEMPLATES[i].panels(self.page());
+                self.use_layout(k);
+            }
+            Drop::MyLayout(i) => {
+                if let Some(l) = self.library.layouts.get(i) {
+                    let k = l.panels(self.page());
+                    self.use_layout(k);
+                }
+            }
+            Drop::Script(i) => self.add_script(i, at),
+            Drop::Library(id) => match self.library.read(&id) {
+                Ok(a) => {
+                    self.store.put(a.clone());
+                    let photo = a.ext != "svg";
+                    self.add_asset(&a, photo, None, at);
+                }
+                Err(e) => self.fail(format!("{e:#}")),
+            },
+            Drop::Online(h) => self.download(h, at),
+        }
+    }
+
+    /// Puts the clicked card in the place of the selected object. False when they do not match.
+    pub fn replace_with(&mut self, d: &Drop) -> bool {
+        let Some(mut o) = self.object.filter(|_| self.more.is_empty()).and_then(|id| self.page().object(id)).filter(|o| !o.locked).cloned() else { return false };
+        let asset = match (&mut o.kind, d) {
+            (Kind::Character(x), Drop::Person(c)) => {
+                let c = x.posed_as(c);
+                o.dress(c);
+                None
+            }
+            (Kind::Bubble(b), Drop::Bubble(s)) => {
+                b.shape = *s;
+                self.retext(o);
+                return true;
+            }
+            (Kind::Image(_), Drop::Elem(i)) => {
+                let e = &assets::catalogue()[*i];
+                self.store.import(e.name, e.svg.clone().into_bytes(), tr("Artwork built into Kadrino"), "Kadrino", "").ok()
+            }
+            (Kind::Image(_), Drop::Library(id)) => self.library.read(id).ok().inspect(|a| self.store.put(a.clone())),
+            _ => return false,
+        };
+        if let (Kind::Image(i), Some(a)) = (&mut o.kind, asset) {
+            // The new picture fits in the box of the old one.
+            if !i.fill {
+                let k = (o.size[0] / a.w).min(o.size[1] / a.h);
+                o.size = [a.w * k, a.h * k];
+            }
+            *i = ImageObj { asset: a.id.clone(), fill: i.fill, focus: a.focus, zoom: 1.0, tile: i.tile, recolor: Default::default(), photo: Default::default(), origin: None, turn: 0.0, shift: [0.0; 2] };
+            o.name = a.name.clone();
+        }
+        if let Some(x) = self.page_mut().object_mut(o.id) {
+            *x = o;
+        }
+        true
+    }
+
+    pub fn import_files(&mut self, files: Vec<PathBuf>, at: Option<P>) {
+        for f in files {
+            let name = f.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            let ext = f.extension().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+            if ext == "comic" {
+                self.leave(AfterSave::OpenPath(f));
+                return;
+            }
+            let data = match std::fs::read(&f) {
+                Ok(d) => d,
+                Err(e) => {
+                    self.fail(format!("{}: {e}", f.display()));
+                    continue;
+                }
+            };
+            if matches!(ext.as_str(), "ttf" | "otf") {
+                if crate::text::add_font(&name, vec![data.clone()]) {
+                    let _ = self.library.add_font(&name, &[data]);
+                    self.say(tf("Font {name} added. Check that its licence allows commercial use", &[&name]));
+                } else {
+                    self.fail(tf("Could not read the font {name}", &[&name]));
+                }
+                continue;
+            }
+            match self.store.import(&name, data, tr("Own file"), &tf("file {}", &[&f.file_name().unwrap_or_default().to_string_lossy()]), "") {
+                Ok(a) => {
+                    let _ = self.library.add(&a);
+                    self.add_asset(&a, a.ext != "svg", None, at);
+                }
+                Err(e) => self.fail(format!("{name}: {e:#}")),
+            }
+        }
+    }
+
+    // ---------------------------------------------------------- operations
+
+    pub fn delete_selection(&mut self) {
+        if self.points_mode() && self.object.is_none() {
+            return self.delete_grip();
+        }
+        if self.object.is_some() {
+            let (shut, free): (Vec<Object>, Vec<Object>) = self.picked_objects().into_iter().partition(|o| o.locked);
+            if free.is_empty() && !shut.is_empty() {
+                return self.say("The object is locked. Untick “Locked” to delete it");
+            }
+            let n = free.len();
+            for o in free {
+                self.page_mut().take_object(o.id);
+                self.free_line(&o);
+            }
+            self.select_object(None);
+            self.deleted(if n == 1 { tr("The object is deleted").into() } else { tf("Objects deleted: {n}", &[&n]) });
+        } else if !self.panels.is_empty() {
+            let ids = std::mem::take(&mut self.panels);
+            self.deleted(tf("Panels deleted with their contents: {n}", &[&ids.len()]));
+            aim::remove_panels(self.page_mut(), &ids);
+        }
+    }
+
+    /// Removes the panel and lets its neighbours grow into the free place.
+    pub fn give_place(&mut self, id: u64) {
+        let was: Vec<Panel> = self.page().panels.clone();
+        if !crate::geom::give_place(self.page_mut(), id) {
+            return self.fail("No neighbouring panel fits this space");
+        }
+        for k in &mut self.page_mut().panels {
+            if let Some(old) = was.iter().find(|o| o.id == k.id && o.poly != k.poly) {
+                *k = canvas::reflow(old, &k.nodes());
+            }
+        }
+        self.panels.clear();
+        self.select_object(None);
+    }
+
+    /// A line whose balloon disappears from the page goes back to the list.
+    fn free_line(&mut self, o: &Object) {
+        let (Kind::Bubble(BubbleObj { text, .. }) | Kind::Text(TextObj { text, .. })) = &o.kind else { return };
+        let items = crate::script::parse(&self.project.script);
+        if let Some(k) = self.project.used_lines.iter().position(|i| items.get(*i).is_some_and(|it| crate::script::words(it) == Some(text.text.as_str()))) {
+            self.project.used_lines.remove(k);
+        }
+    }
+
+    /// After edits in the script, lines already placed stay marked.
+    pub fn script_changed(&mut self, old: &str) {
+        let (a, b) = (crate::script::parse(old), crate::script::parse(&self.project.script));
+        let used = std::mem::take(&mut self.project.used_lines);
+        if a.len() == b.len() {
+            self.project.used_lines = used;
+            return;
+        }
+        let mut left: Vec<Option<&str>> = used.iter().filter_map(|i| a.get(*i)).map(crate::script::words).collect();
+        for (i, it) in b.iter().enumerate() {
+            if let Some(k) = crate::script::words(it).and_then(|w| left.iter().position(|l| *l == Some(w))) {
+                left.remove(k);
+                self.project.used_lines.push(i);
+            }
+        }
+    }
+
+    pub fn duplicate(&mut self, o: &Object, shift: f32) {
+        self.duplicate_all(std::slice::from_ref(o), shift);
+    }
+
+    fn shortcuts(&mut self, ctx: &Context) {
+        if self.ask_save.is_some() || self.recovery.is_some() {
+            return;
+        }
+        let (cmd, shift) = ctx.input(|i| (i.modifiers.command, i.modifiers.shift));
+        let hit = |k: Key| ctx.input(|i| i.key_pressed(k));
+        if cmd && hit(Key::S) {
+            self.save(shift);
+        }
+        if cmd && hit(Key::O) {
+            self.leave(AfterSave::Open);
+        }
+        if cmd && hit(Key::E) {
+            if shift && self.export.last.is_some() {
+                self.run_export(ctx, true);
+            } else {
+                self.open_export();
+            }
+        }
+        if cmd && hit(Key::N) {
+            self.start = true;
+        }
+        // Zooms the page; the size of the program's own text is in the View menu.
+        if cmd && (hit(Key::Plus) || hit(Key::Equals)) {
+            self.zoom_by(1.25);
+        }
+        if cmd && hit(Key::Minus) {
+            self.zoom_by(0.8);
+        }
+        if cmd && hit(Key::Num0) {
+            self.view.fit = true;
+        }
+        if cmd && hit(Key::F) {
+            if !matches!(self.tab, Tab::Panels | Tab::Text | Tab::Elements) {
+                self.open_tab(Tab::Elements);
+            }
+            self.roomy = false;
+            self.find = true;
+            return;
+        }
+        let typing = std::mem::replace(&mut self.typing, ctx.egui_wants_keyboard_input());
+        if hit(Key::Escape) {
+            // The first Escape only ends typing and the selection stays.
+            if typing {
+                self.editing = None;
+                return;
+            }
+            // An open list or palette closes by itself.
+            if egui::Popup::is_any_open(ctx) {
+                return;
+            }
+            // Closes the small window first, only then stops the work on the canvas.
+            if self.issues.take().is_some() {
+                return;
+            }
+            if self.look_for.take().is_some() {
+                return;
+            }
+            for w in [&mut self.export.open, &mut self.show_webtoon, &mut self.show_help, &mut self.phone.open] {
+                if std::mem::take(w) {
+                    return;
+                }
+            }
+            // With nothing to interrupt, Escape clears the selection.
+            if self.editing.is_none() && self.drag.is_none() && self.tool == PanelTool::Edit && !self.bubble_pen && !self.tone_pen {
+                self.select_object(None);
+                self.panels.clear();
+            }
+            self.editing = None;
+            if self.drag.take().is_some()
+                && let Some(p) = self.before_drag.take().filter(|p| p.id == self.page().id)
+            {
+                *self.page_mut() = p;
+            }
+            if self.tab == Tab::Draw && self.before_drag.is_none() {
+                self.tab = self.back_tab;
+            }
+            self.bubble_pen = false;
+            self.tone_pen = false;
+            self.tool = PanelTool::Edit;
+        }
+        // An open window takes the keys for itself: nothing on the page behind it may change.
+        if self.export.open || self.start || self.show_webtoon || self.phone.open {
+            if self.export.open && !ctx.egui_wants_keyboard_input() && hit(Key::Enter) {
+                self.export.go = true;
+            }
+            return;
+        }
+        // The same keys end writing as in other programs.
+        if cmd && hit(Key::Enter) && ctx.text_edit_focused() {
+            ctx.memory_mut(|m| if let Some(f) = m.focused() { m.surrender_focus(f) });
+            self.editing = None;
+            return;
+        }
+        // A button reached with the keyboard takes only the keys that press or move it.
+        let button = ctx.egui_wants_keyboard_input() && !ctx.text_edit_focused();
+        if button && [Key::Enter, Key::Space, Key::ArrowLeft, Key::ArrowRight, Key::ArrowUp, Key::ArrowDown].into_iter().any(hit) {
+            return;
+        }
+        if ctx.text_edit_focused() {
+            // Undo right after adding a balloon removes the balloon, not letters.
+            let fresh = self.object.and_then(|id| self.page().object(id)).is_some_and(|o| matches!(&o.kind, Kind::Bubble(BubbleObj { text, .. }) | Kind::Text(TextObj { text, .. }) if i18n::is(&text.text, "Type text")));
+            if fresh && cmd && !shift && hit(Key::Z) {
+                ctx.memory_mut(|m| if let Some(f) = m.focused() { m.surrender_focus(f) });
+                self.step_history(true);
+            }
+            return;
+        }
+        if cmd && (hit(Key::Y) || (shift && hit(Key::Z))) {
+            self.step_history(false);
+        } else if cmd && hit(Key::Z) {
+            self.step_history(true);
+        }
+        let (mut copy, cut, paste) = ctx.input(|i| {
+            let has = |f: &dyn Fn(&egui::Event) -> bool| i.events.iter().any(f);
+            let paste = i.events.iter().find_map(|e| match e {
+                egui::Event::Paste(s) => Some((None, Some(s.clone()))),
+                egui::Event::PasteImage(p) => Some((Some(p.clone()), None)),
+                _ => None,
+            });
+            (has(&|e| matches!(e, egui::Event::Copy)), has(&|e| matches!(e, egui::Event::Cut)), paste.or((i.modifiers.command && i.key_pressed(Key::V)).then_some((None, None))))
+        });
+        if copy && shift {
+            copy = false;
+            self.copy_page(ctx);
+        }
+        if let Some(o) = self.object.and_then(|id| self.page().object(id)).cloned() {
+            if copy || cut {
+                self.clipboard = self.picked_objects();
+                self.note_copy(ctx);
+            }
+            if cut {
+                self.delete_selection();
+            }
+            if cmd && hit(Key::D) {
+                self.duplicate_all(&self.picked_objects(), 5.0);
+            }
+            if cmd && hit(Key::G) {
+                self.regroup();
+            }
+            let step = if shift { 5.0 } else { 0.5 };
+            let d = ctx.input(|i| {
+                let k = |k| i.key_pressed(k) as i32 as f32;
+                [(k(Key::ArrowRight) - k(Key::ArrowLeft)) * step, (k(Key::ArrowDown) - k(Key::ArrowUp)) * step]
+            });
+            if d != [0.0, 0.0] && self.look_for.is_some() {
+                // With the faces open the arrows walk over them; with Shift over the poses.
+                self.next_look((d[0].signum() * (d[0] != 0.0) as i32 as f32 + d[1].signum() * (d[1] != 0.0) as i32 as f32 * 5.0) as i32, !shift);
+            } else if d != [0.0, 0.0] {
+                self.nudge(d);
+                self.nudged = ctx.input(|i| i.time);
+            }
+            if hit(Key::Enter) && matches!(o.kind, Kind::Bubble(_) | Kind::Text(_)) {
+                self.editing = Some(o.id);
+            }
+            if hit(Key::Enter) && matches!(o.kind, Kind::Character(_)) {
+                self.look_for = if self.look_for.is_some() { None } else { Some(o.id) };
+            }
+            for (k, top) in [(Key::CloseBracket, true), (Key::OpenBracket, false)] {
+                if cmd && hit(k) {
+                    self.raise(&self.picked(), top);
+                }
+            }
+            if !cmd && hit(Key::H) {
+                self.mirror();
+            }
+            for (k, s) in [(Key::Num1, aim::Shot::Face), (Key::Num2, aim::Shot::Bust), (Key::Num3, aim::Shot::Whole)] {
+                if !cmd && hit(k) {
+                    self.shoot(s);
+                }
+            }
+        }
+        if let Some((img, words)) = paste {
+            self.paste(img, words);
+        }
+        if cmd && self.object.is_none() && self.panels.is_empty() && hit(Key::D) {
+            self.duplicate_page();
+        }
+        if ctx.input(|i| i.modifiers.alt) {
+            for (k, axis, at) in [(Key::A, 0, 0.0), (Key::H, 0, 0.5), (Key::D, 0, 1.0), (Key::W, 1, 0.0), (Key::V, 1, 0.5), (Key::S, 1, 1.0)] {
+                if hit(k) {
+                    self.align(axis, at);
+                }
+            }
+            return;
+        }
+        if cmd && hit(Key::A) && self.tab != Tab::Panels {
+            self.pick_all();
+        }
+        if hit(Key::Delete) || hit(Key::Backspace) {
+            if self.object.is_none() && !self.panels.is_empty() && self.tab != Tab::Panels {
+                self.say("A whole panel is selected. The key deletes it in the Panels tab");
+            } else {
+                self.delete_selection();
+            }
+        }
+        if cmd {
+            return;
+        }
+        if self.tab == Tab::Draw {
+            let w = &mut self.brush.width;
+            if hit(Key::OpenBracket) {
+                *w = (*w / 1.25).max(0.1);
+            }
+            if hit(Key::CloseBracket) {
+                *w = (*w * 1.25).min(12.0);
+            }
+            if hit(Key::E) {
+                self.brush.eraser = !self.brush.eraser;
+            }
+            if hit(Key::V) {
+                self.tab = self.back_tab;
+            }
+        }
+        if shift && hit(Key::B) {
+            let d = self.last_bubble.clone().unwrap_or(Drop::Bubble(BubbleShape::Oval));
+            if self.tab == Tab::Draw || self.tab == Tab::Panels {
+                self.open_tab(Tab::Bubbles);
+            }
+            return self.accept_drop(d, None);
+        }
+        for (t, _) in Tab::ALL {
+            if !shift && hit(t.key()) {
+                self.open_tab(t);
+            }
+        }
+        if hit(Key::N) {
+            self.open_tab(Tab::Panels);
+            self.tool = PanelTool::Knife;
+        }
+        if hit(Key::G) {
+            self.grey = !self.grey;
+            self.drawn = None;
+        }
+        if hit(Key::P) {
+            self.roomy = !self.roomy;
+            self.view.fit = true;
+        }
+        if hit(Key::F) {
+            self.view.fit = true;
+        }
+        if hit(Key::PageDown) && self.page + 1 < self.project.pages.len() {
+            self.go_to(self.page + 1);
+        }
+        if hit(Key::PageUp) && self.page > 0 {
+            self.go_to(self.page - 1);
+        }
+    }
+
+    /// Starts writing in the text just added, right beside it on the page.
+    pub fn write_here(&mut self) {
+        self.editing = self.object;
+        self.fresh_text = true;
+    }
+
+    /// Says what was deleted, with a button that brings it back.
+    pub fn deleted(&mut self, what: String) {
+        self.toast = Some((what, -1.0, self.undo.len()));
+    }
+
+    /// Opens a tab of the left panel, also when the panels are hidden.
+    pub fn open_tab(&mut self, t: Tab) {
+        if self.tab != t {
+            // Every tab searches for something else.
+            self.search.clear();
+            if self.tab != Tab::Draw {
+                self.back_tab = self.tab;
+            }
+        }
+        self.tab = t;
+        if self.roomy {
+            self.roomy = false;
+            self.view.fit = true;
+        }
+        self.editing = None;
+    }
+
+    /// Objects of the page in reading order: panel by panel, from the top.
+    fn tour(&self, words: bool) -> Vec<u64> {
+        let p = self.page();
+        let ok = |o: &&Object| o.visible && !o.locked && !o.fills_panel() && (!words || matches!(o.kind, Kind::Bubble(_) | Kind::Text(_)));
+        let mut all = vec![];
+        let mut add = |mut v: Vec<&Object>| {
+            v.sort_by(|a, b| a.pos[1].total_cmp(&b.pos[1]).then(a.pos[0].total_cmp(&b.pos[0])));
+            all.extend(v.iter().map(|o| o.id));
+        };
+        for i in crate::convert::reading_order(&p.panels, self.project.rtl) {
+            add(p.panels[i].objects().filter(ok).collect());
+        }
+        add(p.all_objects().filter(ok).filter(|o| p.owner(o.id).is_none()).collect());
+        all
+    }
+
+    /// Tab on the page: the next object, and while writing the next text.
+    fn step_object(&mut self, back: bool, words: bool) {
+        let all = self.tour(words);
+        let n = all.len();
+        if n == 0 {
+            return;
+        }
+        let now = self.object.and_then(|id| all.iter().position(|x| *x == id));
+        let i = match now {
+            Some(i) => (i + if back { n - 1 } else { 1 }) % n,
+            // From a selected panel the walk starts inside it.
+            None => self.panels.first().and_then(|k| all.iter().position(|id| self.page().owner(*id) == Some(*k))).unwrap_or(if back { n - 1 } else { 0 }),
+        };
+        if self.tab == Tab::Panels || self.tab == Tab::Draw {
+            self.open_tab(Tab::Layers);
+        }
+        let editing = self.editing;
+        self.panels.clear();
+        self.select_object(Some(all[i]));
+        self.editing = editing;
+        if words {
+            // Writing goes on where it was: on the page or in the right panel.
+            self.focus_text = self.editing.is_none();
+            self.editing = self.editing.map(|_| all[i]);
+        }
+        // An object outside the window comes into view.
+        let (half, c) = (self.view.rect.size() / 2.0 / self.view.zoom, self.view.center);
+        if let Some(o) = self.page().object(all[i]).map(|o| o.pos)
+            && ((o[0] - c[0]).abs() > half.x || (o[1] - c[1]).abs() > half.y)
+        {
+            self.view.center = o;
+        }
+    }
+
+    /// Takes the Tab key before the interface does, when it means the page.
+    fn catch_tab(&mut self, ctx: &Context, raw: &mut egui::RawInput) {
+        let window = self.start || self.show_help || self.show_webtoon || self.export.open || self.phone.open || self.issues.is_some() || self.ask_save.is_some() || self.recovery.is_some();
+        let writing = self.editing.is_some() || (ctx.text_edit_focused() && ctx.data(|d| d.get_temp(egui::Id::unique("writing"))).unwrap_or(false));
+        let free = writing || !(window || ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx));
+        let any = free && !self.tour(writing).is_empty();
+        let mut steps = vec![];
+        raw.events.retain_mut(|e| {
+            let egui::Event::Key { key: Key::Tab, pressed, modifiers, .. } = e else { return true };
+            if modifiers.command {
+                // Ctrl+Tab walks over the buttons.
+                *modifiers = if modifiers.shift { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE };
+                return true;
+            }
+            if any && *pressed {
+                steps.push(modifiers.shift);
+            }
+            !any
+        });
+        steps.into_iter().for_each(|b| self.step_object(b, writing));
+    }
+
+    /// Mirrors what is selected, apart from texts.
+    pub fn mirror(&mut self) {
+        for id in self.picked() {
+            if let Some(o) = self.page_mut().object_mut(id).filter(|o| !o.locked && !matches!(o.kind, Kind::Bubble(_) | Kind::Text(_))) {
+                o.flip = !o.flip;
+            }
+        }
+    }
+
+    /// Close-up, bust or whole figure for the selected characters.
+    pub fn shoot(&mut self, s: aim::Shot) {
+        for id in self.picked() {
+            let home = self.page().owner(id).and_then(|k| self.page().panel(k)).map_or(self.page().safe(), |k| k.bbox());
+            if let Some(o) = self.page_mut().object_mut(id).filter(|o| !o.locked && matches!(o.kind, Kind::Character(_))) {
+                aim::frame(o, s, home);
+            }
+        }
+    }
+
+    /// Gives every selected character the change made on one of them.
+    pub fn change_looks(&mut self, old: &CharSpec, new: &CharSpec) {
+        for id in self.picked() {
+            if let Some(o) = self.page_mut().object_mut(id)
+                && let Kind::Character(c) = &o.kind
+            {
+                let c = assets::with_change(c, old, new);
+                o.dress(c);
+            }
+        }
+    }
+
+    /// The next face or pose of the selected characters.
+    fn next_look(&mut self, by: i32, face: bool) {
+        let Some(Kind::Character(c)) = self.object.and_then(|id| self.page().object(id)).map(|o| o.kind.clone()) else { return };
+        let mut new = c.clone();
+        fn turn<T: Copy + PartialEq>(all: &[(T, &str)], v: &mut T, by: i32) {
+            let i = all.iter().position(|x| x.0 == *v).unwrap_or(0) as i32;
+            *v = all[(i + by).rem_euclid(all.len() as i32) as usize].0;
+        }
+        match new.pet.as_mut().filter(|p| !p.human && !face) {
+            Some(p) => turn(crate::pets::Stance::ALL, &mut p.stance, by),
+            None if face => turn(assets::Face::ALL, &mut new.face, by),
+            None => turn(assets::Pose::ALL, &mut new.pose, by),
+        }
+        self.change_looks(&c, &new);
+    }
+
+    fn sync_fills(&mut self) {
+        let p = self.page_mut();
+        sync_fills(p);
+        aim::follow(p);
+    }
+
+    /// Orders a drawing of the visible part when the page or the view changed.
+    fn refresh_preview(&mut self, ctx: &Context, visible: crate::model::Rect, scale: f32) {
+        let page = crate::numbers::shown(&self.project, self.page);
+        if self.drawn.as_ref() != Some(&page) {
+            self.drawn = Some(page.clone());
+            self.serial += 1;
+            self.asked = None;
+        }
+        // A graphics card takes pictures only up to some size; a wider window gets a slightly softer preview.
+        let most = ctx.input(|i| i.max_texture_side) as f32 - 2.0;
+        let scale = scale.min(most / visible.w().max(visible.h()).max(0.1));
+        let q = |v: f32| (v * scale).round() as i32;
+        let key = [q(visible.x0), q(visible.y0), q(visible.x1), q(visible.y1), (scale * 1000.0) as i32];
+        if self.asked != Some(key) && visible.w() > 0.1 && visible.h() > 0.1 {
+            self.asked = Some(key);
+            self.worker.request(Request { page, rect: visible, scale, serial: self.serial });
+        }
+        if let Some(f) = self.worker.take() {
+            self.render_ms = f.millis;
+            let mut f = f;
+            if self.grey {
+                for p in f.pixmap.data_mut().as_chunks_mut::<4>().0 {
+                    let y = ((p[0] as u32 * 299 + p[1] as u32 * 587 + p[2] as u32 * 114 + 500) / 1000) as u8;
+                    *p = [y, y, y, p[3]];
+                }
+            }
+            let img = egui::ColorImage::from_rgba_premultiplied([f.pixmap.width() as usize, f.pixmap.height() as usize], f.pixmap.data());
+            let t = ctx.load_texture("canvas", img, egui::TextureOptions::LINEAR);
+            self.tex = Some((t, f.rect, f.page));
+        }
+    }
+
+    // ------------------------------------------------------------- network
+
+    pub fn start_search(&mut self, ctx: &Context, page: u32) {
+        if self.online.off.contains(&self.online.query.source) {
+            return;
+        }
+        self.online.query.page = page;
+        if page == 0 {
+            self.online.results.clear();
+            self.online.thumbs.clear();
+            self.online.checks.clear();
+        }
+        self.online.error = None;
+        self.online.retry = None;
+        let (q, c) = (self.online.query.clone(), ctx.clone());
+        self.online.job = Some(online::spawn(move || c.request_repaint(), move || online::search(&q)));
+    }
+
+    pub fn download(&mut self, h: Hit, at: Option<P>) {
+        if self.online.downloads.iter().any(|d| d.0 == h) {
+            return;
+        }
+        self.online.error = None;
+        self.online.retry = None;
+        self.say(tf("Downloading: {}", &[&h.title]));
+        let hit = h.clone();
+        let is_font = h.license.starts_with("OFL");
+        let job = online::spawn(|| {}, move || if is_font { Ok((online::font(&hit.file)?, hit)) } else { online::download(&hit).map(|(d, h)| (vec![d], h)) });
+        self.online.downloads.push((h, at, job));
+    }
+
+    /// The finished photo goes to its object if that still exists.
+    fn poll_photo(&mut self) {
+        for n in (0..self.photo_jobs.len()).rev() {
+            let Ok(r) = self.photo_jobs[n].job.try_recv() else { continue };
+            let PhotoJob { id, from, want, .. } = self.photo_jobs.remove(n);
+            match r {
+                Ok(new) => {
+                    let o = self.project.pages.iter_mut().find_map(|p| p.object_mut(id));
+                    // A photo swapped in the meantime is left alone.
+                    if let Some(Kind::Image(i)) = o.map(|o| &mut o.kind).filter(|k| matches!(k, Kind::Image(i) if *i.origin.as_ref().unwrap_or(&i.asset) == from)) {
+                        (i.asset, i.origin, i.photo) = (new.id, Some(from), want);
+                    }
+                }
+                Err(e) => self.fail(e),
+            }
+        }
+    }
+
+    fn poll_network(&mut self, ctx: &Context) {
+        self.poll_photo();
+        if let Some(r) = self.online.job.as_ref().and_then(|j| j.try_recv().ok()) {
+            self.online.job = None;
+            match r {
+                Ok(r) => {
+                    // Pages of answers can overlap.
+                    for h in r.hits {
+                        if !self.online.results.iter().any(|o| o.file == h.file) {
+                            self.online.results.push(h);
+                        }
+                    }
+                    self.online.searched = r.searched;
+                    self.online.more = r.more;
+                }
+                Err(e) => self.online.error = Some(e),
+            }
+        }
+        for i in (0..self.online.downloads.len()).rev() {
+            let Ok(r) = self.online.downloads[i].2.try_recv() else { continue };
+            let (h, at, _) = self.online.downloads.remove(i);
+            match r {
+                Ok((files, _)) if h.license.starts_with("OFL") => {
+                    if crate::text::add_font(&h.title, files.clone()) {
+                        let _ = self.library.add_font(&h.title, &files);
+                        let miss = crate::text::missing_glyphs(&h.title, crate::text::POLISH);
+                        if miss.is_empty() {
+                            self.say(tf("The font {} is ready to use", &[&h.title]));
+                        } else {
+                            self.fail(tf("Font {} added, but it lacks these letters: {miss}", &[&h.title, &miss]));
+                        }
+                    } else {
+                        self.fail(tf("Could not read the font {}", &[&h.title]));
+                    }
+                }
+                Ok((mut files, h)) => match self.store.import(&h.title, files.remove(0), &h.license, &h.page_url, &h.author) {
+                    Ok(a) => {
+                        if let Err(e) = self.library.add(&a) {
+                            self.fail(tf("Library: {e:#}", &[&format!("{:#}", e)]));
+                        }
+                        self.add_asset(&a, a.ext != "svg", None, at);
+                        self.say(tf("Added: {}", &[&h.title]));
+                    }
+                    Err(e) => self.fail(format!("{}: {e:#}", h.title)),
+                },
+                Err(e) => {
+                    // It stays in the panel too, because the status bar fades after a while.
+                    let msg = format!("{}: {e}", h.title);
+                    self.online.error = Some(tf("{msg}. You can also open the file’s page (the licence link under the thumbnail), save it and drop it on the window.", &[&msg]));
+                    self.online.retry = Some((h, at));
+                    self.fail(msg);
+                }
+            }
+        }
+        for i in (0..self.online.checks.len()).rev() {
+            let Ok(r) = self.online.checks[i].1.try_recv() else { continue };
+            let (url, _) = self.online.checks.remove(i);
+            match r {
+                Ok(h) => self.online.results.iter_mut().filter(|o| o.page_url == url).for_each(|o| *o = h.clone()),
+                // Another licence or no answer: the picture is not offered.
+                Err(_) => self.online.results.retain(|o| o.page_url != url),
+            }
+        }
+        for i in (0..self.online.thumbs.len()).rev() {
+            let Ok(r) = self.online.thumbs[i].1.try_recv() else { continue };
+            let (url, _) = self.online.thumbs.remove(i);
+            match r.ok().and_then(|d| crate::render::preview(&d, 260.0)) {
+                Some(im) => {
+                    let im = im.thumbnail(260, 260).to_rgba8();
+                    let c = egui::ColorImage::from_rgba_unmultiplied([im.width() as usize, im.height() as usize], &im);
+                    self.thumbs.insert(url.clone(), ctx.load_texture(url, c, Default::default()));
+                }
+                None => {
+                    self.online.failed.insert(url);
+                }
+            }
+        }
+        if !self.online.downloads.is_empty() || self.online.job.is_some() || !self.online.thumbs.is_empty() || !self.online.checks.is_empty() {
+            ctx.request_repaint_after_secs(0.15);
+        }
+    }
+
+    /// Reads the licence of a picture before it is shown.
+    pub fn check_license(&mut self, ctx: &Context, h: &Hit) {
+        if self.online.checks.len() < 2 && !self.online.checks.iter().any(|c| c.0 == h.page_url) {
+            let (h, c) = (h.clone(), ctx.clone());
+            self.online.checks.push((h.page_url.clone(), online::spawn(move || c.request_repaint(), move || online::verified(&h))));
+        }
+    }
+
+    /// A thumbnail from the network; at most four are fetched at once.
+    pub fn web_thumb(&mut self, ctx: &Context, url: &str) -> Option<TextureHandle> {
+        if let Some(t) = self.thumbs.get(url) {
+            return Some(t.clone());
+        }
+        let known = self.online.failed.contains(url) || self.online.thumbs.iter().any(|t| t.0 == url);
+        if !url.is_empty() && !known && self.online.thumbs.len() < 4 {
+            let (u, c) = (url.to_string(), ctx.clone());
+            self.online.thumbs.push((url.into(), online::spawn(move || c.request_repaint(), move || online::fetch(&u))));
+        }
+        None
+    }
+
+    /// A thumbnail of the whole page; for a strip only its beginning.
+    pub fn page_thumb(&mut self, ctx: &Context, key: &str, make: impl FnOnce(&Store) -> Page) -> Option<TextureHandle> {
+        if let Some(t) = self.thumbs.get(key) {
+            return Some(t.clone());
+        }
+        if self.thumb_budget == 0 {
+            ctx.request_repaint();
+            return None;
+        }
+        self.thumb_budget = 0;
+        let p = make(&self.store);
+        let r = p.trim();
+        let r = crate::model::Rect::new(r.x0, r.y0, r.x1, r.y1.min(r.x0 + r.w() * 1.5));
+        let pm = self.store.render(&p, r, 360.0 / r.w().max(r.h()), false).ok()?;
+        let img = egui::ColorImage::from_rgba_premultiplied([pm.width() as usize, pm.height() as usize], pm.data());
+        let t = ctx.load_texture(key, img, Default::default());
+        self.thumbs.insert(key.into(), t.clone());
+        Some(t)
+    }
+
+    /// A thumbnail of an object drawn by the same code as the canvas.
+    pub fn thumb(&mut self, ctx: &Context, key: &str, make: impl FnOnce() -> (Vec<Object>, P)) -> Option<TextureHandle> {
+        self.thumb_panel(ctx, key, || {
+            let (objs, size) = make();
+            let mut k = Panel::new(Rect::new(0.0, 0.0, size[0], size[1]).poly());
+            k.border = Border::None;
+            k.fill = None;
+            for o in objs {
+                if o.fills_panel() {
+                    k.layer_mut(L_BG).objects.push(o);
+                } else {
+                    k.layer_mut(L_TEXT).objects.push(o);
+                }
+            }
+            (k, size)
+        })
+    }
+
+    /// A thumbnail of one panel on a sheet of the given size.
+    pub fn thumb_panel(&mut self, ctx: &Context, key: &str, make: impl FnOnce() -> (Panel, P)) -> Option<TextureHandle> {
+        if let Some(t) = self.thumbs.get(key) {
+            return Some(t.clone());
+        }
+        if self.thumb_budget == 0 {
+            ctx.request_repaint();
+            return None;
+        }
+        self.thumb_budget -= 1;
+        let (k, size) = make();
+        let mut p = Page::print("", size[0], size[1]);
+        p.bleed = 0.0;
+        p.bg = [CARD.r(), CARD.g(), CARD.b()];
+        p.panels = vec![k];
+        let scale = 190.0 / size[0].max(size[1]);
+        let pm = self.store.render(&p, p.trim(), scale, false).ok()?;
+        let img = egui::ColorImage::from_rgba_premultiplied([pm.width() as usize, pm.height() as usize], pm.data());
+        let t = ctx.load_texture(key, img, Default::default());
+        self.thumbs.insert(key.into(), t.clone());
+        Some(t)
+    }
+
+    pub fn forget_thumb(&mut self, key: &str) {
+        self.thumbs.remove(key);
+    }
+}
+
+/// Asks for a file with the system window. The test robot gives the paths itself.
+pub fn ask(dialog: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
+    if cfg!(test) {
+        #[cfg(test)]
+        return monkey::answer();
+    }
+    #[cfg(feature = "ui-test")]
+    if let Some(p) = robot::next_path() {
+        return Some(p);
+    }
+    dialog()
+}
+
+/// The project name without characters forbidden in file names.
+pub fn file_name(name: &str) -> String {
+    let s: String = name.trim().chars().map(|c| if c.is_alphanumeric() || " -_".contains(c) { c } else { '_' }).collect();
+    if s.is_empty() { "comic".into() } else { s }
+}
+
+/// Objects that fill the panel take its place and size.
+fn sync_fills(p: &mut Page) {
+    for k in &mut p.panels {
+        let b = k.bbox();
+        for o in k.objects_mut().filter(|o| o.fills_panel()) {
+            (o.pos, o.size) = (b.center(), [b.w(), b.h()]);
+        }
+    }
+}
+
+/// How many times wider the lettering will be with the new word.
+fn wide(t: &TextStyle, new: &str) -> f32 {
+    let w = |s: &str| {
+        let t = TextStyle { text: s.into(), ..t.clone() };
+        crate::text::layout(&t, 10.0, &|_, _| 1e6).map_or(0.0, |l| l.width())
+    };
+    (w(new) / w(&t.text).max(0.1)).clamp(0.05, 40.0)
+}
+
+/// Fits the object's size to the text after it changed.
+pub fn refit(o: &mut Object) {
+    match &mut o.kind {
+        // An empty balloon stays as it was: it waits for words, for example in a worksheet.
+        Kind::Bubble(b) if b.text.text.trim().is_empty() => {}
+        Kind::Bubble(b) if b.auto_size && b.shape != BubbleShape::Custom => {
+            let new = bubble::auto_size(b);
+            // The tail keeps its distance from the balloon's edge.
+            for t in b.tails.iter_mut().filter(|t| t.mids.is_empty()) {
+                for i in 0..2 {
+                    t.tip[i] += t.tip[i].signum() * (new[i] - o.size[i]) / 2.0;
+                }
+            }
+            o.size = new;
+        }
+        Kind::Text(t) if !t.stretch => {
+            let w = o.size[0];
+            if let Some(l) = crate::text::layout(&t.text, t.text.size_pt, &|_, _| w) {
+                let h = l.tall().max(2.0);
+                // The top edge stays in place.
+                let top = o.to_page([0.0, -o.size[1] / 2.0]);
+                o.size[1] = h;
+                let moved = o.to_page([0.0, -h / 2.0]);
+                o.pos = add(o.pos, sub(top, moved));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Letters of the window: Inter, one file with every weight.
+fn letters_of_window(ctx: &Context) {
+    const INTER: &[u8] = include_bytes!("../../assets/ui/InterVariable.ttf");
+    let mut f = egui::FontDefinitions::default();
+    // The built-in letters follow as a source of rare signs.
+    let rest = f.families.get(&egui::FontFamily::Proportional).cloned().unwrap_or_default();
+    for (name, weight, family) in [("window", 400.0, egui::FontFamily::Proportional), ("window-bold", 600.0, egui::FontFamily::Name("bold".into()))] {
+        let tweak = egui::FontTweak { scale: 0.95, coords: egui::epaint::text::VariationCoords::new([(b"wght", weight)]), ..Default::default() };
+        f.font_data.insert(name.into(), std::sync::Arc::new(egui::FontData::from_static(INTER).tweak(tweak)));
+        f.families.insert(family, std::iter::once(name.to_string()).chain(rest.iter().cloned()).collect());
+    }
+    ctx.set_fonts(f);
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("real-bold"), true));
+}
+
+fn style(ctx: &Context, edges: bool) {
+    ctx.options_mut(|o| o.zoom_with_keyboard = false);
+    ctx.set_theme(egui::Theme::Light);
+    ctx.style_mut_of(egui::Theme::Light, |s| {
+        let fresh = egui::Style::default();
+        let v = &mut s.visuals;
+        v.panel_fill = Color32::from_rgb(251, 250, 249);
+        v.window_fill = Color32::WHITE;
+        v.override_text_color = Some(INK);
+        v.window_corner_radius = 12.into();
+        v.menu_corner_radius = 8.into();
+        v.window_stroke = egui::Stroke::new(1.0, LINE);
+        // Shadows fall straight down.
+        v.window_shadow = egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(33) };
+        v.popup_shadow = egui::Shadow { offset: [0, 4], blur: 16, spread: 0, color: Color32::from_black_alpha(40) };
+        // This is also the bar with the title of a window.
+        v.widgets.open.weak_bg_fill = CARD;
+        v.widgets.open.bg_fill = HOVER;
+        v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, LINE);
+        s.spacing.window_margin = 16.into();
+        s.spacing.menu_margin = 8.into();
+        v.selection.bg_fill = ACCENT_SOFT;
+        v.selection.stroke = egui::Stroke::new(1.0, ACCENT_DARK);
+        v.hyperlink_color = ACCENT_DARK;
+        v.handle_shape = egui::style::HandleShape::Circle;
+        for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open, &mut v.widgets.noninteractive] {
+            w.corner_radius = 6.into();
+        }
+        v.text_edit_bg_color = Some(if edges { Color32::WHITE } else { CARD });
+        // Nothing has a frame at rest, unless the person asked for clear outlines.
+        v.widgets.inactive.bg_stroke = if edges { egui::Stroke::new(1.0, EDGE) } else { egui::Stroke::NONE };
+        v.widgets.inactive.weak_bg_fill = CARD;
+        // Tick boxes and slider tracks.
+        v.widgets.inactive.bg_fill = Color32::from_rgb(214, 207, 202);
+        v.widgets.hovered.weak_bg_fill = HOVER;
+        v.widgets.hovered.bg_fill = Color32::from_rgb(196, 188, 182);
+        v.widgets.hovered.fg_stroke = egui::Stroke::new(1.5, MUTED);
+        v.widgets.hovered.bg_stroke = if edges { egui::Stroke::new(1.0, MUTED) } else { egui::Stroke::NONE };
+        v.widgets.hovered.expansion = 0.0;
+        v.widgets.active.weak_bg_fill = ACCENT_SOFT;
+        // The focus of the keyboard has this ring.
+        v.widgets.active.bg_stroke = egui::Stroke::new(2.0, ACCENT);
+        v.widgets.active.expansion = 0.0;
+        s.spacing.item_spacing = egui::vec2(8.0, 7.0);
+        s.spacing.button_padding = egui::vec2(8.0, 5.0);
+        s.spacing.interact_size.y = 26.0;
+        s.spacing.slider_width = 130.0;
+        s.text_styles = fresh.text_styles;
+        for f in s.text_styles.values_mut() {
+            f.size *= 1.04;
+        }
+    });
+}
+
+impl eframe::App for App {
+    fn raw_input_hook(&mut self, ctx: &Context, raw: &mut egui::RawInput) {
+        #[cfg(feature = "ui-test")]
+        if let Some(r) = &mut self.robot {
+            r.step(ctx, raw);
+        }
+        self.catch_tab(ctx, raw);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        // At 125% scale a one-pixel gap stays between panels. The background must not be black there.
+        ui.painter().rect_filled(ui.max_rect(), 0, DESK);
+        self.thumb_budget = 4;
+        self.poll_network(&ctx);
+        self.shortcuts(&ctx);
+        let closing = ctx.input(|i| i.viewport().close_requested());
+        if closing && self.dirty && !self.quitting {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.ask_save = Some(AfterSave::Quit);
+        }
+        if self.quitting && !closing {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        let title = format!("{}{} – Kadrino", if self.dirty { "• " } else { "" }, self.project.name);
+        if ctx.input(|i| i.viewport().title.as_deref() != Some(&title)) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+        }
+        self.sync_fills();
+        self.top_bar(ui);
+        self.bottom_bar(ui);
+        self.page_strip(ui);
+        self.rail(ui);
+        if !self.roomy {
+            self.side_panel(ui);
+            self.inspector_panel(ui);
+        }
+        self.keep_ui_size(&ctx);
+        self.canvas(ui);
+        self.dialogs(&ctx);
+        // On a narrow page the margin must not take the whole width.
+        for p in &mut self.project.pages {
+            p.margin = p.margin.min(p.w.min(p.h) / 2.0 - 1.0).max(0.0);
+        }
+        self.sync_fills();
+        self.track_changes(&ctx);
+        self.autosave(&ctx);
+        if self.status.1 > 0.0 {
+            self.status.1 -= ctx.input(|i| i.stable_dt).min(0.1) as f64;
+            ctx.request_repaint_after_secs(0.1);
+        }
+        #[cfg(feature = "ui-test")]
+        if let Some(r) = &self.robot {
+            r.draw(&ctx);
+        }
+    }
+
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        if self.dirty && !self.quitting {
+            // Closed from outside (such as a logout): the copy is left behind.
+            if let Some(p) = storage::autosave_path() {
+                let _ = storage::save(&p, &self.project, &self.store);
+            }
+        }
+    }
+}

@@ -1,0 +1,25 @@
+wait 60
+key ctrl N
+wait 40
+click 566 278
+wait 50
+click 39 388
+wait 40
+film target/film/06-effects
+wait 15
+click 590 250
+wait 10
+click 129 187
+wait 30
+click 820 250
+wait 10
+click 129 400
+wait 30
+click 590 600
+wait 10
+click 321 293
+wait 40
+wait 50
+cut
+wait 30
+quit

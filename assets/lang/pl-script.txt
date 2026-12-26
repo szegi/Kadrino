@@ -1,0 +1,9 @@
+# Polish words understood in a script, next to the English ones from src/script.rs
+heading = STRONA KADR PLANSZA SCENA
+sound = DŹWIĘK ONOMATOPEJA
+caption = NARRATORKA NARRACJA OPIS
+whisper = szep cicho
+shout = krzy wrzes woła głośno
+think = myśl mysl
+radio = telefon przez ekran
+shaky = drż słab strach płacz

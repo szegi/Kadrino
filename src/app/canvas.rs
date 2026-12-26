@@ -1,0 +1,1433 @@
+//! The canvas: page preview, handles and all mouse gestures.
+use super::*;
+use crate::curve::{self, Node};
+use crate::geom::{EdgeRef, dot, len, lerp};
+use egui::{Align2, CursorIcon, FontId, Pos2, Sense, Shape, Stroke, StrokeKind, Ui, pos2};
+
+type R = crate::model::Rect;
+
+pub enum Drag {
+    Pan,
+    Edge { group: Vec<(EdgeRef, bool)>, orig: Vec<Panel>, start: P, normal: P },
+    Vertex { panel: u64, index: usize, orig: Panel },
+    /// The outline in "Points" mode.
+    Shape(Box<super::points::Reshape>),
+    /// Stretching a panel by a corner of the frame around it.
+    Size { orig: Panel, corner: usize },
+    MovePanel { ids: Vec<u64>, orig: Vec<Panel>, start: P },
+    Knife { start: P },
+    NewPanel { start: P },
+    /// The main object and the starting positions of the other selected ones.
+    Move { orig: Object, rest: Vec<(u64, P)>, start: P },
+    /// Selecting with a rectangle.
+    Marquee { start: P, keep: bool },
+    Resize { orig: Object, corner: usize },
+    /// Scaling several objects by a corner of the frame around them.
+    ResizeMany { orig: Vec<Object>, frame: R, corner: usize },
+    Rotate { id: u64 },
+    /// Tip of the tail or one of its middle points.
+    Tail { id: u64, index: usize, mid: Option<usize> },
+    /// A circle that sticks out of the frame: its centre or its size.
+    Spot { id: u64, index: usize, size: bool },
+    /// Freehand outline of a new balloon.
+    DrawBubble { pts: Vec<P> },
+    DrawTone { pts: Vec<P> },
+    /// Centre of the effect's rays.
+    RayCenter { id: u64 },
+    /// Moving the picture inside its panel.
+    Focus { id: u64, start: P, from: P, size: P, half: P },
+    /// Moving the grid of tiles.
+    Tiles { id: u64, start: P, from: P },
+    Draw { pts: Vec<P> },
+    Erase,
+}
+
+const GRAB: f32 = 8.0;
+
+pub(super) struct Map {
+    rect: egui::Rect,
+    center: P,
+    pub zoom: f32,
+}
+
+impl Map {
+    pub fn s(&self, p: P) -> Pos2 {
+        let c = self.rect.center();
+        pos2(c.x + (p[0] - self.center[0]) * self.zoom, c.y + (p[1] - self.center[1]) * self.zoom)
+    }
+    pub fn p(&self, s: Pos2) -> P {
+        let c = self.rect.center();
+        [self.center[0] + (s.x - c.x) / self.zoom, self.center[1] + (s.y - c.y) / self.zoom]
+    }
+    fn rect(&self, r: R) -> egui::Rect {
+        egui::Rect::from_min_max(self.s([r.x0, r.y0]), self.s([r.x1, r.y1]))
+    }
+}
+
+/// A panel with a new shape; the objects keep their relative places.
+pub(super) fn reflow(orig: &Panel, shape: &[Node]) -> Panel {
+    let mut k = orig.clone();
+    k.set_nodes(shape);
+    let (a, b) = (orig.bbox(), k.bbox());
+    for o in k.objects_mut() {
+        if o.fills_panel() {
+            // A tiled pattern stays where it is and the panel only uncovers it.
+            if let Kind::Image(i) = &mut o.kind && i.tile.is_some() {
+                i.keep_tiles(a, b);
+            }
+            continue;
+        }
+        o.pos = [b.x0 + (o.pos[0] - a.x0) / a.w() * b.w(), b.y0 + (o.pos[1] - a.y0) / a.h() * b.h()];
+    }
+    k
+}
+
+/// A panel with the given width and height; the top left corner stays in place.
+pub(super) fn resized(orig: &Panel, w: f32, h: f32) -> Panel {
+    let b = orig.bbox();
+    stretched(orig, [b.x0, b.y0], [w / b.w(), h / b.h()])
+}
+
+fn stretched(orig: &Panel, fixed: P, k: P) -> Panel {
+    let scale = |p: P| [0, 1].map(|i| fixed[i] + (p[i] - fixed[i]) * k[i]);
+    let v: Vec<Node> = orig.nodes().iter().map(|n| Node { p: scale(n.p), out: n.out.map(|o| o.map(scale)) }).collect();
+    reflow(orig, &v)
+}
+
+fn shift_panel(orig: &Panel, d: P) -> Panel {
+    let mut k = orig.clone();
+    k.poly.iter_mut().for_each(|p| *p = add(*p, d));
+    k.objects_mut().for_each(|o| o.pos = add(o.pos, d));
+    k
+}
+
+impl App {
+    fn layout_mode(&self) -> bool {
+        self.tab == Tab::Panels
+    }
+
+    pub fn canvas(&mut self, ui: &mut Ui) {
+        egui::CentralPanel::no_frame().frame(egui::Frame::new().fill(DESK)).show(ui, |ui| {
+            let rect = ui.available_rect_before_wrap();
+            let resp = ui.allocate_rect(rect, Sense::click_and_drag());
+            if self.view.fitted && self.view.rect.size() != rect.size() && self.drag.is_none() {
+                self.view.fit = true;
+            }
+            self.view.rect = rect;
+            let ctx = ui.ctx().clone();
+            self.navigate(&ctx, &resp, rect);
+            let m = Map { rect, center: self.view.center, zoom: self.view.zoom };
+            let painter = ui.painter_at(rect);
+
+            // The page: shadow, last texture, guides.
+            let page_rect = m.rect(self.page().bleed_rect());
+            painter.rect_filled(page_rect.translate(egui::vec2(0.0, 3.0)).expand(2.0), 2, Color32::from_black_alpha(36));
+            let bg = self.page().bg;
+            painter.rect_filled(page_rect, 0, Color32::from_rgb(bg[0], bg[1], bg[2]));
+            let (a, b) = (m.p(rect.min), m.p(rect.max));
+            let br = self.page().bleed_rect();
+            let vis = R::new(a[0].max(br.x0), a[1].max(br.y0), b[0].min(br.x1), b[1].min(br.y1));
+            self.refresh_preview(&ctx, vis, m.zoom * ctx.pixels_per_point());
+            if let Some((t, r, id)) = &self.tex
+                && *id == self.page().id {
+                    painter.image(t.id(), m.rect(*r), egui::Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
+                }
+            if self.perspective && self.tab == Tab::Draw {
+                self.draw_perspective(&painter, &m);
+            }
+            if self.guides {
+                self.draw_guides(&painter, &m);
+            }
+            self.gestures(&ctx, &resp, &m);
+            self.draw_handles(&painter, &m, &ctx, &resp);
+            self.drops(&ctx, &resp, &m, &painter);
+            self.inline_editor(ui, &m);
+            self.quick_bar(ui, &m);
+            self.toast_bar(ui, rect);
+        });
+    }
+
+    fn navigate(&mut self, ctx: &Context, resp: &egui::Response, rect: egui::Rect) {
+        if self.view.fit {
+            let b = self.page().bleed_rect();
+            let webtoon = self.page().kind == PageKind::Webtoon;
+            let kx = (rect.width() - 50.0) / b.w();
+            let ky = (rect.height() - 40.0) / b.h();
+            if webtoon && ky < kx * 0.6 {
+                self.view.zoom = (kx * 0.6).min(6.0);
+                self.view.center = [b.center()[0], b.y0 + rect.height() / 2.0 / self.view.zoom - 6.0];
+            } else {
+                self.view.zoom = kx.min(ky).max(0.05);
+                self.view.center = b.center();
+            }
+            self.view.fit = false;
+            self.view.fitted = true;
+        }
+        if !resp.hovered() {
+            return;
+        }
+        let (scroll, zoom, ptr) = ctx.input(|i| (i.smooth_scroll_delta(), i.zoom_delta(), i.pointer.hover_pos()));
+        self.view.fitted &= zoom == 1.0 && scroll == egui::Vec2::ZERO;
+        if zoom != 1.0 {
+            let m = Map { rect, center: self.view.center, zoom: self.view.zoom };
+            let at = ptr.unwrap_or(rect.center());
+            let before = m.p(at);
+            self.view.zoom = (self.view.zoom * zoom).clamp(0.05, 60.0);
+            let m = Map { zoom: self.view.zoom, ..m };
+            self.view.center = add(self.view.center, sub(before, m.p(at)));
+        } else if scroll != egui::Vec2::ZERO {
+            self.view.center = sub(self.view.center, [scroll.x / self.view.zoom, scroll.y / self.view.zoom]);
+            // The page cannot escape from the window.
+            let b = self.page().bleed_rect();
+            self.view.center = [self.view.center[0].clamp(b.x0, b.x1), self.view.center[1].clamp(b.y0, b.y1)];
+        }
+    }
+
+    pub fn zoom_by(&mut self, k: f32) {
+        self.view.zoom = (self.view.zoom * k).clamp(0.05, 60.0);
+        self.view.fitted = false;
+    }
+
+    /// Rays from the vanishing point and the horizon line. They are never exported.
+    fn draw_perspective(&self, p: &egui::Painter, m: &Map) {
+        let page = self.page();
+        let sheet = m.rect(page.trim());
+        let p = p.with_clip_rect(sheet.intersect(p.clip_rect()));
+        let c = m.s([page.w * self.vanish[0], page.h * self.vanish[1]]);
+        let far = sheet.width() + sheet.height();
+        let line = Stroke::new(1.0, Color32::from_rgba_unmultiplied(0, 120, 200, 90));
+        for i in 0..36 {
+            let (s, k) = (i as f32 * std::f32::consts::TAU / 36.0).sin_cos();
+            p.line_segment([c, c + egui::vec2(k, s) * far], line);
+        }
+        p.hline(sheet.x_range(), c.y, Stroke::new(1.6, Color32::from_rgba_unmultiplied(0, 120, 200, 200)));
+        p.circle_filled(c, 5.0, Color32::from_rgb(0, 120, 200));
+    }
+
+    fn draw_guides(&self, p: &egui::Painter, m: &Map) {
+        let page = self.page();
+        if page.kind == PageKind::Print {
+            if page.bleed > 0.0 {
+                p.rect_stroke(m.rect(page.trim()), 0, Stroke::new(1.0, Color32::from_rgba_unmultiplied(204, 62, 38, 170)), StrokeKind::Middle);
+            }
+            if page.spread {
+                let t = m.rect(page.trim());
+                let x = t.center().x;
+                p.rect_filled(egui::Rect::from_x_y_ranges(x - crate::spread::FOLD * m.zoom..=x + crate::spread::FOLD * m.zoom, t.y_range()), 0, Color32::from_rgba_unmultiplied(0, 140, 170, 14));
+                p.extend(Shape::dashed_line(&[pos2(x, t.min.y - 10.0), pos2(x, t.max.y + 10.0)], Stroke::new(1.2, Color32::from_rgba_unmultiplied(0, 120, 150, 190)), 8.0, 5.0));
+                p.text(pos2(x, t.min.y - 12.0), egui::Align2::CENTER_BOTTOM, "fold", egui::FontId::proportional(11.0), GUIDE);
+            }
+            let r = m.rect(page.safe());
+            let c = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
+            p.extend(Shape::dashed_line(&c, Stroke::new(1.0, Color32::from_rgba_unmultiplied(0, 140, 170, 130)), 5.0, 4.0));
+        } else {
+            // Places where the export will cut the strip into files.
+            let plat = crate::export::PLATFORMS[self.export.platform];
+            let cuts = crate::export::cut_points(page, plat.2 as f32 * page.w / plat.1 as f32);
+            for (i, c) in cuts.iter().enumerate().take(cuts.len().saturating_sub(1)) {
+                let (a, b) = (m.s([0.0, c.1]), m.s([page.w, c.1]));
+                let line = [a - egui::vec2(26.0, 0.0), b + egui::vec2(8.0, 0.0)];
+                p.extend(Shape::dashed_line(&line, Stroke::new(1.0, Color32::from_rgba_unmultiplied(0, 140, 170, 170)), 6.0, 4.0));
+                p.text(line[0] - egui::vec2(4.0, 0.0), egui::Align2::RIGHT_CENTER, tf("file {}", &[&(i + 2)]), egui::FontId::proportional(11.0), GUIDE);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------- hits
+
+    fn hit_vertex(&self, m: &Map, s: Pos2) -> Option<(u64, usize)> {
+        let k = self.panels.first().and_then(|id| self.page().panel(*id))?;
+        let v = k.corners();
+        if self.panels.len() != 1 || v.len() > curve::MANY {
+            return None;
+        }
+        (0..v.len()).find(|&i| m.s(v[i]).distance(s) < GRAB).map(|i| (k.id, i))
+    }
+
+    /// A panel with a dense outline shows no vertices, only the corners of the frame around it.
+    fn framed(&self) -> Option<&Panel> {
+        let [id] = self.panels[..] else { return None };
+        self.page().panel(id).filter(|k| k.corners().len() > curve::MANY)
+    }
+
+    fn hit_frame(&self, m: &Map, s: Pos2) -> Option<(Panel, usize)> {
+        let k = self.framed()?;
+        k.bbox().poly().iter().position(|c| m.s(*c).distance(s) < GRAB + 4.0).map(|i| (k.clone(), i))
+    }
+
+    fn hit_edge(&self, m: &Map, s: Pos2) -> Option<EdgeRef> {
+        let p = m.p(s);
+        let mut best = (GRAB / m.zoom, None);
+        for (pi, k) in self.page().panels.iter().enumerate().rev() {
+            let v = k.nodes();
+            let c = k.corners();
+            for ei in (0..v.len()).filter(|i| geom::movable(&c, *i)) {
+                let d = curve::nearest(&v, ei, p).0;
+                if d < best.0 {
+                    best = (d, Some((pi, ei)));
+                }
+            }
+        }
+        best.1
+    }
+
+    /// The topmost visible and unlocked object under the cursor.
+    pub(super) fn hit_object(&self, p: P) -> Option<u64> {
+        // A locked character hides what is below it. A locked background lets clicks through.
+        // First what is really visible under the cursor, only then empty corners of boxes.
+        let hit = self.hit_by(p, true, &|o| o.hit(p) && self.store.solid(o, p)).or_else(|| self.hit_with(p, true));
+        hit.filter(|id| self.page().object(*id).is_some_and(|o| !o.locked))
+    }
+
+    fn hit_with(&self, p: P, shut: bool) -> Option<u64> {
+        self.hit_by(p, shut, &|o| o.hit(p))
+    }
+
+    fn hit_by(&self, p: P, shut: bool, touch: &dyn Fn(&Object) -> bool) -> Option<u64> {
+        let page = self.page();
+        let ok = |o: &&Object| o.visible && (!o.locked || (shut && !o.fills_panel())) && touch(o);
+        if let Some(o) = page.objects.iter().rev().find(ok) {
+            return Some(o.id);
+        }
+        let open = |l: &&Layer| l.visible && !l.locked;
+        for k in page.panels.iter().rev() {
+            for l in k.layers.iter().rev().filter(open) {
+                if let Some(o) = l.objects.iter().rev().filter(|o| o.sticks_out(p) && !o.fills_panel()).find(ok) {
+                    return Some(o.id);
+                }
+            }
+        }
+        let k = page.panel(page.panel_at(p)?)?;
+        for l in k.layers.iter().rev().filter(open) {
+            for o in l.objects.iter().rev().filter(ok) {
+                // Tones lie on top of images, so they can only be grabbed in their own tab.
+                let skip = matches!(o.kind, Kind::Tone(_)) && self.tab != Tab::Tones;
+                let off = matches!(&o.kind, Kind::Tone(t) if t.area.len() > 2 && !geom::contains(&t.outline(k.bbox()), p));
+                if matches!(o.pop, Pop::None | Pop::Part) && !skip && !off {
+                    return Some(o.id);
+                }
+            }
+        }
+        None
+    }
+
+    // -------------------------------------------------------------- gestures
+
+    fn gestures(&mut self, ctx: &Context, resp: &egui::Response, m: &Map) {
+        // The keyboard question must come before `input`: asked inside, it waits for itself and hangs the program.
+        let typing = ctx.egui_wants_keyboard_input();
+        let copy = ctx.input(|i| i.modifiers.command);
+        let (space, middle, shift, alt) = ctx.input(|i| (i.key_down(Key::Space) && !typing, i.pointer.middle_down(), i.modifiers.shift, i.modifiers.alt));
+        let Some(ptr) = resp.interact_pointer_pos().or(resp.hover_pos()) else {
+            if !ctx.input(|i| i.pointer.any_down()) {
+                self.finish_drag(None, shift, alt);
+            }
+            // The mouse is over an open menu, and the menu has to be drawn every frame.
+            if self.menu {
+                resp.context_menu(|ui| self.menu_items(ui));
+            }
+            return;
+        };
+        let at = m.p(ptr);
+        if resp.drag_started() {
+            self.editing = None;
+            // Someone who moves things on the page has chosen the face already.
+            self.look_for = None;
+            let from = ctx.input(|i| i.pointer.press_origin()).unwrap_or(ptr);
+            self.before_drag = Some(self.page().clone());
+            self.drag = if space || middle { Some(Drag::Pan) } else { self.begin(m, from, shift, copy) };
+        }
+        if resp.dragged() {
+            let delta = resp.drag_delta();
+            self.continue_drag(m, at, [delta.x / m.zoom, delta.y / m.zoom], shift, alt);
+        }
+        if resp.drag_stopped() {
+            self.finish_drag(Some(at), shift, alt);
+        }
+        if resp.clicked() && self.tab != Tab::Draw && !(resp.triple_clicked() && self.editing.is_some()) {
+            self.click(m, ptr, shift);
+        }
+        if resp.clicked() && self.tab == Tab::Draw && alt {
+            self.take_color(at);
+        } else if resp.clicked() && self.tab == Tab::Draw && !self.brush.eraser {
+            self.commit_stroke(vec![at]);
+        }
+        if resp.double_clicked() {
+            self.double_click(m, ptr);
+        }
+        if resp.secondary_clicked() {
+            let p = m.p(ptr);
+            self.menu = !(self.layout_mode() && self.hit_vertex(m, ptr).is_some()) && self.tab != Tab::Draw && !self.points_mode();
+            // The menu is about what is under the cursor unless that is already selected.
+            if self.menu && self.layout_mode() {
+                self.select_object(None);
+                if let Some(id) = self.page().panel_at(p).filter(|id| !self.panels.contains(id)) {
+                    self.panels = vec![id];
+                }
+            } else if self.menu && !self.hit_with(p, true).is_some_and(|id| self.picked().contains(&id)) {
+                self.click(m, ptr, false);
+            }
+        }
+        if self.menu {
+            resp.context_menu(|ui| self.menu_items(ui));
+        }
+        if resp.secondary_clicked() && self.points_mode() {
+            self.right_click_points(m, ptr);
+        } else if resp.secondary_clicked() && self.layout_mode() {
+            // The right button removes a vertex of an irregular panel.
+            if let Some((id, i)) = self.hit_vertex(m, ptr)
+                && let Some(k) = self.page_mut().panel_mut(id) {
+                    let mut v = k.nodes();
+                    if curve::remove(&mut v, i) {
+                        k.set_nodes(&v);
+                    }
+                }
+        }
+        if resp.hovered() {
+            let icon = if space || matches!(self.drag, Some(Drag::Pan)) {
+                CursorIcon::Grabbing
+            } else if self.points_mode() {
+                if self.drag.is_some() { CursorIcon::Grabbing } else { self.points_cursor(m, ptr) }
+            } else if self.tab == Tab::Draw || (self.layout_mode() && self.tool != PanelTool::Edit) {
+                CursorIcon::Crosshair
+            } else if self.layout_mode() {
+                if self.hit_vertex(m, ptr).is_some() {
+                    CursorIcon::Move
+                } else if let Some((_, i)) = self.hit_frame(m, ptr) {
+                    if i % 2 == 0 { CursorIcon::ResizeNwSe } else { CursorIcon::ResizeNeSw }
+                } else if let Some((pi, ei)) = self.hit_edge(m, ptr) {
+                    let n = geom::edge_normal(&self.page().panels[pi].corners(), ei);
+                    if n[0].abs() > n[1].abs() { CursorIcon::ResizeHorizontal } else { CursorIcon::ResizeVertical }
+                } else {
+                    CursorIcon::Default
+                }
+            } else {
+                self.object_cursor(m, ptr)
+            };
+            ctx.set_cursor_icon(icon);
+        }
+    }
+
+    /// The cursor tells what a press will do.
+    fn object_cursor(&self, m: &Map, s: Pos2) -> CursorIcon {
+        if self.bubble_pen || self.tone_pen {
+            return CursorIcon::Crosshair;
+        }
+        if self.drag.is_some() {
+            return if matches!(self.drag, Some(Drag::Marquee { .. })) { CursorIcon::Default } else { CursorIcon::Grabbing };
+        }
+        let near = |p: P| m.s(p).distance(s) < GRAB + 4.0;
+        if let Some(o) = self.object.and_then(|id| self.page().object(id)).filter(|o| !o.locked && !o.fills_panel() && self.more.is_empty()) {
+            if near(rot_handle(o, m.zoom)) {
+                return CursorIcon::Alias;
+            }
+            if let Some(i) = o.corners().iter().position(|c| near(*c)) {
+                return if i % 2 == 0 { CursorIcon::ResizeNwSe } else { CursorIcon::ResizeNeSw };
+            }
+            if matches!(&o.kind, Kind::Bubble(b) if b.shape.has_tail() && b.tails.iter().any(|t| near(o.to_page(t.tip)))) {
+                return CursorIcon::Move;
+            }
+        }
+        match self.hit_object(m.p(s)).and_then(|id| self.page().object(id)) {
+            Some(o) if !o.fills_panel() || self.object == Some(o.id) => CursorIcon::Grab,
+            _ => CursorIcon::Default,
+        }
+    }
+
+    fn click(&mut self, m: &Map, s: Pos2, shift: bool) {
+        let p = m.p(s);
+        if self.points_mode() {
+            return self.click_points(m, s);
+        }
+        if self.layout_mode() {
+            self.select_object(None);
+            match self.page().panel_at(p) {
+                Some(id) if shift => {
+                    if self.panels.contains(&id) {
+                        self.panels.retain(|x| *x != id);
+                    } else {
+                        self.panels.push(id);
+                    }
+                }
+                Some(id) => self.panels = vec![id],
+                None => self.panels.clear(),
+            }
+            return;
+        }
+        match self.hit_object(p) {
+            Some(id) if shift => self.toggle_pick(id),
+            Some(id) => self.pick_many(vec![id]),
+            None if shift => {
+                // Panels can be collected in every tab, for example for one background.
+                if let Some(id) = self.page().panel_at(p).filter(|_| self.object.is_none()) {
+                    if self.panels.contains(&id) {
+                        self.panels.retain(|x| *x != id);
+                    } else {
+                        self.panels.push(id);
+                    }
+                }
+            }
+            None => {
+                if let Some(id) = self.hit_with(p, true) {
+                    self.select_object(Some(id));
+                    return self.say("This object is locked. Untick “Locked” on the right to change it");
+                }
+                self.select_object(None);
+                self.panels = self.page().panel_at(p).into_iter().collect();
+            }
+        }
+    }
+
+    /// The brush gets the colour of the page under the cursor.
+    fn take_color(&mut self, at: P) {
+        let page = crate::numbers::shown(&self.project, self.page);
+        if let Ok(p) = self.store.render(&page, R::new(at[0] - 0.1, at[1] - 0.1, at[0] + 0.1, at[1] + 0.1), 10.0, false)
+            && let Some(c) = p.pixels().first()
+        {
+            self.brush.color = [c.red(), c.green(), c.blue()];
+        }
+    }
+
+    fn double_click(&mut self, m: &Map, s: Pos2) {
+        let p = m.p(s);
+        if self.points_mode() {
+            return self.double_click_points(m, s);
+        }
+        if self.layout_mode() {
+            // A double click on an edge adds a vertex.
+            if self.hit_vertex(m, s).is_none()
+                && let Some((pi, ei)) = self.hit_edge(m, s) {
+                    let k = &mut self.page_mut().panels[pi];
+                    let mut v = k.nodes();
+                    let t = curve::nearest(&v, ei, p).1;
+                    curve::split(&mut v, ei, t);
+                    k.set_nodes(&v);
+                    self.panels = vec![self.page().panels[pi].id];
+                }
+            return;
+        }
+        if let Some(id) = self.hit_object(p) {
+            self.select_object(Some(id));
+            if self.page().object(id).is_some_and(|o| matches!(o.kind, Kind::Bubble(_) | Kind::Text(_))) {
+                self.editing = Some(id);
+            }
+            if self.page().object(id).is_some_and(|o| matches!(o.kind, Kind::Character(_))) {
+                self.look_for = Some(id);
+            }
+        }
+    }
+
+    fn begin(&mut self, m: &Map, s: Pos2, shift: bool, copy: bool) -> Option<Drag> {
+        let p = m.p(s);
+        if self.tab == Tab::Draw {
+            return Some(if self.brush.eraser { Drag::Erase } else { Drag::Draw { pts: vec![p] } });
+        }
+        if self.layout_mode() {
+            match self.tool {
+                PanelTool::Knife => return Some(Drag::Knife { start: p }),
+                PanelTool::Add => return Some(Drag::NewPanel { start: p }),
+                PanelTool::Points => return self.begin_points(m, s),
+                PanelTool::Edit => {}
+            }
+            // Delete should remove what is shown as selected.
+            self.select_object(None);
+            if let Some((id, index)) = self.hit_vertex(m, s) {
+                return Some(Drag::Vertex { panel: id, index, orig: self.page().panel(id)?.clone() });
+            }
+            if let Some((orig, corner)) = self.hit_frame(m, s) {
+                return Some(Drag::Size { orig, corner });
+            }
+            if let Some(e) = self.hit_edge(m, s) {
+                let page = self.page();
+                let normal = geom::edge_normal(&page.panels[e.0].corners(), e.1);
+                let group = if shift { vec![(e, true)] } else { geom::linked_edges(page, e) };
+                let d = Drag::Edge { group, orig: page.panels.clone(), start: p, normal };
+                self.panels = vec![self.page().panels[e.0].id];
+                return Some(d);
+            }
+            let id = self.page().panel_at(p)?;
+            if !self.panels.contains(&id) {
+                self.panels = vec![id];
+            }
+            let ids = self.panels.clone();
+            return Some(Drag::MovePanel { ids, orig: self.page().panels.clone(), start: p });
+        }
+        if self.bubble_pen && self.tab == Tab::Bubbles {
+            return Some(Drag::DrawBubble { pts: vec![p] });
+        }
+        if self.tone_pen && self.tab == Tab::Tones {
+            return Some(Drag::DrawTone { pts: vec![p] });
+        }
+        if let Some((id, c)) = self.ray_center()
+            && m.s(c).distance(s) < GRAB + 4.0
+        {
+            return Some(Drag::RayCenter { id });
+        }
+        // Handles of the selected object come first.
+        if let Some(o) = self.object.and_then(|id| self.page().object(id)).filter(|o| !o.locked).cloned()
+            && !o.fills_panel() && self.more.is_empty() {
+                if let Kind::Bubble(b) = &o.kind
+                    && b.shape.has_tail() {
+                        let near = |p: P| m.s(o.to_page(p)).distance(s) < GRAB + 4.0;
+                        for (index, t) in b.tails.iter().enumerate() {
+                            if near(t.tip) {
+                                return Some(Drag::Tail { id: o.id, index, mid: None });
+                            }
+                            if let Some(k) = t.mids.iter().position(|p| near(*p)) {
+                                return Some(Drag::Tail { id: o.id, index, mid: Some(k) });
+                            }
+                        }
+                    }
+                if o.pop == Pop::Part {
+                    for (index, (c, r)) in o.spots.iter().map(|v| o.spot(v)).enumerate() {
+                        for (at, size) in [(add(c, [r, 0.0]), true), (c, false)] {
+                            if m.s(at).distance(s) < GRAB + 4.0 {
+                                return Some(Drag::Spot { id: o.id, index, size });
+                            }
+                        }
+                    }
+                }
+                if m.s(rot_handle(&o, m.zoom)).distance(s) < GRAB + 4.0 {
+                    return Some(Drag::Rotate { id: o.id });
+                }
+                if let Some(corner) = o.corners().iter().position(|c| m.s(*c).distance(s) < GRAB + 4.0) {
+                    return Some(Drag::Resize { orig: o, corner });
+                }
+            }
+        if let Some(frame) = self.common_frame()
+            && let Some(corner) = frame.poly().iter().position(|c| m.s(*c).distance(s) < GRAB + 4.0)
+        {
+            return Some(Drag::ResizeMany { orig: self.picked_objects(), frame, corner });
+        }
+        // What is visible under the cursor moves. An object picked in the layer list may lie lower.
+        let free = |id: &u64| self.page().object(*id).is_some_and(|o| o.hit(p) && !o.locked);
+        let top = self.hit_object(p);
+        let id = self.object.filter(|id| self.held == Some(*id) && free(id)).or(top).or(self.object.filter(free));
+        // With Shift, on an empty place or an unselected background, dragging selects with a rectangle.
+        let Some(id) = id.filter(|id| !shift && (self.object == Some(*id) || !self.page().object(*id).is_some_and(|o| o.fills_panel()))) else {
+            return Some(Drag::Marquee { start: p, keep: shift });
+        };
+        if !self.picked().contains(&id) {
+            self.pick_many(vec![id]);
+        }
+        let mut o = self.page().object(id)?.clone();
+        if copy && !o.fills_panel() {
+            // The copy follows the cursor, the original stays in place.
+            let mut list = self.picked_objects();
+            list.retain(|x| !x.fills_panel());
+            let at = list.iter().position(|x| x.id == id)?;
+            list.swap(0, at);
+            self.duplicate_all(&list, 0.0);
+            o = self.page().object(self.object?)?.clone();
+        }
+        let id = o.id;
+        if let Kind::Image(i) = &o.kind {
+            if i.tile.is_some() {
+                return Some(Drag::Tiles { id, start: p, from: i.shift });
+            }
+            if i.fill {
+                let a = self.store.get(&i.asset)?;
+                let k = self.page().panel(self.page().owner(id)?)?;
+                let area = crate::scene::tilted(k.bbox(), i.turn);
+                let r = crate::scene::cover(area, [a.w, a.h], i.focus, i.zoom);
+                // Beyond this range the picture already touches the edge, so the move starts from there.
+                let half = [(area.w() / 2.0 / r.w()).min(0.5), (area.h() / 2.0 / r.h()).min(0.5)];
+                let from = [0, 1].map(|n| i.focus[n].clamp(half[n], 1.0 - half[n]));
+                return Some(Drag::Focus { id, start: p, from, half, size: [r.w() * if o.flip { -1.0 } else { 1.0 }, r.h()] });
+            }
+        }
+        let rest = self.picked_objects().iter().filter(|x| x.id != id && !x.locked && !x.fills_panel()).map(|x| (x.id, x.pos)).collect();
+        (!o.fills_panel()).then_some(Drag::Move { orig: o, rest, start: p })
+    }
+
+    fn continue_drag(&mut self, m: &Map, at: P, delta: P, shift: bool, alt: bool) {
+        let Some(mut drag) = self.drag.take() else { return };
+        let snap = self.snap && !alt;
+        let near = 7.0 / m.zoom;
+        match &mut drag {
+            Drag::Pan => {
+                self.view.center = sub(self.view.center, delta);
+                self.view.fitted = false;
+            }
+            Drag::Edge { group, orig, start, normal } => {
+                let mut d = dot(sub(at, *start), *normal);
+                if snap {
+                    d = self.snap_edge(orig, group[0].0, *normal, d, near);
+                }
+                // When the full move would turn the panel inside out, look for the largest possible one.
+                let moved = geom::move_edges(orig, group, d).or_else(|| {
+                    let (mut lo, mut hi) = (0.0, 1.0);
+                    let mut best = None;
+                    for _ in 0..12 {
+                        let mid = (lo + hi) / 2.0;
+                        match geom::move_edges(orig, group, d * mid) {
+                            Some(v) => (lo, best) = (mid, Some(v)),
+                            None => hi = mid,
+                        }
+                    }
+                    best
+                });
+                if let Some(v) = moved {
+                    for (i, to) in v {
+                        self.page_mut().panels[i] = reflow(&orig[i], &curve::slide(&orig[i].nodes(), &to));
+                    }
+                }
+            }
+            Drag::Vertex { panel, index, orig } => {
+                let mut to = orig.corners();
+                to[*index] = if snap { self.snap_point(at, *panel, &to, near) } else { at };
+                let v = curve::slide(&orig.nodes(), &to);
+                let poly = curve::flat(&v).0;
+                // A corner dragged across the opposite side would twist the panel.
+                if geom::area(&poly) * geom::area(&orig.poly).signum() > 16.0 && (!geom::crossed(&poly) || geom::crossed(&orig.poly)) {
+                    let k = reflow(orig, &v);
+                    if let Some(x) = self.page_mut().panel_mut(*panel) {
+                        *x = k;
+                    }
+                }
+            }
+            Drag::Shape(r) => self.drag_points(r, at, near, snap, shift, alt),
+            Drag::Size { orig, corner } => {
+                let b = orig.bbox();
+                let c = b.poly();
+                let (from, fixed) = (c[*corner], c[(*corner + 2) % 4]);
+                let mut k = [0, 1].map(|i| (at[i] - fixed[i]) / (from[i] - fixed[i]));
+                if !shift {
+                    k = [k[0].max(k[1]); 2];
+                }
+                let k = [k[0].max(10.0 / b.w()), k[1].max(10.0 / b.h())];
+                let k = stretched(orig, fixed, k);
+                if let Some(x) = self.page_mut().panel_mut(orig.id) {
+                    *x = k;
+                }
+            }
+            Drag::MovePanel { ids, orig, start } => {
+                let mut d = sub(at, *start);
+                if shift {
+                    if d[0].abs() > d[1].abs() { d[1] = 0.0 } else { d[0] = 0.0 }
+                }
+                for id in ids.iter() {
+                    if let (Some(o), Some(k)) = (orig.iter().find(|k| k.id == *id), self.page_mut().panel_mut(*id)) {
+                        *k = shift_panel(o, d);
+                    }
+                }
+            }
+            Drag::Move { orig, rest, start } => {
+                let mut d = sub(at, *start);
+                if shift {
+                    if d[0].abs() > d[1].abs() { d[1] = 0.0 } else { d[0] = 0.0 }
+                }
+                let mut pos = add(orig.pos, d);
+                if snap {
+                    pos = self.snap_object(orig, pos, near * 0.7);
+                }
+                if let Some(o) = self.page_mut().object_mut(orig.id) {
+                    o.pos = pos;
+                }
+                let d = sub(pos, orig.pos);
+                for (id, from) in rest.iter() {
+                    if let Some(o) = self.page_mut().object_mut(*id) {
+                        o.pos = add(*from, d);
+                    }
+                }
+            }
+            Drag::ResizeMany { orig, frame, corner } => {
+                let c = frame.poly();
+                let (far, near) = (c[(*corner + 2) % 4], c[*corner]);
+                let d = sub(near, far);
+                let k = (dot(sub(at, far), d) / dot(d, d)).clamp(0.05, 20.0);
+                for o in orig.iter() {
+                    let mut n = o.clone();
+                    n.scale(k);
+                    n.pos = add(far, [(o.pos[0] - far[0]) * k, (o.pos[1] - far[1]) * k]);
+                    if let Some(x) = self.page_mut().object_mut(o.id) {
+                        *x = n;
+                    }
+                }
+            }
+            Drag::Resize { orig, corner } => {
+                let l = orig.to_local(at);
+                let sx = if matches!(corner, 0 | 3) { -1.0 } else { 1.0 };
+                let sy = if matches!(corner, 0 | 1) { -1.0 } else { 1.0 };
+                let (w, h) = (orig.size[0], orig.size[1]);
+                let mut n = [(l[0] * sx + w / 2.0).max(3.0), (l[1] * sy + h / 2.0).max(3.0)];
+                let keep = matches!(orig.kind, Kind::Image(_) | Kind::Character(_) | Kind::Stroke(_) | Kind::Bubble(_)) != shift;
+                if keep {
+                    let k = (n[0] / w).max(n[1] / h);
+                    n = [w * k, h * k];
+                }
+                // The opposite corner stays in place.
+                let c = orig.to_page([(n[0] - w) / 2.0 * sx, (n[1] - h) / 2.0 * sy]);
+                if let Some(o) = self.page_mut().object_mut(orig.id) {
+                    let old = orig.size;
+                    o.size = n;
+                    o.pos = c;
+                    match &mut o.kind {
+                        Kind::Bubble(b) => {
+                            if let Kind::Bubble(ob) = &orig.kind {
+                                // Letters grow with the balloon; with Shift or in an empty balloon only the shape changes.
+                                if keep && !b.text.text.trim().is_empty() {
+                                    b.text.size_pt = (ob.text.size_pt * n[0] / old[0]).clamp(4.0, 96.0);
+                                } else {
+                                    b.auto_size = false;
+                                }
+                                for (t, ot) in b.tails.iter_mut().zip(&ob.tails) {
+                                    // The tip of the tail stays where it was pointing.
+                                    let by = [(n[0] - old[0]) / 2.0 * sx, (n[1] - old[1]) / 2.0 * sy];
+                                    t.tip = sub(ot.tip, by);
+                                    // A tip covered by the growing balloon comes out from under it.
+                                    if t.to == 0 && (t.tip[0] / (n[0] / 2.0)).hypot(t.tip[1] / (n[1] / 2.0)) < 1.25 {
+                                        t.tip = aim::tail_down(n);
+                                    }
+                                    t.mids = ot.mids.iter().map(|p| sub(*p, by)).collect();
+                                }
+                            }
+                        }
+                        Kind::Text(t) if !t.stretch => refit(o),
+                        Kind::Stroke(s) => {
+                            if let Kind::Stroke(os) = &orig.kind {
+                                s.width = os.width * n[0] / old[0];
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Drag::Rotate { id } => {
+                if let Some(o) = self.page_mut().object_mut(*id) {
+                    let d = sub(at, o.pos);
+                    let a = d[1].atan2(d[0]).to_degrees() + 90.0;
+                    let step = if shift { 15.0 } else { 45.0 };
+                    let near45 = (a / step).round() * step;
+                    o.rot = if shift || (!alt && (a - near45).abs() < 2.5) { near45 } else { a };
+                    o.rot = (o.rot + 180.0).rem_euclid(360.0) - 180.0;
+                }
+            }
+            Drag::Tail { id, index, mid } => {
+                if let Some(o) = self.page_mut().object_mut(*id) {
+                    let l = o.to_local(at);
+                    if let Kind::Bubble(b) = &mut o.kind
+                        && let Some(t) = b.tails.get_mut(*index) {
+                            match mid.and_then(|k| t.mids.get_mut(k)) {
+                                Some(p) => *p = l,
+                                // A tip placed by hand lets go of the character.
+                                None => (t.tip, t.to) = (l, 0),
+                            }
+                        }
+                }
+            }
+            Drag::Spot { id, index, size } => {
+                if let Some(o) = self.page_mut().object_mut(*id)
+                    && let Some(old) = o.spots.get(*index).copied()
+                {
+                    let new = if *size {
+                        [old[0], old[1], (len(sub(at, o.spot(&old).0)) / o.size[1].max(0.1)).clamp(0.02, 1.0)]
+                    } else {
+                        let q = o.spot_at(at);
+                        [q[0], q[1], old[2]]
+                    };
+                    o.spots[*index] = new;
+                }
+            }
+            Drag::Tiles { id, start, from } => {
+                let d = sub(at, *start);
+                if let Some(Kind::Image(i)) = self.page_mut().object_mut(*id).map(|o| &mut o.kind) {
+                    // The grid may be turned, the hand is not.
+                    let (s, c) = (-i.turn).to_radians().sin_cos();
+                    i.shift = add(*from, [d[0] * c - d[1] * s, d[0] * s + d[1] * c]);
+                }
+            }
+            Drag::Focus { id, start, from, size, half } => {
+                let d = sub(at, *start);
+                if let Some(Kind::Image(i)) = self.page_mut().object_mut(*id).map(|o| &mut o.kind) {
+                    let (s, c) = (-i.turn).to_radians().sin_cos();
+                    let d = [d[0] * c - d[1] * s, d[0] * s + d[1] * c];
+                    i.focus = [(from[0] - d[0] / size[0]).clamp(half[0], 1.0 - half[0]), (from[1] - d[1] / size[1]).clamp(half[1], 1.0 - half[1])];
+                }
+            }
+            Drag::Draw { pts } | Drag::DrawBubble { pts } | Drag::DrawTone { pts } => {
+                if pts.last().is_none_or(|l| len(sub(*l, at)) > 1.2 / m.zoom.max(1.0)) {
+                    pts.push(at);
+                }
+            }
+            Drag::RayCenter { id } => {
+                let r = self.tone_rect(*id);
+                if let (Some(r), Some(Kind::Tone(t))) = (r, self.page_mut().object_mut(*id).map(|o| &mut o.kind)) {
+                    t.center = [((at[0] - r.x0) / r.w()).clamp(-0.3, 1.3), ((at[1] - r.y0) / r.h()).clamp(-0.3, 1.3)];
+                }
+            }
+            Drag::Erase => self.erase(at, 3.0 / m.zoom.max(0.5) + self.brush.width),
+            Drag::Knife { .. } | Drag::NewPanel { .. } | Drag::Marquee { .. } => {}
+        }
+        self.drag = Some(drag);
+    }
+
+    fn finish_drag(&mut self, at: Option<P>, shift: bool, alt: bool) {
+        let Some(drag) = self.drag.take() else { return };
+        match (drag, at) {
+            (Drag::Knife { start }, Some(p)) => {
+                let end = if alt { p } else { geom::straighten(start, p, if shift { 45.0 } else { 5.0 }) };
+                let sizes = self.store.sizes();
+                let n = {
+                    let cut = self.cut;
+                    geom::slice(self.page_mut(), start, end, cut, &|a| sizes.get(a).copied())
+                };
+                if n == 0 && geom::crosses(self.page(), start, end) {
+                    self.say("This would make a panel that is too narrow. Cut a little further from the edge");
+                } else if n == 0 {
+                    self.say("Drag the knife across a panel, from edge to edge");
+                }
+                self.panels.clear();
+            }
+            (Drag::NewPanel { start }, Some(p)) => {
+                let r = R::new(start[0].min(p[0]), start[1].min(p[1]), start[0].max(p[0]), start[1].max(p[1]));
+                if r.w() > 5.0 && r.h() > 5.0 {
+                    let k = Panel::new(geom::shape(self.new_shape, r));
+                    self.select_object(None);
+                    self.panels = vec![k.id];
+                    self.page_mut().panels.push(k);
+                    self.tool = PanelTool::Edit;
+                }
+            }
+            (Drag::Draw { pts }, _) => self.commit_stroke(pts),
+            (Drag::DrawTone { pts }, _) => self.tone_on(pts),
+            (Drag::DrawBubble { pts }, _) => match bubble::from_drawing(&pts) {
+                Some((custom, c, size)) => self.add_drawn_bubble(custom, c, size),
+                None => self.say("Outline the balloon in one stroke, for example a circle"),
+            },
+            (Drag::Move { orig, rest, .. }, _) => {
+                let ids: Vec<u64> = std::iter::once(orig.id).chain(rest.iter().map(|r| r.0)).collect();
+                self.settle(&ids);
+            }
+            (Drag::MovePanel { ids, orig, .. }, Some(p)) if ids.len() == 1 && !alt => self.swap_panels(ids[0], &orig, p),
+            (Drag::Marquee { start, keep }, Some(p)) => self.pick_in(R::new(start[0].min(p[0]), start[1].min(p[1]), start[0].max(p[0]), start[1].max(p[1])), keep),
+            (Drag::Tail { id, index, mid: None }, Some(p)) => self.pin_tail(id, index, p),
+            _ => {}
+        }
+        aim::fit_strip(self.page_mut());
+    }
+
+    /// The rectangle a tone is measured in: the panel or its outlined part.
+    fn tone_rect(&self, id: u64) -> Option<R> {
+        let k = self.page().panel(self.page().owner(id)?)?;
+        match &self.page().object(id)?.kind {
+            Kind::Tone(t) if t.area.len() > 2 => Some(geom::bbox(&t.outline(k.bbox()))),
+            Kind::Tone(_) => Some(k.bbox()),
+            _ => None,
+        }
+    }
+
+    /// The selected ray effect and its centre on the page.
+    fn ray_center(&self) -> Option<(u64, P)> {
+        let id = self.object.filter(|_| self.more.is_empty())?;
+        let o = self.page().object(id).filter(|o| !o.locked)?;
+        let Kind::Tone(t) = &o.kind else { return None };
+        let r = self.tone_rect(id).filter(|_| t.kind == ToneKind::Focus)?;
+        Some((id, [r.x0 + r.w() * t.center[0], r.y0 + r.h() * t.center[1]]))
+    }
+
+    /// A tip dropped on a character attaches to it.
+    fn pin_tail(&mut self, id: u64, index: usize, at: P) {
+        let who = self.page().panels.iter().flat_map(|k| k.objects()).filter(|o| aim::speaks(o) && o.visible && o.hit(at)).last().map(|o| o.id);
+        if let (Some(w), Some(Kind::Bubble(b))) = (who, self.page_mut().object_mut(id).map(|o| &mut o.kind))
+            && let Some(t) = b.tails.get_mut(index)
+        {
+            t.to = w;
+            self.say("Tail pinned to the character");
+        }
+    }
+
+    /// Something dropped where it cannot be seen stops at the edge of the panel or page.
+    pub(super) fn fetch_back(&mut self, id: u64) {
+        let page = self.page();
+        let Some(o) = page.object(id) else { return };
+        let home = page.owner(id).and_then(|k| page.panel(k)).map(|k| k.bbox());
+        let r = home.filter(|_| o.pop == Pop::None).unwrap_or(page.bleed_rect());
+        let b = geom::bbox(&o.corners());
+        // At least a quarter stays in view.
+        let push = |lo: f32, hi: f32, a: f32, z: f32| {
+            let see = ((hi - lo) * 0.25).min((z - a) * 0.5);
+            (a + see - hi).max(0.0) + (z - see - lo).min(0.0)
+        };
+        let d = [push(b.x0, b.x1, r.x0, r.x1), push(b.y0, b.y1, r.y0, r.y1)];
+        if d != [0.0, 0.0] {
+            if let Some(o) = self.page_mut().object_mut(id) {
+                o.pos = add(o.pos, d);
+            }
+            self.say("It would be invisible outside the panel, so it stopped at the edge");
+        }
+    }
+
+    /// A panel dropped on another swaps contents with it, and the page layout stays.
+    fn swap_panels(&mut self, id: u64, orig: &[Panel], at: P) {
+        let Some(a) = orig.iter().position(|k| k.id == id) else { return };
+        let Some(now) = self.page().panel(id).map(|k| k.bbox()) else { return };
+        let Some(b) = orig.iter().rposition(|k| k.id != id && geom::contains(&k.poly, at)) else { return };
+        let (x, y) = (orig[a].bbox(), orig[b].bbox());
+        let cover = (now.x1.min(y.x1) - now.x0.max(y.x0)).max(0.0) * (now.y1.min(y.y1) - now.y0.max(y.y0)).max(0.0);
+        // A small panel laid on a big one is an inset, not a swap.
+        if cover < 0.4 * (x.w() * x.h()).max(y.w() * y.h()) || x.intersects(&y) {
+            return;
+        }
+        let mut new = orig.to_vec();
+        let (mut p, mut q) = (orig[b].layers.clone(), orig[a].layers.clone());
+        p.iter_mut().flat_map(|l| &mut l.objects).for_each(|o| crate::convert::remap(o, y, x));
+        q.iter_mut().flat_map(|l| &mut l.objects).for_each(|o| crate::convert::remap(o, x, y));
+        (new[a].layers, new[b].layers) = (p, q);
+        (new[a].fill, new[b].fill) = (orig[b].fill, orig[a].fill);
+        self.panels = vec![new[b].id];
+        self.page_mut().panels = new;
+        self.say("The panels swapped their contents. Hold Alt to leave a panel where you drop it");
+    }
+
+    /// An object dropped in another panel changes its owner.
+    pub(super) fn rehome(&mut self, id: u64) {
+        let page = self.page();
+        let Some(o) = page.object(id) else { return };
+        let (from, to) = (page.owner(id), page.panel_at(o.pos));
+        if from == to || to.is_none() {
+            return;
+        }
+        let layer = from
+            .and_then(|f| page.panel(f))
+            .and_then(|k| k.layers.iter().find(|l| l.objects.iter().any(|x| x.id == id)))
+            .map_or_else(|| if matches!(o.kind, Kind::Bubble(_) | Kind::Text(_)) { L_TEXT.into() } else { L_COLOR.into() }, |l| l.name.clone());
+        if let Some(o) = self.page_mut().take_object(id) {
+            self.page_mut().insert(to, &layer, o);
+        }
+    }
+
+    fn snap_edge(&self, orig: &[Panel], e: EdgeRef, n: P, d: f32, near: f32) -> f32 {
+        let k = &orig[e.0].corners();
+        let m = lerp(k[e.1], k[(e.1 + 1) % k.len()], 0.5);
+        let axis = if n[0].abs() > 0.99 {
+            0
+        } else if n[1].abs() > 0.99 {
+            1
+        } else {
+            return d;
+        };
+        let page = self.page();
+        let (s, b, t) = (page.safe(), page.bleed_rect(), page.trim().center());
+        let mut lines = if axis == 0 { vec![s.x0, s.x1, b.x0, b.x1, t[0]] } else { vec![s.y0, s.y1, b.y0, b.y1, t[1]] };
+        // Snapping to parallel edges of other panels.
+        for (i, q) in orig.iter().enumerate() {
+            let q = q.corners();
+            for j in (0..q.len()).filter(|j| geom::movable(&q, *j)) {
+                let (u, v) = (q[j], q[(j + 1) % q.len()]);
+                if (i, j) != e && (u[axis] - v[axis]).abs() < 0.01 {
+                    lines.push(u[axis]);
+                }
+            }
+        }
+        let want = m[axis] + d * n[axis];
+        lines.into_iter().filter(|l| (l - want).abs() < near).min_by(|a, b| (a - want).abs().total_cmp(&(b - want).abs())).map_or(d, |l| (l - m[axis]) * n[axis])
+    }
+
+    fn snap_object(&self, o: &Object, pos: P, near: f32) -> P {
+        let page = self.page();
+        let mut pos = pos;
+        let half = if o.rot.abs() < 0.1 { [o.size[0] / 2.0, o.size[1] / 2.0] } else { [0.0, 0.0] };
+        let frame = page.panel_at(pos).and_then(|id| page.panel(id)).map_or(page.safe(), |k| k.bbox());
+        let c = frame.center();
+        for (i, (lo, mid, hi)) in [(frame.x0, c[0], frame.x1), (frame.y0, c[1], frame.y1)].into_iter().enumerate() {
+            let best = [mid, lo + half[i], hi - half[i]].into_iter().filter(|v| (v - pos[i]).abs() < near).min_by(|a, b| (a - pos[i]).abs().total_cmp(&(b - pos[i]).abs()));
+            if let Some(v) = best {
+                pos[i] = v;
+            }
+        }
+        pos
+    }
+
+    fn commit_stroke(&mut self, pts: Vec<P>) {
+        let b = geom::bbox(&pts);
+        let size = [b.w().max(0.2), b.h().max(0.2)];
+        let c = b.center();
+        // The panel is chosen where the stroke began.
+        let panel = self.page().panel_at(pts[0]);
+        let rel = pts.iter().map(|p| [(p[0] - c[0]) / size[0], (p[1] - c[1]) / size[1]]).collect();
+        let s = StrokeObj { pts: rel, width: self.brush.width, color: self.brush.color, taper: self.brush.taper };
+        let layer = self.brush.layer.clone();
+        if panel.and_then(|id| self.page().panel(id)).and_then(|k| k.layers.iter().find(|l| l.name == layer)).is_some_and(|l| l.locked || !l.visible) {
+            return self.fail(tf("The {layer} layer is locked or hidden. Use the lock or the eye in the Layers tab", &[&layer]));
+        }
+        self.page_mut().insert(panel, &layer, Object::new("Stroke", c, size, Kind::Stroke(s)));
+    }
+
+    fn erase(&mut self, at: P, r: f32) {
+        let layer = self.brush.layer.clone();
+        let near = |o: &Object| match &o.kind {
+            Kind::Stroke(s) => {
+                let l = o.to_local(at);
+                let q: Vec<P> = s.pts.iter().map(|p| [p[0] * o.size[0], p[1] * o.size[1]]).collect();
+                len(sub(q[0], l)) < r || q.windows(2).any(|w| geom::dist_to_segment(l, w[0], w[1]) < r)
+            }
+            _ => false,
+        };
+        let page = self.page_mut();
+        page.objects.retain(|o| o.loose != layer || !near(o));
+        for l in page.panels.iter_mut().flat_map(|k| &mut k.layers).filter(|l| l.name == layer && !l.locked) {
+            l.objects.retain(|o| !near(o));
+        }
+    }
+
+    // --------------------------------------------------------------- handles
+
+    fn draw_handles(&self, p: &egui::Painter, m: &Map, ctx: &Context, resp: &egui::Response) {
+        let acc = Stroke::new(2.0, ACCENT);
+        let knob = |s: Pos2| {
+            // White under the red, because red is the most common colour in comics.
+            p.circle_filled(s, 7.0, Color32::WHITE);
+            p.circle_stroke(s, 5.0, Stroke::new(1.8, ACCENT));
+        };
+        let poly = |k: &Panel| -> Vec<Pos2> { k.outline().iter().map(|v| m.s(*v)).collect() };
+        for id in &self.panels {
+            if let Some(k) = self.page().panel(*id) {
+                p.add(Shape::closed_line(poly(k), acc));
+                if self.layout_mode() && self.panels.len() == 1 && self.tool != PanelTool::Points {
+                    if self.framed().is_some() {
+                        let c: Vec<Pos2> = k.bbox().poly().iter().map(|v| m.s(*v)).collect();
+                        p.add(Shape::closed_line(c.clone(), Stroke::new(1.0, ACCENT.gamma_multiply(0.6))));
+                        c.into_iter().for_each(knob);
+                    } else {
+                        k.corners().iter().for_each(|v| knob(m.s(*v)));
+                    }
+                }
+            }
+        }
+        if self.points_mode() {
+            self.draw_points(p, m, resp);
+        }
+        // Highlights the edges that will move together.
+        if self.layout_mode() && self.tool == PanelTool::Edit {
+            let group = match (&self.drag, resp.hover_pos()) {
+                (Some(Drag::Edge { group, .. }), _) => group.clone(),
+                (None, Some(s)) if self.hit_vertex(m, s).is_none() => self.hit_edge(m, s).map(|e| geom::linked_edges(self.page(), e)).unwrap_or_default(),
+                _ => vec![],
+            };
+            for ((pi, ei), _) in group {
+                let v = self.page().panels[pi].nodes();
+                let line = (0..=curve::STEPS).map(|i| m.s(curve::point(&v, ei, i as f32 / curve::STEPS as f32))).collect();
+                p.add(Shape::line(line, Stroke::new(4.0, ACCENT)));
+            }
+        }
+        // A thin outline announces what a click will grab.
+        if !self.layout_mode() && self.tab != Tab::Draw && self.drag.is_none() && !self.bubble_pen && !self.tone_pen
+            && let Some(o) = resp.hover_pos().filter(|_| resp.hovered()).and_then(|s| self.hit_object(m.p(s))).filter(|id| !self.picked().contains(id)).and_then(|id| self.page().object(id))
+        {
+            p.add(Shape::closed_line(o.corners().iter().map(|v| m.s(*v)).collect(), Stroke::new(1.2, GUIDE)));
+        }
+        if let Some(o) = self.object.and_then(|id| self.page().object(id)) {
+            let part = match (&o.kind, self.page().owner(o.id).and_then(|k| self.page().panel(k))) {
+                (Kind::Tone(t), Some(k)) if t.area.len() > 2 => t.outline(k.bbox()),
+                _ => o.corners().to_vec(),
+            };
+            let c: Vec<Pos2> = part.iter().map(|v| m.s(*v)).collect();
+            let mark = |c: Vec<Pos2>| {
+                p.add(Shape::closed_line(c.clone(), Stroke::new(4.0, Color32::WHITE)));
+                p.add(Shape::closed_line(c, Stroke::new(1.6, ACCENT)));
+            };
+            mark(c.clone());
+            for x in self.more.iter().filter_map(|id| self.page().object(*id)) {
+                mark(x.corners().iter().map(|v| m.s(*v)).collect());
+            }
+            if let Some(f) = self.common_frame() {
+                let c: Vec<Pos2> = f.poly().iter().map(|v| m.s(*v)).collect();
+                p.add(Shape::closed_line(c.clone(), Stroke::new(1.0, ACCENT.gamma_multiply(0.6))));
+                c.into_iter().for_each(knob);
+            }
+            if let Some((_, c)) = self.ray_center() {
+                p.circle_filled(m.s(c), 7.0, GUIDE);
+                p.circle_stroke(m.s(c), 7.0, Stroke::new(2.0, Color32::WHITE));
+            }
+            if !o.fills_panel() && !o.locked && self.tab != Tab::Draw && self.more.is_empty() {
+                if let Kind::Bubble(b) = &o.kind {
+                    for t in b.tails.iter().filter(|_| b.shape.has_tail()) {
+                        for q in &t.mids {
+                            let s = m.s(o.to_page(*q));
+                            p.circle_filled(s, 5.0, Color32::WHITE);
+                            p.circle_stroke(s, 5.0, Stroke::new(2.0, GUIDE));
+                        }
+                        let s = m.s(o.to_page(t.tip));
+                        p.circle_filled(s, 6.0, GUIDE);
+                        p.circle_stroke(s, 6.0, Stroke::new(2.0, Color32::WHITE));
+                    }
+                }
+                if o.pop == Pop::Part {
+                    for (c, r) in o.spots.iter().map(|v| o.spot(v)) {
+                        p.circle_stroke(m.s(c), r * m.zoom, Stroke::new(1.6, GUIDE));
+                        p.circle_filled(m.s(c), 6.0, GUIDE);
+                        p.circle_stroke(m.s(c), 6.0, Stroke::new(2.0, Color32::WHITE));
+                        let edge = m.s(add(c, [r, 0.0]));
+                        p.circle_filled(edge, 5.0, Color32::WHITE);
+                        p.circle_stroke(edge, 5.0, Stroke::new(2.0, GUIDE));
+                    }
+                }
+                let r = m.s(rot_handle(o, m.zoom));
+                p.line_segment([m.s(o.to_page([0.0, -o.size[1] / 2.0])), r], Stroke::new(1.4, ACCENT));
+                knob(r);
+                c.iter().for_each(|s| knob(*s));
+            }
+        }
+        let Some(ptr) = resp.interact_pointer_pos().or(resp.hover_pos()) else { return };
+        let at = m.p(ptr);
+        match &self.drag {
+            Some(Drag::Knife { start }) => {
+                let (shift, alt) = ctx.input(|i| (i.modifiers.shift, i.modifiers.alt));
+                let end = if alt { at } else { geom::straighten(*start, at, if shift { 45.0 } else { 5.0 }) };
+                p.line_segment([m.s(*start), m.s(end)], Stroke::new(2.5, ACCENT));
+                // Gutter preview: this is how the panels will look after the cut.
+                let mut q = self.page().clone();
+                if geom::slice(&mut q, *start, end, self.cut, &|_| None) > 0 {
+                    for k in &q.panels {
+                        p.add(Shape::closed_line(poly(k), Stroke::new(1.5, GUIDE)));
+                    }
+                }
+            }
+            Some(Drag::Marquee { start, .. }) => {
+                p.rect(egui::Rect::from_two_pos(m.s(*start), ptr), 0, Color32::from_rgba_unmultiplied(0, 140, 170, 26), Stroke::new(1.2, GUIDE), StrokeKind::Middle);
+            }
+            Some(Drag::NewPanel { start }) => {
+                let r = egui::Rect::from_two_pos(m.s(*start), ptr);
+                p.rect(r, 0, Color32::from_rgba_unmultiplied(204, 62, 38, 30), Stroke::NONE, StrokeKind::Middle);
+                let ring = geom::shape(self.new_shape, R::new(r.min.x, r.min.y, r.max.x, r.max.y));
+                p.add(Shape::closed_line(ring.iter().map(|q| pos2(q[0], q[1])).collect(), acc));
+                p.text(r.center(), Align2::CENTER_CENTER, format!("{:.0} × {:.0} mm", r.width() / m.zoom, r.height() / m.zoom), FontId::proportional(13.0), INK);
+            }
+            Some(Drag::Draw { pts }) => {
+                let c = self.brush.color;
+                let s = Stroke::new((self.brush.width * m.zoom).max(1.0), Color32::from_rgb(c[0], c[1], c[2]));
+                p.add(Shape::line(pts.iter().map(|q| m.s(*q)).collect(), s));
+            }
+            Some(Drag::DrawBubble { pts } | Drag::DrawTone { pts }) => {
+                let line: Vec<Pos2> = pts.iter().map(|q| m.s(*q)).collect();
+                // A dashed line announces how the outline will close.
+                p.extend(Shape::dashed_line(&[*line.last().unwrap_or(&ptr), line[0]], Stroke::new(1.5, GUIDE), 5.0, 4.0));
+                p.add(Shape::line(line, Stroke::new(2.5, INK)));
+            }
+            _ if self.tab == Tab::Draw && resp.hovered() => {
+                p.circle_stroke(ptr, (self.brush.width * m.zoom / 2.0).max(2.0), Stroke::new(1.0, MUTED));
+            }
+            _ => {}
+        }
+    }
+
+    // --------------------------------------------------------------- dropping
+
+    fn drops(&mut self, ctx: &Context, resp: &egui::Response, m: &Map, p: &egui::Painter) {
+        if resp.dnd_hover_payload::<Drop>().is_some()
+            && let Some(s) = ctx.input(|i| i.pointer.hover_pos()) {
+                match self.page().panel_at(m.p(s)).and_then(|id| self.page().panel(id)) {
+                    Some(k) => {
+                        let v = k.poly.iter().map(|q| m.s(*q)).collect();
+                        p.add(Shape::closed_line(v, Stroke::new(3.0, GUIDE)));
+                    }
+                    None => {
+                        p.rect_stroke(m.rect(self.page().trim()), 0, Stroke::new(3.0, GUIDE), StrokeKind::Outside);
+                    }
+                }
+                p.circle_filled(s, 9.0, Color32::from_rgba_unmultiplied(204, 62, 38, 120));
+            }
+        if let Some(d) = resp.dnd_release_payload::<Drop>() {
+            let at = ctx.input(|i| i.pointer.interact_pos()).map(|s| m.p(s));
+            if self.layout_mode() && !matches!(*d, Drop::Layout(_) | Drop::MyLayout(_)) {
+                self.tab = Tab::Elements;
+            }
+            self.accept_drop((*d).clone(), at);
+        }
+        let files: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
+        if !files.is_empty() {
+            let at = ctx.input(|i| i.pointer.hover_pos()).filter(|s| m.rect.contains(*s)).map(|s| m.p(s));
+            self.import_files(files, at);
+        }
+        if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
+            p.rect_filled(m.rect, 0, Color32::from_rgba_unmultiplied(0, 140, 170, 40));
+            p.text(m.rect.center(), Align2::CENTER_CENTER, tr("Drop an image, SVG, font or project"), FontId::proportional(22.0), INK);
+        }
+    }
+
+    /// The frame around several selected objects, when all of them may be scaled.
+    fn common_frame(&self) -> Option<R> {
+        let all = self.picked_objects();
+        if all.len() < 2 || self.tab == Tab::Draw || self.layout_mode() || all.iter().any(|o| o.locked || o.fills_panel()) {
+            return None;
+        }
+        all.iter().map(|o| geom::bbox(&o.corners())).reduce(|a, b| a.union(&b))
+    }
+
+    /// The actions used most often, right above the selected thing.
+    fn quick_bar(&mut self, ui: &Ui, m: &Map) {
+        if self.drag.is_some() || self.editing.is_some() || self.tab == Tab::Draw || self.layout_mode() || self.bubble_pen || self.tone_pen || self.look_for.is_some() || self.start || self.export.open || self.show_webtoon || self.show_help {
+            return;
+        }
+        let all = self.picked_objects();
+        let Some(r) = all.iter().map(|o| geom::bbox(&o.corners())).reduce(|a, b| a.union(&b)).map(|b| m.rect(b)) else { return };
+        if !r.intersects(m.rect) {
+            return;
+        }
+        // Over the rotation handle; when there is no room, under the object, and at last inside the window.
+        let above = r.min.y - 42.0;
+        let below = r.max.y + 24.0;
+        let (y, pivot) = if above - 38.0 > m.rect.min.y || below + 38.0 > m.rect.max.y { (above, Align2::CENTER_BOTTOM) } else { (below, Align2::CENTER_TOP) };
+        let area = egui::Area::new(egui::Id::unique("quick-bar")).order(egui::Order::Middle).pivot(pivot).fixed_pos(pos2(r.center().x, y)).constrain_to(m.rect.shrink(4.0));
+        let one = if all.len() == 1 { Some(all[0].clone()) } else { None };
+        area.show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style()).inner_margin(3.0).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    let bare = &mut ui.visuals_mut().widgets.inactive;
+                    (bare.weak_bg_fill, bare.bg_stroke) = (Color32::TRANSPARENT, Stroke::NONE);
+                    ui.spacing_mut().interact_size.y = 28.0;
+                    let free = all.iter().any(|o| !o.locked);
+                    if let Some(o) = &one {
+                        self.quick_one(ui, o);
+                    } else {
+                        ui.menu_button(tr("Align"), |ui| ui.horizontal(|ui| self.align_buttons(ui)));
+                        let grouped = all[0].group != 0 && all.iter().all(|o| o.group == all[0].group);
+                        if ui.button(if grouped { tr("Ungroup") } else { tr("Group") }).on_hover_text("Ctrl+G").clicked() {
+                            self.regroup();
+                        }
+                    }
+                    if ui.button(tr("Duplicate")).on_hover_text("Ctrl+D").clicked() {
+                        self.duplicate_all(&all, 5.0);
+                    }
+                    ui.menu_button(tr("More"), |ui| self.menu_items(ui)).response.on_hover_text(tr("The same menu as under the right mouse button"));
+                    ui.separator();
+                    if ui.add_enabled(free, egui::Button::new(egui::RichText::new(tr("Delete")).color(ACCENT))).on_hover_text("Delete").clicked() {
+                        self.delete_selection();
+                    }
+                });
+            });
+        });
+    }
+
+    fn quick_one(&mut self, ui: &mut Ui, o: &Object) {
+        match &o.kind {
+            Kind::Bubble(_) | Kind::Text(_) => {
+                if ui.button(tr("Edit text")).on_hover_text("Enter").clicked() {
+                    self.editing = Some(o.id);
+                }
+                for (n, k) in [("A−", 1.0 / 1.15), ("A+", 1.15)] {
+                    if ui.button(n).on_hover_text(tr("Smaller or larger letters")).clicked() {
+                        let mut o = o.clone();
+                        if let Kind::Bubble(BubbleObj { text, .. }) | Kind::Text(TextObj { text, .. }) = &mut o.kind {
+                            text.size_pt = (text.size_pt * k).clamp(4.0, 96.0);
+                        }
+                        self.retext(o);
+                    }
+                }
+            }
+            Kind::Character(_) => {
+                if ui.button(tr("Face and pose")).on_hover_text("Enter").clicked() {
+                    self.look_for = Some(o.id);
+                }
+                ui.menu_button(tr("Shot"), |ui| {
+                    for (n, s, k) in [(tr("Close-up"), aim::Shot::Face, "1"), (tr("Waist up"), aim::Shot::Bust, "2"), (tr("Whole"), aim::Shot::Whole, "3")] {
+                        if ui.add(egui::Button::new(n).shortcut_text(k)).clicked() {
+                            self.shoot(s);
+                            ui.close();
+                        }
+                    }
+                });
+            }
+            Kind::Image(_) => {
+                if ui.button(tr("Replace…")).on_hover_text(tr("Choose another picture in the left panel")).clicked() {
+                    self.open_tab(Tab::Elements);
+                    self.swap = true;
+                }
+            }
+            _ => {}
+        }
+        if matches!(o.kind, Kind::Character(_) | Kind::Image(_)) && ui.button(tr("Mirror")).on_hover_text("H").clicked() {
+            self.mirror();
+        }
+    }
+
+    /// "Deleted", with a button that brings the thing back.
+    fn toast_bar(&mut self, ui: &Ui, rect: egui::Rect) {
+        let now = ui.input(|i| i.time);
+        let Some((text, until, steps)) = &mut self.toast else { return };
+        if *until < 0.0 {
+            *until = now + 7.0;
+        }
+        // Another change came after it, so the button would undo that one.
+        if now > *until || self.undo.len() > *steps + 1 {
+            self.toast = None;
+            return;
+        }
+        let text = text.clone();
+        ui.ctx().request_repaint_after_secs(0.5);
+        let mut back = false;
+        egui::Area::new(egui::Id::unique("toast")).order(egui::Order::Foreground).pivot(Align2::CENTER_BOTTOM).fixed_pos(pos2(rect.center().x, rect.max.y - 14.0)).show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style()).fill(INK).inner_margin(egui::Margin::symmetric(12, 7)).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(text).color(Color32::WHITE));
+                    back = ui.button(tr("Undo")).on_hover_text("Ctrl+Z").clicked();
+                });
+            });
+        });
+        if back {
+            self.step_history(true);
+        }
+    }
+
+    /// Editing the text right on the balloon.
+    fn inline_editor(&mut self, ui: &Ui, m: &Map) {
+        let Some(id) = self.editing else { return };
+        let Some(o) = self.page().object(id).cloned() else {
+            self.editing = None;
+            return;
+        };
+        let r = m.rect(geom::bbox(&o.corners()));
+        let mut obj = o;
+        let (Kind::Bubble(BubbleObj { text, .. }) | Kind::Text(TextObj { text, .. })) = &mut obj.kind else {
+            self.editing = None;
+            return;
+        };
+        let w = r.width().clamp(300.0, 420.0);
+        // The field stands next to the balloon, so the lettering stays visible.
+        let y = if r.max.y + 116.0 < m.rect.max.y { r.max.y + 10.0 } else { (r.min.y - 112.0).max(m.rect.min.y + 4.0) };
+        let area = egui::Area::new(egui::Id::unique("edit-on-page")).order(egui::Order::Foreground).fixed_pos(pos2(r.center().x - w / 2.0, y)).constrain_to(m.rect);
+        let mut changed = false;
+        let mut done = false;
+        area.show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                let e = ui.add(egui::TextEdit::multiline(&mut text.text).desired_width(w).desired_rows(2).font(FontId::proportional(16.0)));
+                if !e.has_focus() && !e.lost_focus() {
+                    e.request_focus();
+                    if std::mem::take(&mut self.fresh_text) || i18n::is(&text.text, "Type text") {
+                        select_all(ui.ctx(), e.id, &text.text);
+                    }
+                }
+                changed = e.changed();
+                ui.horizontal(|ui| {
+                    changed |= super::widgets::word_tools(ui, e.id, text);
+                    ui.label(egui::RichText::new(tr("Ctrl+Enter ends, Tab goes to the next text")).size(11.0).color(MUTED));
+                });
+                // Clicking a button below the field does not end typing.
+                let inside = ui.input(|i| !i.key_pressed(egui::Key::Escape) && i.pointer.latest_pos().is_some_and(|p| ui.min_rect().expand(8.0).contains(p)));
+                // A balloon added this very moment took the focus from the previous one.
+                done = e.lost_focus() && !inside && !self.fresh_text;
+            });
+        });
+        if changed {
+            self.retext(obj);
+        }
+        if done {
+            self.editing = None;
+        }
+    }
+}
+
+/// Selects the whole field so that the first letter replaces it.
+pub fn select_all(ctx: &egui::Context, id: egui::Id, text: &str) {
+    let mut s = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+    let end = egui::text::CCursor::new(text.chars().count());
+    s.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), end)));
+    s.store(ctx, id);
+}
+
+/// The rotation handle at a fixed screen distance above the object.
+fn rot_handle(o: &Object, zoom: f32) -> P {
+    o.to_page([0.0, -o.size[1] / 2.0 - 24.0 / zoom])
+}

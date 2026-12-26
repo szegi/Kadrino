@@ -1,0 +1,19 @@
+Kadrino
+Copyright 2026 szegi
+
+The code is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The built-in artwork, the ready pages, the icon and the recordings are NOT under
+that licence. All rights reserved; what is allowed stands in LICENSE-ARTWORK.md.
+
+Also not covered by it, each under its own terms:
+
+- the fonts in assets/fonts: SIL Open Font License 1.1, texts beside the files
+- Inter, the letters of the window (assets/ui): Copyright 2016 The Inter
+  Project Authors, SIL Open Font License 1.1, assets/ui/Inter-OFL.txt
+- Noto Emoji: SIL Open Font License 1.1, assets/licenses/NotoEmoji-OFL.txt
+- vendor/resvg: a changed copy of resvg, Apache License 2.0 or MIT
+- the libraries listed in THIRD-PARTY.md
+
+Pictures and fonts found online from inside the program keep the licence shown
+beside them.

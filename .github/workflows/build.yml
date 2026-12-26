@@ -1,0 +1,25 @@
+name: build
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, file: target/release/kadrino.exe, name: Kadrino-Windows }
+          - { os: macos-latest, file: target/release/kadrino, name: Kadrino-macOS }
+          - { os: ubuntu-22.04, file: target/release/kadrino, name: Kadrino-Linux }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable && rustup default stable
+      - run: cargo test --lib
+      - run: cargo build --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: ${{ matrix.file }}

@@ -1,0 +1,27 @@
+wait 60
+key ctrl N
+wait 40
+click 328 94
+wait 40
+click 39 330
+wait 20
+film target/film/04-scene
+wait 15
+click 297 380
+wait 25
+click 39 272
+wait 15
+click 129 253
+wait 25
+click 39 155
+wait 15
+click 297 273
+wait 15
+text Not tonight!
+wait 15
+key ctrl Enter
+wait 30
+wait 50
+cut
+wait 30
+quit

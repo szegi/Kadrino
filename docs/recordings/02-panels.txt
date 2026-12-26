@@ -1,0 +1,27 @@
+wait 60
+key ctrl N
+wait 40
+click 328 94
+wait 40
+click 39 98
+wait 30
+film target/film/02-panels
+wait 15
+click 129 473
+wait 25
+click 129 603
+wait 25
+click 234 130
+wait 15
+drag 560 330 850 200
+wait 25
+drag 700 420 700 580
+wait 25
+click 143 130
+wait 10
+click 520 700
+wait 20
+wait 50
+cut
+wait 30
+quit

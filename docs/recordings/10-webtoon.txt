@@ -1,0 +1,30 @@
+wait 60
+key ctrl N
+wait 40
+click 766 278
+wait 50
+film target/film/10-webtoon
+wait 10
+click 1120 475
+wait 25
+click 628 498
+wait 15
+click 620 539
+wait 50
+click 1234 21
+wait 40
+move 1180 450
+wheel -200
+wait 12
+wheel -200
+wait 12
+wheel -200
+wait 12
+wheel -200
+wait 12
+wheel -200
+wait 20
+wait 60
+cut
+wait 30
+quit

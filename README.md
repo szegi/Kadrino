@@ -1,0 +1,129 @@
+# Kadrino
+
+A native editor for putting comics together from ready elements, written in Rust. It runs on Windows and Linux; the code compiles for macOS but has not been run there yet.
+
+The interface is in English and Polish. Change the language in the View menu.
+
+## A short tour
+
+Every recording shows the real program.
+
+### Start from a ready page
+
+An empty page, a Webtoon strip, a post in pixels or one of thirteen ready pages, and everything on them can be changed.
+
+![Start from a ready page](docs/gif/01-start.gif)
+
+### Lay out and cut panels
+
+88 layouts sorted by mood. The knife cuts panels at any angle and keeps the gaps even.
+
+![Lay out and cut panels](docs/gif/02-panels.gif)
+
+### Bend any edge
+
+Drag an edge into an arc or a Bézier curve. The neighbouring panel bends with it and the pictures stay in place.
+
+![Bend any edge](docs/gif/03-bend.gif)
+
+### Build a scene with a few clicks
+
+A background, a character and a balloon that finds its own place and points at the speaker.
+
+![Build a scene with a few clicks](docs/gif/04-scene.gif)
+
+### Faces, poses and shots
+
+Change the face and pose with pictures or arrow keys; close-up, waist up or whole with one key.
+
+![Faces, poses and shots](docs/gif/05-faces.gif)
+
+### Special effects
+
+Focus lines, sun rays, explosions, rain and screentones, all vector and sharp in print.
+
+![Special effects](docs/gif/06-effects.gif)
+
+### Hand-drawn look and outlines
+
+Trembling lines and marker strokes, or black outlines only, as in a colouring book.
+
+![Hand-drawn look and outlines](docs/gif/07-by-hand.gif)
+
+### A script turned into balloons
+
+Paste the dialogue. Notes such as (whispers) or (thinks) choose the shape of the balloon.
+
+![A script turned into balloons](docs/gif/08-script.gif)
+
+### Work right on the page
+
+The most used actions wait beside the selected object, and anything deleted comes back with one click.
+
+![Work right on the page](docs/gif/09-action-bar.gif)
+
+### Pages to a Webtoon strip
+
+Turn A4 pages into a strip, set the pace with gaps and read it on a phone preview.
+
+![Pages to a Webtoon strip](docs/gif/10-webtoon.gif)
+
+## Running
+
+- From source: `cargo run --release`
+- A finished Windows program after building: `target\release\kadrino.exe`
+- Linux needs the packages `libgl1` and `libxkbcommon0` and the XDG Desktop Portal service (file windows)
+
+The program opens with a window that offers an empty page, a sample comic and thirteen ready pages to change, four of them memes.
+
+## What it can do
+
+| Area | Features |
+|---|---|
+| Panels | edges that split in half and bend into Bézier curves together with the neighbouring panel; a knife with steady gaps that leaves the background in place and cuts straight, as a bolt, a wave or a tear; 26 borders and 17 shapes shown as pictures; shared edges; panels shaped like the letters of a typed word; 88 layouts by mood and number of panels, two-page spreads with a fold, your own layouts, irregular shapes, pages without panels, bleed and safe margin |
+| Objects | panel mask, stepping out of the frame as a whole or with a chosen part (a fist, a head), smart cropping and rotation of photos inside a panel, separate layers in every panel, selecting many objects, aligning and groups |
+| Work | a bar with the most used actions beside the selected object, "Deleted" with an Undo button, scaling and lining up many objects, one key for every tab, Tab and Enter walk over objects and texts, repeating the last export with Ctrl+Shift+E, searching with or without Polish marks, clear outlines for stronger contrast; all keys are in Help |
+| Text | emphasis on single words (Ctrl+B or `*word*`), several fonts and sizes in one balloon (`{Bangers 150%: boom}`), text on an arc, letter spacing, 20 balloon shapes, 14 colour sets and a hand-drawn one, tails attached to characters and with bends, 5 kinds of lines, joined balloons (also all of one character with one click), line breaking and fitting, sound effects, one-colour emoji in every font, meme text with one click, a script turned into balloons, all texts in one list with find and replace, translating a whole comic through a CSV sheet |
+| Pictures | a builder for your own characters (from the front, turned aside or from behind, big manga eyes, blush, sweat, line thickness; close-up, waist up or whole with one click), pasting a picture from the clipboard, 15 animals with faces, 8 poses and their own fur, markings, ears, tails and collars, animal heads on human bodies with clothes, all of them also as black outlines to colour in, a hand-drawn look (trembling lines, marker strokes) for any object or panel, faces and poses chosen from pictures, backgrounds, effects, props, 14 special effects (focus lines, glow, explosion, whirl, rain…), vector screentones on a whole panel or an outlined part, photos turned into comic style (colours, dots, greys, ink) and removing a plain background |
+| Online assets | Wikimedia Commons (CC0), Cleveland Museum of Art (CC0), Openclipart (CC0), PublicDomainVectors (CC0), SVG Repo (only CC0, public domain and MIT files), Open Doodles and Humaaans (CC0), Tabler and Phosphor (MIT), Lucide (ISC), Noto Emoji (Apache 2.0), OpenMoji and Mulberry Symbols (CC BY-SA 4.0), Fontsource (OFL); a list of sources with their licences, each with its own switch |
+| Webtoon | A4 pages to a strip and back, a new panel with one click, adjustable gaps, visible cut places, phone preview, episode summary, splitting a long strip into episodes |
+| Export | vector PDF with bleed, a booklet to fold and staple (two pages on an A4 sheet), greyscale, JPG to send, PNG up to 1200 DPI (colour, grey, black and white), the page copied to the clipboard as a picture, post and story formats in pixels, a preview in shades of grey, JPG/PNG for Webtoon, page numbers, manga reading direction in PDF, a check before publishing, a list of licences, progress and stopping; a worksheet with empty balloons and room for a student's name |
+
+PDF files are saved in RGB or CMYK. CMYK needs an ICC profile: the program finds the ones in the system, but the best choice is the file from your printer.
+
+## For developers
+
+- `cargo test --lib` runs the tests, `cargo test --lib -- --ignored` also checks the online sources
+- `cargo run --example icon` makes the icon files again from `assets/icon.svg`
+- the `ui-test` feature plays gestures from a file (`src/app/robot.rs`)
+- `.github/workflows/build.yml` builds the program on three systems after every push
+- translations: English texts stand in the code, `assets/lang/pl.txt` has the Polish ones; a test finds texts without a translation
+- [NOTES.md](NOTES.md) describes how the code is laid out
+- the recordings above: `docs/recordings` has the gestures; `KADRINO_ROBOT=docs/recordings/01-start.txt` with the `ui-test` feature saves the frames to `target/film`, and ffmpeg joins them into a GIF
+
+## Licence
+
+The code of Kadrino is under the [Apache License 2.0](LICENSE). Copyright 2026 szegi.
+
+The built-in artwork and the icon are reserved, under [their own terms](LICENSE-ARTWORK.md).
+
+You may use, change and sell the code, also in a closed program, as long as you keep the licence text and the [NOTICE](NOTICE) file and mark the files you changed. The licence gives no right to the name Kadrino or its icon.
+
+Artwork, fonts and libraries have their own licences:
+
+| What | Licence | Text |
+|---|---|---|
+| Built-in artwork, ready pages, icon, recordings | all rights reserved, free to use in your own comics | [LICENSE-ARTWORK.md](LICENSE-ARTWORK.md) |
+| Fonts for comics (`assets/fonts`) | SIL Open Font License 1.1 | beside each font |
+| Inter, the letters of the window (`assets/ui`) | SIL Open Font License 1.1 | [Inter-OFL.txt](assets/ui/Inter-OFL.txt) |
+| Noto Emoji | SIL Open Font License 1.1 | [NotoEmoji-OFL.txt](assets/licenses/NotoEmoji-OFL.txt) |
+| resvg, a changed copy (`vendor/resvg`) | Apache 2.0 or MIT | [CHANGES.md](vendor/resvg/CHANGES.md) |
+| Rust libraries | mostly MIT or Apache 2.0 | [THIRD-PARTY.md](THIRD-PARTY.md) |
+
+The program shows the same texts: Help, "Save the full licence texts…".
+
+### Pictures and fonts in your comics
+
+- The built-in artwork was made for this program and is **not** under the Apache License: all rights reserved, see [LICENSE-ARTWORK.md](LICENSE-ARTWORK.md). You may publish and sell the comics you make with it, without a fee or credit. You may not pass the pictures on as clip art or put them into another program.
+- The search shows only files for which the source gives CC0 (optionally public domain), OFL, MIT, ISC or Apache 2.0. OpenMoji and Mulberry Symbols (CC BY-SA 4.0) are separate, marked sources: they need credit, and changed pictures keep the same licence. The licence and address of every file are saved in the project, and the list of licences made at export contains the required credits.
+- Left out on purpose: Pixabay (its own licence, no sharing of the files themselves), ARASAAC (no commercial use), Texturelabs (rights reserved, no use in design tools), Luckiest Guy (Apache 2.0, not OFL).

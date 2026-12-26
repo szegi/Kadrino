@@ -1,0 +1,25 @@
+wait 60
+key ctrl N
+wait 40
+click 766 486
+wait 50
+film target/film/07-by-hand
+wait 10
+click 640 300
+wait 15
+click 1036 336
+wait 15
+click 1032 468
+wait 30
+click 850 640
+wait 15
+click 1032 468
+wait 30
+click 520 700
+wait 15
+click 1032 367
+wait 40
+wait 60
+cut
+wait 30
+quit
