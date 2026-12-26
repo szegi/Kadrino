@@ -18,7 +18,6 @@ pub fn mouth(o: &Object) -> [f32; 3] {
         // Animals have their mouth in the middle of the picture and a big head.
         return [o.pos[0], o.pos[1], o.size[1] * 0.27];
     }
-    let (s, c) = o.rot.to_radians().sin_cos();
     if let Kind::Character(p) = &o.kind
         && let Some(p) = p.pet.as_ref().filter(|p| !p.human)
     {
@@ -26,8 +25,9 @@ pub fn mouth(o: &Object) -> [f32; 3] {
         let at = o.to_page([m[0] * o.size[0] * if o.flip { -1.0 } else { 1.0 }, m[1] * o.size[1]]);
         return [at[0], at[1], o.size[1] * 0.19];
     }
-    let y = -0.235 * o.size[1];
-    [o.pos[0] - s * y, o.pos[1] + c * y, o.size[1] * 0.14]
+    let m = if let Kind::Character(p) = &o.kind { crate::assets::mouth(p) } else { [0.0, -0.235] };
+    let at = o.to_page([m[0] * o.size[0] * if o.flip { -1.0 } else { 1.0 }, m[1] * o.size[1]]);
+    [at[0], at[1], o.size[1] * 0.14]
 }
 
 /// How much of a character a panel shows.
@@ -63,7 +63,9 @@ pub fn frame(o: &mut Object, s: Shot, r: Rect) {
 /// outline and as close as possible to whoever speaks.
 pub fn free_spot(k: &Panel, size: P, who: Option<u64>) -> P {
     let r = k.bbox();
-    let half = [size[0] / 2.0 + 1.5, size[1] / 2.0 + 1.5];
+    // A balloon that only touches the frame looks like a mistake.
+    let gap = (r.w().min(r.h()) * 0.05).clamp(1.5, 3.0);
+    let half = [size[0] / 2.0 + gap, size[1] / 2.0 + gap];
     let cover = |a: Rect, b: Rect| (a.x1.min(b.x1) - a.x0.max(b.x0)).max(0.0) * (a.y1.min(b.y1) - a.y0.max(b.y0)).max(0.0);
     let around = |c: P, w: f32, h: f32| Rect::new(c[0] - w / 2.0, c[1] - h / 2.0, c[0] + w / 2.0, c[1] + h / 2.0);
     let mut busy: Vec<(Rect, f32)> = vec![];
@@ -108,6 +110,38 @@ pub fn free_spot(k: &Panel, size: P, who: Option<u64>) -> P {
     best.1
 }
 
+/// The part of a face hidden by a rectangle, from 0 to 1.
+pub fn hides(m: [f32; 3], r: Rect) -> f32 {
+    let f = Rect::new(m[0] - m[2], m[1] - m[2] * 1.3, m[0] + m[2], m[1] + m[2] * 0.7);
+    let (w, h) = (f.x1.min(r.x1) - f.x0.max(r.x0), f.y1.min(r.y1) - f.y0.max(r.y0));
+    if w > 0.0 && h > 0.0 { w * h / (f.w() * f.h()).max(0.01) } else { 0.0 }
+}
+
+/// Finds a new place for the balloon `id`; whoever it would still cover moves down.
+pub fn settle(k: &mut Panel, id: u64, who: Option<u64>) {
+    let Some(size) = k.objects().find(|o| o.id == id).map(|o| o.size) else { return };
+    let mut rest = k.clone();
+    rest.layers.iter_mut().for_each(|l| l.objects.retain(|o| o.id != id));
+    let mut pos = free_spot(&rest, size, who);
+    let r = k.bbox();
+    let covered = |k: &Panel, pos: P| k.objects().filter(|o| speaks(o) && o.visible).map(|o| (o.id, mouth(o))).find(|(_, m)| hides(*m, Rect::new(pos[0] - size[0] / 2.0, pos[1] - size[1] / 2.0, pos[0] + size[0] / 2.0, pos[1] + size[1] / 2.0)) > 0.06);
+    if let Some((hit, m)) = covered(k, pos)
+        && size[1] < r.h() * 0.6
+    {
+        pos[1] = r.y0 + size[1] / 2.0 + 1.5;
+        // The chin stays in the panel.
+        let down = (pos[1] + size[1] / 2.0 + m[2] * 1.75 - m[1]).min(r.y1 - m[2] * 0.9 - m[1]);
+        if let Some(o) = k.objects_mut().find(|o| o.id == hit && !o.locked)
+            && down > 0.0
+        {
+            o.pos[1] += down;
+        }
+    }
+    if let Some(o) = k.objects_mut().find(|o| o.id == id) {
+        o.pos = pos;
+    }
+}
+
 /// Balloons that stick out after the panel changed shape go back inside.
 pub fn pull_in(k: &mut Panel) {
     let (ring, c) = (k.poly.clone(), crate::geom::centroid(&k.poly));
@@ -147,7 +181,7 @@ pub fn tip(o: &Object, m: [f32; 3]) -> P {
     // When the character stands far away, the tail only shows the direction.
     let len = d[0].hypot(d[1]).max(0.1);
     let edge = 1.0 / (d[0] / (size[0] / 2.0)).hypot(d[1] / (size[1] / 2.0)).max(1e-3);
-    let k = (1.0 - stop / len).min(edge + 0.7 * size[0].hypot(size[1]) / len);
+    let k = (1.0 - stop / len).min(edge + 2.2 * size[0].hypot(size[1]) / len);
     if k > edge * 1.25 {
         return [d[0] * k, d[1] * k];
     }
@@ -368,5 +402,26 @@ mod tests {
         k.layer_mut(L_COLOR).objects.push(who);
         let c = free_spot(&k, [40.0, 16.0], None);
         assert!((c[0] - m[0]).abs() > 20.0 || (c[1] - m[1]).abs() > 8.0 + m[2], "{c:?} {m:?}");
+    }
+
+    #[test]
+    fn a_typed_balloon_never_hides_the_face() {
+        for (w, h) in [(40.0, 40.0), (43.0, 60.0), (80.0, 60.0)] {
+            let r = Rect::new(4.0, 4.0, 4.0 + w, 4.0 + h);
+            let mut k = Panel::new(r.poly());
+            let mut who = Object::new("p", r.center(), [h / 2.0, h], Kind::Character(assets::cast()[9].1.clone()));
+            frame(&mut who, Shot::Whole, r);
+            let to = who.id;
+            k.layer_mut(L_COLOR).objects.push(who);
+            let mut b = BubbleObj::new(BubbleShape::Oval, "Five minutes of work are left");
+            b.tails.push(Tail { to, ..Tail::default() });
+            let o = Object::new("b", r.center(), crate::bubble::size_within(&b, w * 0.92), Kind::Bubble(b));
+            let id = o.id;
+            k.layer_mut(L_TEXT).objects.push(o);
+            settle(&mut k, id, Some(to));
+            let b = k.objects().find(|o| o.id == id).unwrap();
+            let m = mouth(k.objects().find(|o| o.id == to).unwrap());
+            assert!(hides(m, crate::geom::bbox(&b.corners())) < 0.25 && m[1] < r.y1, "{w} {h} {m:?}");
+        }
     }
 }

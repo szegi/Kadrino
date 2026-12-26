@@ -306,6 +306,9 @@ impl App {
         if ui.add_sized(vec2(ui.available_width(), 28.0), egui::Button::new(tr("Meme text, top and bottom"))).on_hover_text(tr("Big white letters with a black outline")).clicked() {
             self.add_meme_text();
         }
+        if ui.add_sized(vec2(ui.available_width(), 28.0), egui::Button::new(tr("Label for a person or a thing"))).on_hover_text(tr("A short caption over the selected character, as in memes")).clicked() {
+            self.add_label();
+        }
         ui.add_space(4.0);
         self.search_field(ui, tr("Search, e.g. explosion, water, steps"));
         let q = self.search.trim().to_lowercase();
@@ -523,7 +526,7 @@ impl App {
             }
         }
         let all = assets::catalogue();
-        let mut list: Vec<usize> = (0..all.len()).filter(|&i| if q.is_empty() { all[i].cat == assets::CATS[self.cat] } else { [all[i].tags, all[i].name, all[i].cat].iter().any(|t| assets::found(&q, t)) }).collect();
+        let mut list: Vec<usize> = (0..all.len()).filter(|&i| all[i].cat != assets::TALL).filter(|&i| if q.is_empty() { all[i].cat == assets::CATS[self.cat] } else { [all[i].tags, all[i].name, all[i].cat].iter().any(|t| assets::found(&q, t)) }).collect();
         // Matches in the name come first.
         list.sort_by_key(|&i| (!tr(all[i].name).to_lowercase().contains(&q), !assets::found(&q, all[i].name)));
         if list.is_empty() {
@@ -976,6 +979,15 @@ impl App {
         let mut select = None;
         let mut action: Option<(u64, i32)> = None;
         let object = self.object;
+        // Pictures only for the lists that are open: the selected panel and what lies above panels.
+        let mut minis = std::collections::HashMap::new();
+        let shown: Vec<Object> = self.page().objects.iter().chain(self.page().panels.iter().filter(|k| Some(k.id) == picked || self.opened.contains(&k.id)).flat_map(|k| k.objects())).cloned().collect();
+        for o in &shown {
+            if let Some(t) = self.mini(ui.ctx(), o) {
+                minis.insert(o.id, t);
+            }
+        }
+        let mut opened = std::collections::HashSet::new();
         let page = &mut self.project.pages[self.page];
         let row = |ui: &mut Ui, o: &mut Object, select: &mut Option<u64>, action: &mut Option<(u64, i32)>| {
             ui.horizontal(|ui| {
@@ -985,18 +997,29 @@ impl App {
                 if toggle(ui, false, &mut free, tr("Unlocked object"), tr("Locked")) {
                     o.locked = !free;
                 }
+                let (r, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
+                ui.painter().rect_filled(r, 4, CARD);
+                if let Some(t) = minis.get(&o.id) {
+                    let s = t.resolution_vec2();
+                    let fit = egui::Rect::from_center_size(r.center(), s * (24.0 / s.x.max(s.y).max(1.0)));
+                    ui.painter().image(t.id(), fit, egui::Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                }
                 let name: String = match &o.kind {
                     Kind::Bubble(b) => b.text.text.clone(),
                     Kind::Text(t) => t.text.text.clone(),
                     _ => tr(&o.name).into(),
                 };
                 // The selected row also has two arrows.
-                let most = if object == Some(o.id) { 14 } else { 18 };
-                let mut short: String = name.chars().take(most).collect();
-                if name.chars().count() > most {
-                    short.push('…');
+                let room = ui.available_width() - 18.0 - if object == Some(o.id) { 66.0 } else { 0.0 };
+                let name = name.replace('\n', " ");
+                let wide = |t: &str| ui.painter().layout_no_wrap(t.into(), egui::TextStyle::Button.resolve(ui.style()), INK).size().x > room;
+                let mut short: String = name.chars().take(40).collect();
+                while short.chars().count() > 3 && wide(&short) {
+                    // The last sign may be the mark of an earlier cut.
+                    let n = short.chars().count() - if short.ends_with('…') { 2 } else { 1 };
+                    short = short.chars().take(n).chain(['…']).collect();
                 }
-                if ui.selectable_label(object == Some(o.id), short.replace('\n', " ")).clicked() {
+                if ui.selectable_label(object == Some(o.id), short).clicked() {
                     *select = Some(o.id);
                 }
                 if object == Some(o.id) {
@@ -1019,6 +1042,7 @@ impl App {
             let k = &mut page.panels[i];
             let open = picked == Some(k.id);
             egui::CollapsingHeader::new(tf("Panel {}", &[&(n + 1)])).id_salt(k.id).open(open.then_some(true)).show(ui, |ui| {
+                opened.insert(k.id);
                 for l in k.layers.iter_mut().rev() {
                     ui.horizontal(|ui| {
                         toggle(ui, true, &mut l.visible, tr("Visible"), tr("Hidden"));
@@ -1036,6 +1060,8 @@ impl App {
                 }
             });
         }
+        self.opened = opened;
+        let page = &mut self.project.pages[self.page];
         if let Some((id, d)) = action
             && let Some((v, i)) = page.siblings_mut(id) {
                 let j = (i as i32 + d).clamp(0, v.len() as i32 - 1) as usize;
@@ -1193,6 +1219,7 @@ pub fn person_look(ui: &mut Ui, c: &mut CharSpec, id: &str) -> bool {
     if c.outline {
         ui.checkbox(&mut c.ink, tr("Dark hair and clothes stay black")).on_hover_text(tr("As in manga, with ink"));
     }
+    ui.checkbox(&mut c.rim, tr("White rim")).on_hover_text(tr("Parts a dark figure from a dark background"));
     slider(ui, "line thickness", &mut c.line, 0.4..=1.6, "");
     pick(ui, &key("eyes"), tr("Eyes"), assets::Eyes::ALL, &mut c.eyes);
     if c.eyes == assets::Eyes::Big {

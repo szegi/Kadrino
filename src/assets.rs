@@ -45,9 +45,9 @@ macro_rules! names {
 
 pub(crate) use names;
 
-names!(Pose { Stand = "Stands", Wave = "Waves", Point = "Points at", Run = "Runs", Hero = "Hero", Shock = "Arms up", Think = "Thinks", Punch = "Punches", Sit = "Sits", Crossed = "Arms crossed", Phone = "On the phone", Jump = "Jumps", Shrug = "Shrugs", Fly = "Flies", Kick = "Kicks" });
-names!(Face { Calm = "Calm", Happy = "Joy", Angry = "Anger", Sad = "Sadness", Scared = "Fear", Surprised = "Surprise", Smug = "Sly", Wink = "Wink", Cry = "Crying", Laugh = "Laughter", Sleepy = "Sleepy", Love = "In love", Dizzy = "Dizzy" });
-names!(View { Front = "From the front", Turned = "Turned aside", Back = "From behind" });
+names!(Pose { Stand = "Stands", Wave = "Waves", Point = "Points at", Run = "Runs", Hero = "Hero", Shock = "Arms up", Think = "Thinks", Punch = "Punches", Sit = "Sits", Crossed = "Arms crossed", Phone = "On the phone", Jump = "Jumps", Shrug = "Shrugs", Fly = "Flies", Kick = "Kicks", Hit = "Takes a hit", Fall = "Falls", Hold = "Holds something", Open = "Open arms", Stop = "Says stop", Good = "Thumb up" });
+names!(Face { Calm = "Calm", Happy = "Joy", Angry = "Anger", Sad = "Sadness", Scared = "Fear", Surprised = "Surprise", Smug = "Sly", Wink = "Wink", Cry = "Crying", Laugh = "Laughter", Sleepy = "Sleepy", Love = "In love", Dizzy = "Dizzy", Aside = "Side-eye", Blank = "Blank stare", Cringe = "Cringe", Disgust = "Disgust", Pain = "Smiling through tears" });
+names!(View { Front = "From the front", Turned = "Turned aside", Side = "In profile", Back = "From behind" });
 names!(Eyes { Dots = "Dots", Big = "Big, as in manga" });
 names!(Hair { Short = "Short", Long = "Long", Spiky = "Spikes", Bob = "Tuft", Bun = "Bun", Curly = "Curls", Bald = "Bald", Cap = "Cap", Ponytail = "Ponytail", Mohawk = "Mohawk", Side = "Fringe" });
 names!(Outfit { Shirt = "T-shirt", Dress = "Dress", Coat = "Coat", Cape = "Cape", Suit = "Suit", Hoodie = "Hoodie", Stripes = "Striped shirt" });
@@ -84,6 +84,9 @@ pub struct CharSpec {
     /// Thickness of the lines compared with the usual one.
     #[serde(default = "usual", skip_serializing_if = "is_usual")]
     pub line: f32,
+    /// A white rim that parts a dark figure from a dark background.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rim: bool,
     /// An animal: its head on a human body, or the whole of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pet: Option<crate::pets::Pet>,
@@ -180,6 +183,7 @@ impl Default for CharSpec {
             blush: false,
             sweat: false,
             line: 1.0,
+            rim: false,
             pet: None,
         }
     }
@@ -205,8 +209,35 @@ fn legs(p: Pose) -> Limbs {
         Sit => [[(-16, 58), (-46, 84), (-42, 150)], [(16, 58), (46, 84), (42, 150)]],
         Jump => [[(-14, 60), (-50, 86), (-34, 134)], [(14, 60), (50, 82), (70, 128)]],
         Punch => [[(-14, 60), (-40, 110), (-62, 168)], [(14, 60), (48, 104), (44, 172)]],
+        Hit => [[(-14, 60), (-24, 114), (-8, 170)], [(14, 60), (48, 98), (70, 150)]],
+        Fall => [[(-14, 60), (22, 100), (6, 150)], [(14, 60), (60, 76), (88, 116)]],
         _ => [[(-14, 60), (-17, 115), (-18, 174)], [(14, 60), (17, 115), (18, 174)]],
     }
+}
+
+/// How far the body above the hips leans, in degrees.
+fn lean(p: Pose) -> f32 {
+    match p {
+        Pose::Run => 10.0,
+        Pose::Punch => 9.0,
+        Pose::Kick => -9.0,
+        Pose::Hit => -17.0,
+        Pose::Fall => -25.0,
+        _ => 0.0,
+    }
+}
+
+/// Where a point of the upper body ends up after the lean.
+fn leaned(p: Pose, q: [f32; 2]) -> [f32; 2] {
+    let (s, c) = lean(p).to_radians().sin_cos();
+    let (x, y) = (q[0], q[1] - 60.0);
+    [x * c - y * s, x * s + y * c + 60.0]
+}
+
+/// The mouth of a human figure as a part of its drawing area.
+pub fn mouth(s: &CharSpec) -> [f32; 2] {
+    let q = leaned(s.pose, [if s.view == View::Side { 22.0 } else { 0.0 }, -94.0]);
+    [q[0] / CHAR_W, q[1] / CHAR_H]
 }
 
 /// Shoulder, elbow and hand, left and right.
@@ -227,6 +258,12 @@ fn arms(p: Pose) -> Limbs {
         Phone => [[(-34, -46), (-48, 4), (-44, 50)], [(34, -46), (68, -34), (54, -104)]],
         Jump => [[(-34, -46), (-66, -78), (-82, -122)], [(34, -46), (66, -78), (82, -122)]],
         Shrug => [[(-34, -46), (-56, 4), (-88, -18)], [(34, -46), (56, 4), (88, -18)]],
+        Hit => [[(-34, -46), (-70, -30), (-92, -66)], [(34, -46), (66, -66), (92, -40)]],
+        Fall => [[(-34, -46), (-70, -72), (-62, -122)], [(34, -46), (70, -76), (90, -120)]],
+        Stop => [[(-34, -46), (-48, 4), (-44, 50)], [(34, -46), (62, -14), (72, -70)]],
+        Good => [[(-34, -46), (-50, 0), (-30, 36)], [(34, -46), (54, 2), (78, -30)]],
+        Hold => [[(-34, -46), (-58, 0), (-18, -4)], [(34, -46), (58, 0), (18, -4)]],
+        Open => [[(-34, -46), (-68, -34), (-92, -58)], [(34, -46), (68, -34), (92, -58)]],
         Punch => [[(-34, -46), (-64, -20), (-44, 6)], [(34, -46), (62, -54), (84, -62)]],
     }
 }
@@ -239,7 +276,11 @@ pub fn parts(s: &CharSpec) -> Vec<(&'static str, [f32; 3])> {
     }
     let (a, l) = (arms(s.pose), legs(s.pose));
     let at = |p: (i32, i32), r: f32| [p.0 as f32 / w, p.1 as f32 / h, r / h];
-    vec![("Head", at((0, -128), 80.0)), ("Left hand", at(a[0][2], 34.0)), ("Right hand", at(a[1][2], 34.0)), ("Left foot", at(l[0][2], 38.0)), ("Right foot", at(l[1][2], 38.0))]
+    let up = |p: (i32, i32), r: f32| {
+        let q = leaned(s.pose, [p.0 as f32, p.1 as f32]);
+        [q[0] / w, q[1] / h, r / h]
+    };
+    vec![("Head", up((0, -128), 80.0)), ("Left hand", up(a[0][2], 34.0)), ("Right hand", up(a[1][2], 34.0)), ("Left foot", at(l[0][2], 38.0)), ("Right foot", at(l[1][2], 38.0))]
 }
 
 /// Size of the drawing area, centred at zero.
@@ -248,8 +289,45 @@ pub fn frame(s: &CharSpec) -> (f32, f32) {
 }
 
 pub fn character(s: &CharSpec) -> String {
-    let svg = coloured(s);
+    let mut svg = coloured(s);
+    // The small lines of the face and clothes keep pace with the main ones.
+    let k = s.pen() / 5.0;
+    if k != 1.0 {
+        for w in ["2.5", "3", "3.5", "4"] {
+            svg = svg.replace(&format!("stroke-width=\"{w}\""), &format!("stroke-width=\"{:.2} \"", w.parse::<f32>().unwrap_or(3.0) * k));
+        }
+        svg = svg.replace(" \"", "\"");
+    }
     if s.outline { contours(&svg, s.ink) } else { svg }
+}
+
+/// The figure as it stands on a page where one unit of the drawing is `mm` millimetres:
+/// lines of small and big figures come closer to each other, as if drawn with one pen.
+pub fn character_at(s: &CharSpec, mm: f32) -> String {
+    const PEN: f32 = 0.95;
+    let own = (5.0 * mm).max(1e-3);
+    let k = ((own / PEN).powf(0.4) * PEN / own).clamp(0.4, 1.8);
+    let svg = character(&CharSpec { line: s.line * k, ..s.clone() });
+    if s.rim { silhouette(&svg, 2.4 / mm.max(1e-3)) + &svg } else { svg }
+}
+
+/// The same shapes in white with every line thicker by `by`.
+fn silhouette(svg: &str, by: f32) -> String {
+    let mut out = String::with_capacity(svg.len() + 40);
+    out.push_str(r##"<g fill="#ffffff">"##);
+    for tag in svg.split_inclusive('>') {
+        let mut t = tag.to_string();
+        for name in ["fill", "stroke"] {
+            if let Some(v) = attr(tag, name).filter(|v| v.starts_with('#')) {
+                t = t.replacen(&format!(" {name}=\"{v}\""), &format!(" {name}=\"#ffffff\""), 1);
+            }
+        }
+        if let Some(v) = attr(tag, "stroke-width") {
+            t = t.replacen(&format!(" stroke-width=\"{v}\""), &format!(" stroke-width=\"{:.2}\"", v.parse::<f32>().unwrap_or(5.0) + by), 1);
+        }
+        out.push_str(&t);
+    }
+    out + "</g>"
 }
 
 /// The value of an attribute and its place in the tag.
@@ -324,6 +402,13 @@ fn coloured(s: &CharSpec) -> String {
     let hand = |o: &mut String, x: i32, y: i32| {
         let _ = write!(o, r##"<circle cx="{x}" cy="{y}" r="12" fill="{skin}"/>"##);
     };
+    // Fingers point along the forearm.
+    let fingers = |o: &mut String, a: &[(i32, i32); 3], spread: &[f32], from: f32, to: f32| {
+        let (x, y) = (a[2].0 as f32, a[2].1 as f32);
+        let way = (y - a[1].1 as f32).atan2(x - a[1].0 as f32);
+        let d: String = spread.iter().map(|t| { let (s, c) = (way + t).sin_cos(); format!("M{:.1} {:.1}L{:.1} {:.1}", x + c * from, y + s * from, x + c * to, y + s * to) }).collect();
+        let _ = write!(o, r##"<path d="{d}" fill="none" stroke-width="{}"/><path d="{d}" fill="none" stroke="{skin}" stroke-width="8"/>"##, 8.0 + 1.6 * pen);
+    };
     let shoe = |o: &mut String, x: i32, y: i32, dir: i32| {
         let _ = write!(
             o,
@@ -337,44 +422,84 @@ fn coloured(s: &CharSpec) -> String {
     }
     let back = s.view == View::Back;
     let cape = |o: &mut String| {
+        if s.view == View::Side {
+            // From the side it hangs only behind the back.
+            let _ = write!(o, r##"<path d="M-14 -60 L10 -60 Q0 40 2 124 Q-20 112 -36 130 Q-54 112 -84 120 Q-56 30 -14 -60z" fill="{}"/>"##, hex(darker(s.bottom, 0.8)));
+            return;
+        }
         let _ = write!(o, r##"<path d="M-30 -62 L30 -62 Q62 40 74 128 Q40 112 20 132 Q0 112 -22 132 Q-44 112 -74 128 Q-62 40 -30 -62z" fill="{}"/>"##, hex(darker(s.bottom, 0.8)));
     };
+    let tilt = if lean(s.pose) == 0.0 { "<g>".to_string() } else { format!(r##"<g transform="rotate({} 0 60)">"##, lean(s.pose)) };
+    o.push_str(&tilt);
     // The cape and long hair lie behind the body, unless we look from behind.
     if s.outfit == Outfit::Cape && !back {
         cape(&mut o);
     }
-    if s.hair == Hair::Long && !back {
+    if s.view == View::Side && s.pet.is_none() {
+        match s.hair {
+            Hair::Ponytail => {
+                let _ = write!(o, r##"<path d="M-34 -168 Q-92 -182 -92 -116 Q-92 -76 -72 -52 Q-70 -96 -38 -128z" fill="{hair}"/>"##);
+            }
+            Hair::Bun => {
+                let _ = write!(o, r##"<circle cx="-46" cy="-178" r="17" fill="{hair}"/>"##);
+            }
+            _ => {}
+        }
+    } else if s.hair == Hair::Long && !back {
         let _ = write!(o, r##"<path d="M-52 -130 Q-62 -40 -46 -20 L46 -20 Q62 -40 52 -130z" fill="{hair}"/>"##);
     }
-    if s.hair == Hair::Ponytail && !back {
+    if s.hair == Hair::Ponytail && !back && s.view != View::Side {
         let _ = write!(o, r##"<path d="M20 -176 Q84 -196 82 -120 Q80 -70 58 -48 Q58 -100 36 -140z" fill="{hair}"/>"##);
     }
     if s.outfit == Outfit::Hoodie && !back {
         let _ = write!(o, r##"<path d="M-42 -50 Q-56 -88 0 -92 Q56 -88 42 -50z" fill="{shade}"/>"##);
     }
+    o.push_str("</g>");
     // Legs.
     let leg = if s.outfit == Outfit::Dress { &skin } else { &bottom };
-    let legs = legs(s.pose);
+    // From the side the joints lie behind each other and both feet point forward.
+    let side = s.view == View::Side;
+    let flat = |mut l: Limbs| {
+        for q in l.iter_mut().filter(|_| side) {
+            q[0].0 = (q[0].0 as f32 * 0.4) as i32;
+            q[1].0 = (q[1].0 as f32 * if q[1].0 < 0 { 0.7 } else { 0.9 }) as i32;
+            q[2].0 = (q[2].0 as f32 * if q[2].0 < 0 { 0.75 } else { 1.0 }) as i32;
+        }
+        l
+    };
+    let legs = flat(legs(s.pose));
     for (i, l) in legs.iter().enumerate() {
         limb(&mut o, l, 20, leg);
-        let dir = if i == 0 && !matches!(s.pose, Run | Punch) { -1 } else { 1 };
+        let dir = if i == 0 && !side && !matches!(s.pose, Run | Punch | Hit) { -1 } else { 1 };
         shoe(&mut o, l[2].0, l[2].1 + 8, dir);
     }
     // Arms: elbow and hand, left and right.
-    let arms = arms(s.pose);
+    let arms = flat(arms(s.pose));
     let arm = |o: &mut String, a: &[(i32, i32); 3]| {
         limb(o, a, 16, &top);
+        match s.pose {
+            Shock | Shrug | Jump | Open | Hit | Fall => return fingers(o, a, &[-0.95, -0.32, 0.32, 0.95], 0.0, 17.0),
+            // Only the hand that takes part.
+            Wave | Stop if a[2].1 < -60 => return fingers(o, a, &[-0.95, -0.32, 0.32, 0.95], 0.0, 17.0),
+            Point if a[2].1 < -20 => fingers(o, a, &[0.0], 8.0, 25.0),
+            Good if a[2].1 < -20 => fingers(o, a, &[-0.64], 8.0, 25.0),
+            _ => {}
+        }
         hand(o, a[2].0, a[2].1);
     };
+    o.push_str(&tilt);
     // Some arms lie in front of the body or face and are made only after them.
     // From behind they all lie beyond the body.
-    if s.pose != Crossed || back {
+    if !matches!(s.pose, Crossed | Hold) || back {
         arm(&mut o, &arms[0]);
     }
-    if back || !matches!(s.pose, Think | Phone | Crossed) {
+    if back || !matches!(s.pose, Think | Phone | Crossed | Hold) && !side {
         arm(&mut o, &arms[1]);
     }
     // Body.
+    if side {
+        o.push_str(r##"<g transform="matrix(0.68 0 0 1 2 0)">"##);
+    }
     match s.outfit {
         Outfit::Suit | Outfit::Coat if back => {
             let _ = write!(o, r##"<path d="M-38 -58 Q0 -72 38 -58 L{0} {1} Q0 {2} -{0} {1}z" fill="{top}"/><path d="M0 {3} V{1}" fill="none"/>"##, if s.outfit == Outfit::Coat { 42 } else { 36 }, if s.outfit == Outfit::Coat { 108 } else { 74 }, if s.outfit == Outfit::Coat { 114 } else { 82 }, if s.outfit == Outfit::Coat { 40 } else { 46 });
@@ -404,8 +529,13 @@ fn coloured(s: &CharSpec) -> String {
     if s.outfit == Outfit::Hoodie && !back {
         let _ = write!(o, r##"<path d="M-22 44 L-16 16 H16 L22 44z" fill="{shade}"/><path d="M-9 -54 V-26 M9 -54 V-26" fill="none" stroke="#ffffff" stroke-width="4"/>"##);
     }
-    if s.pose == Crossed && !back {
+    if side {
+        o.push_str("</g>");
+    }
+    if matches!(s.pose, Crossed | Hold) && !back {
         arm(&mut o, &arms[0]);
+        arm(&mut o, &arms[1]);
+    } else if side && !matches!(s.pose, Think | Phone) {
         arm(&mut o, &arms[1]);
     }
     // Neck and head.
@@ -419,6 +549,8 @@ fn coloured(s: &CharSpec) -> String {
     if let Some(p) = &s.pet {
         p.neck(&mut o);
         p.head(&mut o, s.face, s.traits(false));
+    } else if side {
+        profile(&mut o, s, &skin, &hair);
     } else {
         let _ = write!(o, r##"<circle cx="-46" cy="-122" r="9" fill="{skin}"/>{}<path d="M-46 -132 Q-48 -178 0 -178 Q48 -178 46 -132 Q46 -74 0 -72 Q-46 -74 -46 -132z" fill="{skin}"/>"##, if s.view == View::Turned { String::new() } else { format!(r##"<circle cx="46" cy="-122" r="9" fill="{skin}"/>"##) });
         if s.beard && !back {
@@ -426,9 +558,9 @@ fn coloured(s: &CharSpec) -> String {
         }
         face(&mut o, s.face, s.traits(true));
     }
-    if s.glasses && !back {
+    if s.glasses && !back && !(side && s.pet.is_none()) {
         match s.view {
-            View::Turned => {
+            View::Turned | View::Side => {
                 o.push_str(TURNED);
                 o.push_str(GLASSES);
                 o.push_str("</g>");
@@ -443,7 +575,7 @@ fn coloured(s: &CharSpec) -> String {
             Hair::Long => "M-52 -130 Q-62 -40 -48 -6 Q0 6 48 -6 Q62 -40 52 -130 Q46 -190 0 -192 Q-46 -190 -52 -130z",
             Hair::Bob => "M-52 -130 Q-62 -104 -52 -80 Q0 -70 52 -80 Q62 -104 52 -130z",
             Hair::Curly => "M-48 -130 Q-66 -104 -44 -92 Q-32 -74 -14 -84 Q0 -70 16 -84 Q34 -74 44 -92 Q66 -104 48 -130z",
-            _ => "M-49 -132 Q-50 -92 -28 -84 Q0 -78 28 -84 Q50 -92 49 -132z",
+            _ => "M-50 -132 Q-53 -86 -31 -73 Q0 -66 31 -73 Q53 -86 50 -132z",
         };
         if !d.is_empty() {
             let _ = write!(o, r##"<path d="{d}" fill="{hair}"/>"##);
@@ -456,13 +588,13 @@ fn coloured(s: &CharSpec) -> String {
         Hair::Bob => "M-54 -84 Q-68 -192 0 -192 Q68 -192 54 -84 Q42 -84 40 -96 Q46 -134 34 -150 L-34 -150 Q-46 -134 -40 -96 Q-42 -84 -54 -84z",
         Hair::Bun => "M-49 -128 Q-56 -178 -14 -186 Q-22 -199 0 -199 Q22 -199 14 -186 Q56 -178 49 -128 Q40 -158 0 -162 Q-40 -158 -49 -128z",
         Hair::Curly => "M-46 -112 Q-70 -116 -62 -136 Q-78 -152 -58 -164 Q-62 -188 -36 -184 Q-24 -202 -2 -192 Q20 -204 34 -186 Q60 -190 58 -166 Q78 -154 62 -136 Q70 -116 46 -112 Q50 -138 36 -152 Q20 -146 10 -156 Q-6 -144 -20 -156 Q-32 -148 -38 -150 Q-50 -138 -46 -112z",
-        Hair::Cap => "M-50 -136 Q-54 -194 0 -194 Q54 -194 50 -138 L84 -132 Q86 -122 70 -124 L-50 -136z",
+        Hair::Cap => "M-50 -150 Q-54 -198 0 -198 Q54 -198 50 -152 L87 -147 Q90 -136 73 -138 L-50 -150z",
         Hair::Bald => "",
         Hair::Ponytail => "M-49 -128 Q-58 -192 0 -192 Q58 -192 49 -128 Q36 -160 0 -166 Q-36 -160 -49 -128z",
         Hair::Mohawk => "M-14 -160 L-24 -192 L-8 -184 L-4 -200 L8 -186 L22 -198 L20 -180 L30 -176 L14 -158 Q0 -166 -14 -160z",
         Hair::Side => "M-50 -118 Q-62 -192 4 -192 Q60 -190 50 -122 Q44 -140 38 -150 Q-6 -118 -40 -146 Q-48 -134 -50 -118z",
     };
-    if !h.is_empty() {
+    if !h.is_empty() && !(side && s.pet.is_none()) {
         let _ = write!(o, r##"<path d="{h}" fill="{hair}"/>"##);
         if back && s.hair != Hair::Mohawk {
             // The parting over the forehead closes into one crown.
@@ -484,15 +616,77 @@ fn coloured(s: &CharSpec) -> String {
         o.push_str(r##"<rect x="42" y="-146" width="16" height="42" rx="4" fill="#2b2b33"/>"##);
         hand(&mut o, 54, -112);
     }
-    o.push_str("</g>");
+    o.push_str("</g></g>");
     o
+}
+
+/// A human head seen from the side, looking to the right.
+fn profile(o: &mut String, s: &CharSpec, skin: &str, hair: &str) {
+    let _ = write!(o, r##"<path d="M-44 -128 Q-46 -178 2 -178 Q40 -178 42 -142 Q41 -134 44 -130 L57 -113 Q58 -106 46 -105 Q47 -101 46 -97 Q49 -93 45 -88 Q42 -72 14 -72 Q-40 -74 -44 -128z" fill="{skin}"/>"##);
+    if s.beard {
+        let _ = write!(o, r##"<path d="M-10 -120 Q-16 -62 20 -60 Q50 -62 47 -92 L46 -101 Q30 -110 22 -102 Q6 -104 -2 -120z" fill="{hair}"/>"##);
+    }
+    let mut front = String::new();
+    features(&mut front, s.face, Traits { nose: false, blush: false, sweat: false, ..s.traits(false) });
+    sideways(o, &front);
+    if s.blush {
+        o.push_str(r##"<g fill="none" stroke-width="2.5"><path d="M12 -100l5 -8" stroke="#e86a6a"/><path d="M19 -99l5 -8" stroke="#e86a6a"/><path d="M26 -98l5 -8" stroke="#e86a6a"/></g>"##);
+    }
+    if s.sweat {
+        o.push_str(r##"<path d="M4 -132 q-9 13 0 17 q9 -4 0 -17z" fill="#9ed8f5" stroke-width="3"/>"##);
+    }
+    let _ = write!(o, r##"<path d="M-14 -128 Q-2 -134 0 -122 Q0 -110 -10 -110 Q-18 -112 -14 -128z" fill="{skin}" stroke-width="4"/>"##);
+    let h = match s.hair {
+        Hair::Short => "M-16 -124 Q-20 -98 -40 -98 Q-60 -192 2 -194 Q50 -192 47 -146 Q28 -162 10 -152 Q-2 -146 -4 -132 L-16 -124z",
+        Hair::Long => "M-4 -128 Q-20 -70 -12 -14 L-60 -10 Q-72 -80 -54 -140 Q-46 -196 4 -196 Q50 -194 48 -142 Q26 -164 10 -150 Q0 -142 -4 -128z",
+        Hair::Spiky => "M-16 -122 L-26 -96 L-42 -108 L-66 -114 L-52 -134 L-76 -152 L-52 -160 L-60 -190 L-32 -180 L-14 -204 L4 -184 L30 -204 L34 -182 L62 -176 L47 -146 L32 -158 L20 -144 L8 -156 L-2 -136z",
+        Hair::Bob => "M8 -86 Q-20 -74 -52 -84 Q-70 -194 0 -194 Q52 -194 48 -146 Q26 -162 14 -148 Q6 -124 8 -86z",
+        Hair::Bun | Hair::Ponytail => "M-16 -124 Q-24 -96 -42 -108 Q-58 -192 2 -194 Q50 -192 47 -146 Q16 -168 -4 -134z",
+        Hair::Curly => "M-14 -122 Q-20 -92 -38 -98 Q-62 -96 -58 -118 Q-80 -130 -62 -148 Q-72 -178 -44 -178 Q-34 -204 -10 -194 Q8 -210 26 -192 Q56 -192 52 -164 Q58 -146 42 -146 Q30 -156 20 -146 Q6 -156 0 -138z",
+        Hair::Cap => "M-47 -142 Q-52 -198 2 -198 Q48 -198 47 -156 L90 -150 Q94 -139 76 -141 L-47 -142z",
+        Hair::Bald => "",
+        Hair::Mohawk => "M-44 -160 L-66 -176 L-46 -184 L-48 -206 L-22 -196 L-4 -214 L10 -196 L34 -204 L34 -168 Q-4 -188 -44 -160z",
+        Hair::Side => "M-16 -124 Q-24 -96 -42 -104 Q-62 -194 4 -194 Q56 -192 52 -126 Q42 -150 22 -152 Q4 -148 -4 -132z",
+    };
+    if !h.is_empty() {
+        let _ = write!(o, r##"<path d="{h}" fill="{hair}"/>"##);
+    }
+    if s.glasses {
+        o.push_str(r##"<g fill="#ffffff" fill-opacity="0.35" stroke-width="4"><circle cx="28" cy="-128" r="13"/><path d="M15 -130 L-6 -124" fill="none"/></g>"##);
+    }
+}
+
+/// Takes one eye and the near part of the mouth out of a face drawn from the front.
+fn sideways(o: &mut String, front: &str) {
+    for tag in front.split_inclusive('>') {
+        let num = |s: &str| s.trim().parse::<f32>().ok();
+        let place = |q: [f32; 2]| if q[1] > -108.0 { Some("matrix(0.6 0 0 1 33 0)") } else { (q[0] > 0.0).then_some("translate(9 0)") };
+        let put = |o: &mut String, how: Option<&str>, tag: &str| {
+            if let Some(how) = how {
+                let _ = write!(o, r##"<g transform="{how}">{tag}</g>"##);
+            }
+        };
+        let first = |d: &str| {
+            let mut n = d.trim_start_matches(['M', ' ']).split([' ', ',']);
+            Some([num(n.next()?)?, num(n.next()?)?])
+        };
+        if let Some(at) = attr(tag, "transform").and_then(|t| first(t.trim_start_matches("translate(").trim_end_matches(')'))) {
+            put(o, place(at), tag);
+        } else if let Some(d) = attr(tag, "d") {
+            for part in d.split('M').filter(|p| !p.trim().is_empty()) {
+                put(o, first(part).and_then(place), &tag.replacen(d, &format!("M{part}"), 1));
+            }
+        } else if let (Some(x), Some(y)) = (attr(tag, "cx").and_then(num), attr(tag, "cy").and_then(num)) {
+            put(o, place([x, y]), tag);
+        }
+    }
 }
 
 pub(crate) fn face(o: &mut String, f: Face, t: Traits) {
     match t.view {
         View::Back => {}
         View::Front => features(o, f, t),
-        View::Turned => {
+        View::Turned | View::Side => {
             o.push_str(TURNED);
             features(o, f, t);
             o.push_str("</g>");
@@ -601,6 +795,33 @@ fn features(o: &mut String, f: Face, t: Traits) {
             line(o, "M-28 -150 Q-18 -155 -9 -150 M28 -150 Q18 -155 9 -150");
             mouth(o, "M-15 -102 Q0 -98 15 -102 Q11 -84 0 -84 Q-11 -84 -15 -102z");
         }
+        Face::Aside => {
+            let _ = write!(o, r##"<ellipse cx="-18" cy="-127" rx="10" ry="8" fill="#ffffff" stroke-width="3"/><circle cx="-12.5" cy="-126" r="4.4" fill="#111111" stroke="none"/><ellipse cx="18" cy="-127" rx="10" ry="8" fill="#ffffff" stroke-width="3"/><circle cx="23.5" cy="-126" r="4.4" fill="#111111" stroke="none"/>"##);
+            line(o, "M-29 -133 H-7 M29 -133 H7 M-28 -145 L-9 -143 M28 -148 L9 -144 M-9 -91 L11 -92");
+        }
+        Face::Blank => {
+            let _ = write!(o, r##"<circle cx="-18" cy="-127" r="10" fill="#ffffff" stroke-width="3"/><circle cx="-18" cy="-127" r="2.2" fill="#111111" stroke="none"/><circle cx="18" cy="-127" r="10" fill="#ffffff" stroke-width="3"/><circle cx="18" cy="-127" r="2.2" fill="#111111" stroke="none"/>"##);
+            line(o, "M-9 -90 L9 -90");
+        }
+        Face::Cringe => {
+            line(o, "M-28 -122 L-10 -128 M28 -122 L10 -128 M-29 -138 L-11 -145 M29 -138 L11 -145");
+            let _ = write!(o, r##"<path d="M-21 -103 Q0 -96 21 -103 L18 -84 Q0 -80 -18 -84z" fill="#ffffff" stroke-width="4"/>"##);
+            line(o, "M-19 -93 Q0 -88 19 -93 M-9 -99 L-8 -82 M9 -99 L8 -82");
+        }
+        Face::Disgust => {
+            eye(o, -18, 5, 4);
+            eye(o, 18, 5, 4);
+            line(o, "M-28 -134 L-9 -131 M28 -134 L9 -131 M-29 -142 L-9 -138 M28 -152 Q18 -154 9 -144 M-16 -88 Q-6 -100 4 -91 Q10 -87 16 -94");
+            let _ = write!(o, r##"<path d="M-4 -91 Q-2 -76 6 -78 Q12 -81 8 -90z" fill="#e57f8e" stroke-width="3"/>"##);
+        }
+        Face::Pain => {
+            eye(o, -18, 5, 7);
+            eye(o, 18, 5, 7);
+            line(o, "M-30 -140 L-11 -149 M30 -140 L11 -149");
+            o.push_str(r##"<path d="M-25 -116 q-7 12 0 16 q7 -4 0 -16z" fill="#7cc8f2" stroke-width="2.5"/><path d="M25 -116 q-7 12 0 16 q7 -4 0 -16z" fill="#7cc8f2" stroke-width="2.5"/>"##);
+            mouth(o, "M-17 -98 Q0 -92 17 -98 Q13 -80 0 -80 Q-13 -80 -17 -98z");
+            o.push_str(r##"<path d="M-14 -96 Q0 -91 14 -96 L12 -91 Q0 -87 -12 -91z" fill="#ffffff" stroke="none"/>"##);
+        }
         Face::Dizzy => {
             line(o, "M-26 -135 L-11 -121 M-11 -135 L-26 -121 M26 -135 L11 -121 M11 -135 L26 -121 M-16 -90 Q-11 -98 -5 -91 Q0 -85 5 -91 Q11 -98 16 -90");
         }
@@ -670,6 +891,15 @@ fn similar(query: &str, text: &str) -> bool {
 
 pub const CATS: [&str; 7] = ["Backgrounds", "Animals", "Effects", "Emotions", "Props", "Diagrams", "Paper"];
 
+/// The category of upright backgrounds. They are not listed; tall panels get them by themselves.
+pub const TALL: &str = "Tall";
+
+/// The upright drawing of a background, when the room is tall and there is one.
+pub fn upright(e: &'static Elem, room: [f32; 2]) -> &'static Elem {
+    let id = format!("{}-tall", e.id);
+    catalogue().iter().find(|t| t.id == id).filter(|_| room[0] < room[1] * 0.85).unwrap_or(e)
+}
+
 pub fn catalogue() -> &'static [Elem] {
     static C: OnceLock<Vec<Elem>> = OnceLock::new();
     C.get_or_init(build)
@@ -678,6 +908,7 @@ pub fn catalogue() -> &'static [Elem] {
 fn build() -> Vec<Elem> {
     let mut v = vec![];
     let mut add = |id: &str, name, cat, tags, w: f32, h: f32, body: String| {
+        let body = if cat == "Backgrounds" || cat == TALL { backdrop(&body) } else { body };
         let svg = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">{body}</svg>"##);
         v.push(Elem { id: id.into(), name, cat, tags, svg, w, h });
     };
@@ -687,19 +918,41 @@ fn build() -> Vec<Elem> {
     let bg = |s: String| s;
     add("bg-day", "City by day", "Backgrounds", "city street buildings day town", 600.0, 400.0, bg(city([150, 212, 240], [250, 236, 190], false)));
     add("bg-night", "City at night", "Backgrounds", "city night moon buildings town", 600.0, 400.0, bg(city([24, 28, 66], [70, 52, 110], true)));
-    add("bg-forest", "Forest", "Backgrounds", "forest trees woods nature green", 600.0, 400.0, forest());
-    add("bg-room", "Room", "Backgrounds", "room home interior window sofa", 600.0, 400.0, ink(r##"<path d="M-5 -5H605V300H-5z" fill="#f3d9a4"/><path d="M-5 300H605V405H-5z" fill="#b57b4a"/><path d="M-5 300H605" /><rect x="60" y="50" width="170" height="140" fill="#a9dcf2"/><path d="M145 50V190M60 120H230"/><path d="M40 40H250M52 44Q60 130 44 204H80Q92 120 84 44zM238 44Q230 130 246 204H210Q198 120 206 44z" fill="#d8584c"/><rect x="330" y="60" width="110" height="80" fill="#ffffff"/><path d="M340 130L375 90L395 112L410 98L432 130z" fill="#7bb661"/><path d="M290 220Q290 190 320 190H520Q550 190 550 220V260H290z" fill="#4f86a8"/><path d="M270 235Q290 225 296 245V270H544V245Q550 225 570 235V320H270z" fill="#5f9bc0"/><path d="M296 270H544M420 270V310"/><path d="M285 320V340M555 320V340"/><path d="M90 340H230L250 380H70z" fill="#d9a066"/>"##.into(), 4.0));
-    add("bg-space", "Space", "Backgrounds", "space stars planet", 600.0, 400.0, space());
-    add("bg-sea", "Sea", "Backgrounds", "sea beach water island sun", 600.0, 400.0, ink(r##"<path d="M-5 -5H605V230H-5z" fill="#9fdcf0" stroke="none"/><circle cx="470" cy="80" r="42" fill="#ffd84d"/><path d="M80 90q10-30 40-20q14-26 44-8q34-4 30 28z" fill="#ffffff"/><path d="M270 60q8-20 30-12q14-18 34-4q22 0 20 16z" fill="#ffffff"/><path d="M-5 230H605V345H-5z" fill="#2f8fc0"/><path d="M40 260q20-12 40 0t40 0M220 280q20-12 40 0t40 0M430 258q20-12 40 0t40 0" fill="none" stroke="#ffffff"/><path d="M-5 335Q150 290 320 325T605 310V405H-5z" fill="#f2d58c"/><path d="M500 325Q490 250 520 190" fill="none" stroke-width="16"/><path d="M500 325Q490 250 520 190" fill="none" stroke="#a56a3a" stroke-width="9"/><path d="M520 190Q470 160 440 200Q480 184 520 190Q560 150 596 186Q560 180 520 190Q530 140 580 132Q540 154 520 190Q490 146 456 146Q500 160 520 190z" fill="#3f9e53"/>"##.into(), 4.0));
+    let woods = forest();
+    add("bg-forest", "Forest", "Backgrounds", "forest trees woods nature green", 600.0, 400.0, woods.clone());
+    let room = ink(r##"<path d="M-5 -5H605V300H-5z" fill="#f3d9a4"/><path d="M-5 300H605V405H-5z" fill="#b57b4a"/><path d="M-5 300H605" /><rect x="60" y="50" width="170" height="140" fill="#a9dcf2"/><path d="M145 50V190M60 120H230"/><path d="M40 40H250M52 44Q60 130 44 204H80Q92 120 84 44zM238 44Q230 130 246 204H210Q198 120 206 44z" fill="#d8584c"/><rect x="330" y="60" width="110" height="80" fill="#ffffff"/><path d="M340 130L375 90L395 112L410 98L432 130z" fill="#7bb661"/><path d="M290 220Q290 190 320 190H520Q550 190 550 220V274H290z" fill="#4f86a8"/><path d="M270 235Q290 225 296 245V270H544V245Q550 225 570 235V320H270z" fill="#5f9bc0"/><path d="M296 270H544M420 270V310"/><path d="M285 320V340M555 320V340"/><path d="M90 340H230L250 380H70z" fill="#d9a066"/>"##.into(), 4.0);
+    add("bg-room", "Room", "Backgrounds", "room home interior window sofa", 600.0, 400.0, room.clone());
+    let stars = space();
+    add("bg-space", "Space", "Backgrounds", "space stars planet", 600.0, 400.0, stars.clone());
+    let sea = ink(r##"<path d="M-5 -5H605V230H-5z" fill="#9fdcf0" stroke="none"/><circle cx="470" cy="80" r="42" fill="#ffd84d"/><path d="M80 90q10-30 40-20q14-26 44-8q34-4 30 28z" fill="#ffffff"/><path d="M270 60q8-20 30-12q14-18 34-4q22 0 20 16z" fill="#ffffff"/><path d="M-5 230H605V345H-5z" fill="#2f8fc0"/><path d="M40 260q20-12 40 0t40 0M220 280q20-12 40 0t40 0M430 258q20-12 40 0t40 0" fill="none" stroke="#ffffff"/><path d="M-5 335Q150 290 320 325T605 310V405H-5z" fill="#f2d58c"/><path d="M500 325Q490 250 520 190" fill="none" stroke-width="16"/><path d="M500 325Q490 250 520 190" fill="none" stroke="#a56a3a" stroke-width="9"/><path d="M520 190Q470 160 440 200Q480 184 520 190Q560 150 596 186Q560 180 520 190Q530 140 580 132Q540 154 520 190Q490 146 456 146Q500 160 520 190z" fill="#3f9e53"/>"##.into(), 4.0);
+    add("bg-sea", "Sea", "Backgrounds", "sea beach water island sun", 600.0, 400.0, sea.clone());
     add("bg-school", "Classroom", "Backgrounds", "school classroom blackboard", 600.0, 400.0, ink(r##"<path d="M-5 -5H605V290H-5z" fill="#dbe8d2"/><path d="M-5 290H605V405H-5z" fill="#c79a66"/><rect x="110" y="50" width="380" height="170" fill="#2f6b4f"/><path d="M110 220H490V232H110z" fill="#a8703e"/><path d="M150 100Q190 80 230 104M150 140H300M150 170H260M360 90L430 90L395 150z" fill="none" stroke="#f4f7ee"/><path d="M60 330H220V346H60zM75 346V395M205 346V395M380 330H540V346H380zM395 346V395M525 346V395" fill="#e2b878"/>"##.into(), 4.0));
+    add("bg-board", "Blackboard", "Backgrounds", "school classroom blackboard board empty lesson", 600.0, 400.0, ink(r##"<path d="M-5 -5H605V312H-5z" fill="#dbe8d2"/><path d="M-5 312H605V405H-5z" fill="#c79a66"/><rect x="96" y="30" width="480" height="210" fill="#2f6b4f"/><path d="M96 240H576V252H96z" fill="#a8703e"/><path d="M470 234h26v6h-26zM506 234h14v6h-14z" fill="#f4f7ee"/>"##.into(), 4.0));
     add("bg-lab", "Laboratory", "Backgrounds", "laboratory science lab computer", 600.0, 400.0, ink(r##"<path d="M-5 -5H605V300H-5z" fill="#c9d6e2"/><path d="M-5 300H605V405H-5z" fill="#7d8da0"/><rect x="40" y="50" width="220" height="140" fill="#20303f"/><path d="M60 140L90 100L115 150L145 80L175 130L205 110L240 120" fill="none" stroke="#5ff0b0"/><rect x="330" y="40" width="230" height="16" fill="#8b9bb0"/><path d="M350 40V10H370V40M400 40V0H424V40" fill="#7cd6a4"/><path d="M20 270H580V290H20z" fill="#eef3f8"/><path d="M40 290V395M560 290V395"/><path d="M360 270L385 205V165H405V205L430 270z" fill="#a6f08c"/><path d="M380 165H410"/><path d="M460 270V200H490V270z" fill="#f08cc0"/><path d="M120 270V230H190V270z" fill="#f0c860"/>"##.into(), 4.0));
 
-    add("bg-mountain", "Mountains", "Backgrounds", "mountains peak snow nature", 600.0, 400.0, ink(r##"<path d="M-5 -5H605V405H-5z" fill="#bfe3f5"/><circle cx="110" cy="84" r="36" fill="#fff0b0"/><path d="M-5 290L90 170L160 230L280 70L400 220L470 150L605 290V405H-5z" fill="#8fa3bd"/><path d="M280 70L236 129L262 122L282 142L304 120L334 137z" fill="#ffffff"/><path d="M470 150L440 180L466 176L480 190L500 180z" fill="#ffffff"/><path d="M-5 300Q120 250 260 300T605 280V405H-5z" fill="#6faa62"/><path d="M-5 350Q160 310 330 352T605 336V405H-5z" fill="#4f8a4c"/><path d="M70 330L92 270L114 330zM500 326L526 254L552 326zM452 338L472 286L492 338z" fill="#2f6b45"/>"##.into(), 4.0));
-    add("bg-sunset", "Sunset", "Backgrounds", "sunset sun evening romantic", 600.0, 400.0, (0..9).map(|i| { let t = i as f32 / 8.0; let c: Rgb = std::array::from_fn(|k| ([92.0, 54.0, 120.0][k] * (1.0 - t) + [255.0, 176.0, 88.0][k] * t) as u8); format!(r##"<rect x="-2" y="{}" width="604" height="36" fill="{}"/>"##, i * 34, hex(c)) }).collect::<String>() + &ink(r##"<circle cx="300" cy="260" r="74" fill="#ffe27a"/><path d="M-5 290H605V405H-5z" fill="#5a3a6e"/><path d="M230 312H370M250 336H350M270 360H330" stroke="#ffcf6a" stroke-width="8"/><path d="M-5 300Q60 250 130 290T260 292H-5zM400 292Q470 240 605 286V292z" fill="#33224a"/>"##.into(), 4.0));
-    add("bg-castle", "Castle", "Backgrounds", "castle medieval fairy tale knight", 600.0, 400.0, ink(r##"<path d="M-5 -5H605V405H-5z" fill="#cfe6f2"/><path d="M-5 320Q200 270 605 320V405H-5z" fill="#77ad5c"/><path d="M150 330V170H170V186H190V170H210V186H230V170H370V186H390V170H410V186H430V170H450V330z" fill="#b9b4ac"/><path d="M110 340V110H190V340zM410 340V110H490V340z" fill="#cdc8bf"/><path d="M98 112L150 30L202 112zM398 112L450 30L502 112z" fill="#c4473e"/><path d="M250 170V90H350V170z" fill="#cdc8bf"/><path d="M238 92L300 14L362 92z" fill="#c4473e"/><path d="M262 340V270Q300 220 338 270V340z" fill="#6b4630"/><path d="M300 246V340M262 300H338" fill="none"/><path d="M140 160V190H160V160Q150 146 140 160zM440 160V190H460V160Q450 146 440 160zM290 116V146H310V116Q300 102 290 116z" fill="#3a3640"/><path d="M262 340L230 405H370L338 340z" fill="#d9bf8c"/>"##.into(), 4.0));
+    let peaks = ink(r##"<path d="M-5 -5H605V405H-5z" fill="#bfe3f5"/><circle cx="110" cy="84" r="36" fill="#fff0b0"/><path d="M-5 290L90 170L160 230L280 70L400 220L470 150L605 290V405H-5z" fill="#8fa3bd"/><path d="M280 70L236 129L262 122L282 142L304 120L334 137z" fill="#ffffff"/><path d="M470 150L440 180L466 176L480 190L500 180z" fill="#ffffff"/><path d="M-5 300Q120 250 260 300T605 280V405H-5z" fill="#6faa62"/><path d="M-5 350Q160 310 330 352T605 336V405H-5z" fill="#4f8a4c"/><path d="M196 70q8-22 32-16q16-20 40-4q26-4 24 20z" fill="#ffffff"/><path d="M330 104q10-28 40-20q18-26 50-6q34-4 30 26z" fill="#ffffff"/><path d="M70 330L92 270L114 330zM500 326L526 254L552 326zM452 338L472 286L492 338z" fill="#2f6b45"/>"##.into(), 4.0);
+    add("bg-mountain", "Mountains", "Backgrounds", "mountains peak snow nature", 600.0, 400.0, peaks.clone());
+    let dusk = ink(r##"<circle cx="300" cy="260" r="74" fill="#ffe27a"/><path d="M-5 290H605V405H-5z" fill="#5a3a6e"/><path d="M230 312H370M250 336H350M270 360H330" stroke="#ffcf6a" stroke-width="8"/><path d="M-5 292Q60 238 140 268Q200 288 262 292H-5zM400 292Q470 240 605 286V292z" fill="#33224a"/>"##.into(), 4.0);
+    add("bg-sunset", "Sunset", "Backgrounds", "sunset sun evening romantic", 600.0, 400.0, sky([92, 54, 120], [255, 176, 88], 300.0) + &dusk);
+    let storm = ink(format!(r##"<path d="M-5 300Q160 260 330 292T605 280V405H-5z" fill="#6c9a62"/><path d="M-5 350Q180 318 360 350T605 340V405H-5z" fill="#4f7d4c"/><path d="M40 120Q0 116 8 82Q18 54 52 60Q66 20 112 28Q150 8 176 46Q220 40 220 82Q222 118 180 120z" fill="#dfe5ec"/><path d="M250 104Q214 102 220 72Q230 48 260 54Q276 14 326 24Q372 4 394 44Q440 40 440 74Q440 104 400 104z" fill="#c3ccd6"/><path d="M430 140Q396 138 402 108Q412 84 442 90Q456 52 504 60Q548 40 570 78Q606 76 606 110Q606 140 572 140z" fill="#dfe5ec"/><path d="{}" fill="none" stroke="#e6f3fb"/><path d="M150 372q30-12 60 0q-30 10-60 0M400 380q34-12 68 0q-34 10-68 0" fill="#9cc9e6"/>"##, (0..46u32).map(|i| format!("M{:.0} {:.0}l-7 22", 20.0 + noise(i, 1) * 580.0, 140.0 + noise(i, 2) * 200.0)).collect::<String>()), 4.0);
+    add("bg-rain", "Rain", "Backgrounds", "rain clouds storm weather meadow water", 600.0, 400.0, sky([112, 128, 150], [186, 200, 210], 330.0) + &storm);
+    let castle = ink(r##"<path d="M-5 -5H605V405H-5z" fill="#cfe6f2"/><path d="M-5 320Q200 270 605 320V405H-5z" fill="#77ad5c"/><path d="M150 330V170H170V186H190V170H210V186H230V170H370V186H390V170H410V186H430V170H450V330z" fill="#b9b4ac"/><path d="M110 340V110H190V340zM410 340V110H490V340z" fill="#cdc8bf"/><path d="M98 112L150 30L202 112zM398 112L450 30L502 112z" fill="#c4473e"/><path d="M250 170V90H350V170z" fill="#cdc8bf"/><path d="M238 92L300 14L362 92z" fill="#c4473e"/><path d="M262 340V270Q300 220 338 270V340z" fill="#6b4630"/><path d="M300 246V340M262 300H338" fill="none"/><path d="M140 160V190H160V160Q150 146 140 160zM440 160V190H460V160Q450 146 440 160zM290 116V146H310V116Q300 102 290 116z" fill="#3a3640"/><path d="M262 340L230 405H370L338 340z" fill="#d9bf8c"/>"##.into(), 4.0);
+    add("bg-castle", "Castle", "Backgrounds", "castle medieval fairy tale knight", 600.0, 400.0, castle.clone());
     add("bg-corridor", "Corridor", "Backgrounds", "corridor hospital mystery perspective", 600.0, 400.0, ink(r##"<path d="M-5 -5H605V405H-5z" fill="#9fb3b8"/><path d="M-5 -5L220 130H380L605 -5z" fill="#d6dfe0"/><path d="M-5 405L220 280H380L605 405z" fill="#75868c"/><path d="M-5 -5L220 130V280L-5 405z" fill="#b8c9cc"/><path d="M605 -5L380 130V280L605 405z" fill="#a8babe"/><path d="M220 130H380V280H220z" fill="#5c6c74"/><path d="M270 170H330V280H270z" fill="#33414a"/><path d="M60 110L130 142V330L60 368zM168 160L198 172V292L168 308z" fill="#6f4d3a"/><path d="M540 110L470 142V330L540 368zM432 160L402 172V292L432 308z" fill="#6f4d3a"/><path d="M230 20H370L352 48H248zM262 80H338L330 96H270z" fill="#fffbe0"/>"##.into(), 4.0));
     add("bg-office", "Office", "Backgrounds", "office work company computer", 600.0, 400.0, ink(r##"<path d="M-5 -5H605V300H-5z" fill="#e6e2d8"/><path d="M-5 300H605V405H-5z" fill="#8f98a6"/><path d="M40 40H330V210H40z" fill="#a9dcf2"/><path d="M70 210V130H110V210M130 210V90H176V210M200 210V150H240V210M262 210V110H304V210" fill="#7f9bb5"/><path d="M185 40V210M40 125H330" fill="none"/><path d="M400 60H560V250H400z" fill="#a8703e"/><path d="M400 124H560M400 186H560" /><path d="M412 70H426V124H412zM430 76H446V124H430zM450 66H462V124H450zM420 140H440V186H420zM444 134H456V186H444zM500 200H516V250H500zM520 206H540V250H520z" fill="#d8584c"/><path d="M60 280H380V300H60zM80 300V395M360 300V395" fill="#c98d58"/><path d="M160 196H270V260H160zM205 260H225V280H205z" fill="#2b2b33"/><path d="M170 206H260V250H170z" fill="#7cc8f2"/>"##.into(), 4.0));
     add("bg-action", "Action rays", "Backgrounds", "action rays energy power background", 600.0, 400.0, format!(r##"<rect x="-2" y="-2" width="604" height="404" fill="#ffcf2e"/>{}"##, (0..18).map(|i| { let a = i as f32 / 18.0 * std::f32::consts::TAU; let p = |a: f32| format!("{:.0} {:.0}", 300.0 + a.cos() * 480.0, 200.0 + a.sin() * 480.0); format!(r##"<path d="M300 200L{}L{}z" fill="#ff8a1f"/>"##, p(a), p(a + 0.175)) }).collect::<String>()));
+    let down = |dx: i32, body: &str| format!(r##"<g transform="translate({dx} 240)">{}</g>"##, body.replace("M-5 -5H605", "M-5 -260H605"));
+    let flat = |c: &str| format!(r##"<rect x="-2" y="-2" width="404" height="644" fill="{c}"/>"##);
+    add("bg-day-tall", "City by day", TALL, "city street buildings day town", 400.0, 640.0, sky([150, 212, 240], [250, 236, 190], 570.0) + &ink(r##"<path d="M40 150q8-24 34-17q17-22 43-4q28-4 26 21z" fill="#ffffff"/><path d="M230 84q10-28 40-20q18-26 50-6q34-4 30 26z" fill="#ffffff"/>"##.into(), 4.0) + &down(-100, &houses(false)));
+    add("bg-night-tall", "City at night", TALL, "city night moon buildings town", 400.0, 640.0, sky([24, 28, 66], [70, 52, 110], 570.0) + &(0..50).map(|i| format!(r##"<circle cx="{:.0}" cy="{:.0}" r="{:.1}" fill="#ffffff"/>"##, noise(i, 1) * 400.0, noise(i, 2) * 400.0, 0.8 + noise(i, 3) * 1.6)).collect::<String>() + &ink(r##"<circle cx="300" cy="110" r="44" fill="#fff3c0"/>"##.into(), 4.0) + &down(-100, &houses(true)));
+    add("bg-forest-tall", "Forest", TALL, "forest trees woods nature green", 400.0, 640.0, flat("#bfe8d8") + &ink(r##"<path d="M40 150q8-24 34-17q17-22 43-4q28-4 26 21z" fill="#ffffff"/>"##.into(), 4.0) + &down(-100, &woods));
+    add("bg-room-tall", "Room", TALL, "room home interior window sofa", 400.0, 640.0, flat("#f3d9a4") + &down(-190, &room) + &ink(r##"<path d="M200 -5V90" fill="none"/><path d="M160 130Q164 90 200 88Q236 90 240 130z" fill="#d8584c"/><path d="M186 130Q200 150 214 130z" fill="#fff3c0"/><path d="M36 196H150V206H36z" fill="#a8703e"/><path d="M48 160H60V196H48zM62 152H76V196H62zM78 166H88V196H78z" fill="#5f9bc0"/><path d="M112 196Q106 176 122 174Q140 176 134 196z" fill="#7bb661"/>"##.into(), 4.0));
+    add("bg-space-tall", "Space", TALL, "space stars planet", 400.0, 640.0, flat("#141433") + &down(-150, &stars).replace("translate(-150 240)", "translate(-150 150)") + &(0..60).map(|i| format!(r##"<circle cx="{:.0}" cy="{:.0}" r="{:.1}" fill="#ffffff"/>"##, noise(i, 5) * 400.0, if i % 2 == 0 { noise(i, 6) * 150.0 } else { 550.0 + noise(i, 6) * 90.0 }, 0.6 + noise(i, 7) * 1.6)).collect::<String>());
+    add("bg-sea-tall", "Sea", TALL, "sea beach water island sun", 400.0, 640.0, flat("#9fdcf0") + &ink(r##"<path d="M40 150q8-24 34-17q17-22 43-4q28-4 26 21z" fill="#ffffff"/><path d="M230 84q10-28 40-20q18-26 50-6q34-4 30 26z" fill="#ffffff"/>"##.into(), 4.0) + &down(-200, &sea));
+    add("bg-mountain-tall", "Mountains", TALL, "mountains peak snow nature", 400.0, 640.0, flat("#bfe3f5") + &ink(r##"<path d="M60 170q8-24 34-17q17-22 43-4q28-4 26 21z" fill="#ffffff"/>"##.into(), 4.0) + &down(-90, &peaks));
+    add("bg-castle-tall", "Castle", TALL, "castle medieval fairy tale knight", 400.0, 640.0, flat("#cfe6f2") + &ink(r##"<path d="M40 150q8-24 34-17q17-22 43-4q28-4 26 21z" fill="#ffffff"/><path d="M230 84q10-28 40-20q18-26 50-6q34-4 30 26z" fill="#ffffff"/>"##.into(), 4.0) + &down(-100, &castle));
+    add("bg-sunset-tall", "Sunset", TALL, "sunset sun evening romantic", 400.0, 640.0, sky([92, 54, 120], [255, 176, 88], 540.0) + &down(-100, &dusk));
+    add("bg-rain-tall", "Rain", TALL, "rain clouds storm weather meadow water", 400.0, 640.0, sky([112, 128, 150], [186, 200, 210], 570.0) + &down(-100, &storm) + &ink(format!(r##"<path d="M20 130Q-14 126 -6 92Q6 64 40 70Q54 30 100 38Q138 18 164 56Q208 50 208 92Q210 128 168 130z" fill="#dfe5ec"/><path d="M230 170Q194 168 200 138Q210 114 240 120Q256 80 306 90Q352 70 374 110Q420 106 420 140Q420 170 380 170z" fill="#c3ccd6"/><path d="{}" fill="none" stroke="#e6f3fb"/>"##, (0..30u32).map(|i| format!("M{:.0} {:.0}l-7 22", 20.0 + noise(i, 1) * 370.0, 190.0 + noise(i, 2) * 170.0)).collect::<String>()), 4.0));
 
     // --- effects
     add("fx-burst", "Explosion", "Effects", "explosion boom burst blast", 300.0, 300.0, ink(format!(r##"<path d="{}" fill="#ff7a1a"/><path d="{}" fill="#ffd400"/><path d="{}" fill="#fff6c8"/>"##, star(150.0, 150.0, 144.0, 92.0, 16, 4), star(150.0, 150.0, 104.0, 66.0, 14, 8), star(150.0, 150.0, 60.0, 34.0, 12, 2)), 5.0));
@@ -829,6 +1082,45 @@ fn build() -> Vec<Elem> {
     v
 }
 
+/// Backgrounds stay behind the characters: their lines are thinner and take a darker
+/// shade of what they surround. The shades are written as `rgb()`, so that the list of
+/// colours to change shows only the fills.
+fn backdrop(svg: &str) -> String {
+    let mut out = String::with_capacity(svg.len() * 5 / 4);
+    let mut drawn = false;
+    for tag in svg.split_inclusive('>') {
+        let mut t = tag.to_string();
+        let tone = |c: &str, k: f32| {
+            let v = u32::from_str_radix(c.trim_start_matches('#'), 16).unwrap_or(0);
+            let c = darker([(v >> 16) as u8, (v >> 8) as u8, v as u8], k);
+            format!("rgb({},{},{})", c[0], c[1], c[2])
+        };
+        if let Some(w) = attr(tag, "stroke-width").and_then(|w| Some((w, w.parse::<f32>().ok()?))).filter(|w| w.1 <= 4.0) {
+            t = t.replacen(&format!(" stroke-width=\"{}\"", w.0), &format!(" stroke-width=\"{:.1}\"", w.1 * 0.62), 1);
+        }
+        if tag.starts_with("<g ") && attr(tag, "stroke").is_some() {
+            drawn = true;
+        } else if tag == "</g>" {
+            drawn = false;
+        }
+        if attr(tag, "stroke") == Some("#111111") {
+            let c = attr(tag, "fill").filter(|f| f.starts_with('#')).map_or("rgb(58,54,70)".to_string(), |f| tone(f, 0.5));
+            t = t.replacen("stroke=\"#111111\"", &format!("stroke=\"{c}\""), 1);
+        } else if drawn && attr(tag, "stroke").is_none() && !tag.starts_with("<g") {
+            if let Some(f) = attr(tag, "fill").filter(|f| f.starts_with('#')) {
+                t = t.replacen(" fill=", &format!(" stroke=\"{}\" fill=", tone(f, 0.5)), 1);
+            }
+        }
+        out.push_str(&t);
+    }
+    out
+}
+
+/// A smooth sky from the top colour to the bottom one.
+fn sky(top: Rgb, low: Rgb, h: f32) -> String {
+    format!(r##"<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{}"/><stop offset="1" stop-color="{}"/></linearGradient></defs><rect x="-2" y="-2" width="604" height="{}" fill="url(#sky)"/>"##, hex(top), hex(low), h + 2.0)
+}
+
 fn star(cx: f32, cy: f32, ro: f32, ri: f32, n: u32, seed: u32) -> String {
     let mut d = String::new();
     for i in 0..n * 2 {
@@ -856,19 +1148,18 @@ fn tree(x: f32, y: f32, k: f32, leaf: &str) -> String {
 }
 
 fn city(sky: Rgb, low: Rgb, night: bool) -> String {
-    let mut s = String::new();
-    for i in 0..8 {
-        let t = i as f32 / 7.0;
-        let c: Rgb = std::array::from_fn(|k| (sky[k] as f32 * (1.0 - t) + low[k] as f32 * t) as u8);
-        let _ = write!(s, r##"<rect x="-2" y="{}" width="604" height="42" fill="{}"/>"##, i * 40, hex(c));
-    }
+    let mut s = self::sky(sky, low, 330.0);
     if night {
         for i in 0..40 {
             let _ = write!(s, r##"<circle cx="{:.0}" cy="{:.0}" r="{:.1}" fill="#ffffff"/>"##, noise(i, 1) * 600.0, noise(i, 2) * 180.0, 0.8 + noise(i, 3) * 1.6);
         }
         s.push_str(r##"<circle cx="480" cy="70" r="36" fill="#fff3c0" stroke="#111111" stroke-width="4"/>"##);
     }
-    s.push_str(r##"<g stroke="#111111" stroke-width="4" stroke-linejoin="round">"##);
+    s + &houses(night)
+}
+
+fn houses(night: bool) -> String {
+    let mut s = String::from(r##"<g stroke="#111111" stroke-width="4" stroke-linejoin="round">"##);
     for (row, (y, tone)) in [(330.0, if night { [44, 46, 92] } else { [148, 176, 206] }), (350.0, if night { [30, 30, 58] } else { [206, 150, 110] })].into_iter().enumerate() {
         let mut x = -20.0;
         let mut i = 0u32;
@@ -951,6 +1242,7 @@ pub fn sfx() -> &'static [Sfx] {
                     burst: burst.is_some(),
                     burst_color: burst.unwrap_or([255, 214, 0]),
                     stretch: true,
+                    fit: None,
                 },
             }
         };

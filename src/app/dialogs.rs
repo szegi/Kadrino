@@ -250,9 +250,11 @@ impl App {
         if !self.start || self.recovery.is_some() || self.ask_save.is_some() {
             return;
         }
-        use crate::starters::STARTERS;
+        use crate::starters::{STARTERS, Sort};
         let mut pick = None;
-        let modal = egui::Modal::new(egui::Id::unique("start")).show(ctx, |ui| {
+        // It hangs from the top, so that switching the ready pages does not move it.
+        let id = egui::Id::unique("start");
+        let modal = egui::Modal::new(id).area(egui::Modal::default_area(id).anchor(egui::Align2::CENTER_TOP, vec2(0.0, 40.0))).show(ctx, |ui| {
             ui.set_width(816.0);
             ui.heading(tr("How shall we start?"));
             ui.add_space(4.0);
@@ -272,15 +274,23 @@ impl App {
                 }
             });
             ui.add_space(8.0);
-            ui.label(tr("Or take a ready page and change anything you like:"));
+            ui.horizontal(|ui| {
+                ui.label(tr("Or take a ready page:"));
+                for (s, n) in [(Sort::Comic, tr("Comics")), (Sort::Meme, tr("Memes and posts"))] {
+                    if super::widgets::chip(ui, self.ready == s, n).clicked() {
+                        self.ready = s;
+                    }
+                }
+            });
             let tall = (ctx.content_rect().height() - 226.0).max(200.0);
             egui::ScrollArea::vertical().min_scrolled_height(tall).max_height(tall).show(ui, |ui| egui::Grid::new("starters").spacing(vec2(10.0, 10.0)).show(ui, |ui| {
-                for (i, s) in STARTERS.iter().enumerate() {
+                let sort = self.ready;
+                for (n, (i, s)) in STARTERS.iter().enumerate().filter(|(_, s)| s.sort() == sort).enumerate() {
                     let t = self.page_thumb(ui.ctx(), &format!("starter{i}"), |store| s.project(store).pages.remove(0));
                     if super::widgets::card(ui, vec2(190.0, 200.0), t.as_ref(), s.name, false).on_hover_text(tr(s.about)).clicked() {
                         pick = Some(10 + i);
                     }
-                    if i % 4 == 3 {
+                    if n % 4 == 3 {
                         ui.end_row();
                     }
                 }
@@ -317,6 +327,12 @@ impl App {
         };
         self.drop_autosave();
         self.reset(p, None);
+        if n >= 10 && crate::starters::STARTERS[n - 10].name.starts_with("Meme") {
+            // A meme starts with its words.
+            self.open_tab(super::Tab::Text);
+            let first = self.page().all_objects().find(|o| matches!(&o.kind, Kind::Text(t) if t.fit.is_some())).map(|o| o.id);
+            self.select_object(first);
+        }
     }
 
     /// A copy of the page in which the balloons wait for words.
@@ -408,12 +424,13 @@ impl App {
 
     /// Licences of the program itself, its fonts and libraries.
     fn save_own_licences(&mut self) {
-        const TEXTS: [&str; 12] = [
+        const TEXTS: [&str; 13] = [
             include_str!("../../NOTICE"),
             include_str!("../../LICENSE-ARTWORK.md"),
             include_str!("../../LICENSE"),
             include_str!("../../assets/ui/Inter-OFL.txt"),
             include_str!("../../assets/licenses/NotoEmoji-OFL.txt"),
+            include_str!("../../assets/fonts/Anton-OFL.txt"),
             include_str!("../../assets/fonts/Bangers-OFL.txt"),
             include_str!("../../assets/fonts/ComicNeue-OFL.txt"),
             include_str!("../../assets/fonts/Kalam-OFL.txt"),
@@ -516,6 +533,7 @@ impl App {
         let mut open = self.export.open;
         let mut go = false;
         let mut look = false;
+        let mut copy = false;
         let mut problem = None;
         egui::Window::new(tr("Export")).open(&mut open).collapsible(false).resizable(false).default_width(400.0).anchor(Align2::CENTER_TOP, [0.0, 90.0]).show(ctx, |ui| {
             ui.set_width(400.0);
@@ -525,6 +543,7 @@ impl App {
                 let (p, k) = (self.page(), export::share_scale(self.page()));
                 format!("{:.0}×{:.0}", p.w * k, p.h * k)
             };
+            let first = (self.page().w, self.page().h);
             let e = &mut self.export;
             ui.horizontal(|ui| {
                 for (i, n) in [(3, tr("JPG image")), (0, tr("PDF for print")), (1, tr("PNG images")), (2, tr("Webtoon files"))] {
@@ -576,7 +595,17 @@ impl App {
                             ui.checkbox(&mut e.gray, tr("Shades of grey")).on_hover_text(tr("Saves colour ink and shows how a photocopy will look"));
                         }
                     }
-                    if f == 1 {
+                    let web = self.project.pages.iter().all(|p| (p.w - export::WEB_W).abs() < 0.01 && p.bleed == 0.0);
+                    if f == 1 && web {
+                        // A post is measured in pixels, not in dots per inch.
+                        e.bleed = false;
+                        let (w, h) = (1080.0, first.1 / first.0 * 1080.0);
+                        ui.horizontal(|ui| {
+                            for (d, k) in [(300.0, 1.0), (600.0, 2.0)] {
+                                super::widgets::choice(ui, &mut e.dpi, d, format!("{:.0}×{:.0}", w * k, h * k));
+                            }
+                        });
+                    } else if f == 1 {
                         ui.horizontal(|ui| {
                             for d in [150.0, 300.0, 600.0, 1200.0] {
                                 super::widgets::choice(ui, &mut e.dpi, d, format!("{d:.0} DPI"));
@@ -593,7 +622,7 @@ impl App {
                             ui.label(RichText::new(tr("No grey edges, for manga with screentones. Colour pictures will turn into blots.")).size(12.0).color(MUTED));
                         }
                     }
-                    if f == 1 || e.bleed || e.cmyk {
+                    if (f == 1 && !web) || e.bleed || e.cmyk {
                         ui.checkbox(&mut e.bleed, tr("Include bleed, the margin that gets trimmed")).on_hover_text(tr("Only a print shop needs it"));
                     }
                     if wide && !e.booklet {
@@ -646,7 +675,10 @@ impl App {
                         look = ui.button(tr("Show")).clicked();
                     });
                 }
-                go = ui.add_enabled(ready, super::widgets::main_button("Choose a place and save")).on_hover_text("Enter").clicked() || (ready && std::mem::take(&mut e.go));
+                ui.horizontal(|ui| {
+                    go = ui.add_enabled(ready, super::widgets::main_button("Choose a place and save")).on_hover_text("Enter").clicked() || (ready && std::mem::take(&mut e.go));
+                    copy = matches!(e.format, 1 | 3) && ui.button(tr("Copy picture")).on_hover_text("Ctrl+Shift+C").clicked();
+                });
             }
         });
         self.export.open = open;
@@ -656,6 +688,10 @@ impl App {
         }
         if let Some(p) = problem {
             self.fail(p);
+        }
+        if copy {
+            self.export.open = false;
+            self.copy_page(ctx);
         }
         if go {
             self.run_export(ctx, false);

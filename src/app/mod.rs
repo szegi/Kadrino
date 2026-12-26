@@ -304,6 +304,14 @@ pub struct App {
     pub fresh_text: bool,
     /// What was just deleted, until when to say it and the length of the history then.
     pub toast: Option<(String, f64, usize)>,
+    /// A balloon that chose its place by itself and waits for the end of typing.
+    pub settle: Option<(u64, P)>,
+    /// Small pictures of objects for the list of layers, with the look they were made from.
+    minis: HashMap<u64, (Object, TextureHandle)>,
+    /// Panels unfolded in the list of layers.
+    opened: std::collections::HashSet<u64>,
+    /// Which ready pages the start window shows.
+    pub ready: crate::starters::Sort,
     /// The search field of the tab takes the cursor.
     pub find: bool,
     /// The balloon added last, for adding another one like it.
@@ -432,6 +440,10 @@ impl App {
             edges,
             fresh_text: false,
             toast: None,
+            settle: None,
+            minis: HashMap::new(),
+            opened: Default::default(),
+            ready: crate::starters::Sort::Comic,
             find: false,
             last_bubble: None,
             look_open: false,
@@ -734,6 +746,7 @@ impl App {
         self.autosave_due = true;
         self.drag = None;
         self.editing = None;
+        self.settle = None;
         // The held point may be gone now, and its number would mean another one.
         self.grip = None;
         self.toast = None;
@@ -814,6 +827,13 @@ impl App {
             && b.stretch && a.stretch && a.text.text != b.text.text && !b.text.text.trim().is_empty() && !a.text.text.trim().is_empty()
         {
             new.size[0] = (new.size[0] * wide(&a.text, &b.text.text)).clamp(3.0, 2000.0);
+        }
+        if let (Kind::Text(a), Kind::Text(b)) = (&old.kind, &mut new.kind)
+            && let Some(f) = &mut b.fit
+            && (a.text.size_pt - b.text.size_pt).abs() > 0.01
+        {
+            // A size chosen by hand wins over the room.
+            (f.most_pt, f.height) = (b.text.size_pt, 1e4);
         }
         refit(&mut new);
         let id = new.id;
@@ -899,8 +919,11 @@ impl App {
             // One size in the whole comic; only the first balloon looks at its panel.
             b.text.size_pt = pt;
         } else {
-            // In a big panel the letters are bigger too.
-            b.text.size_pt *= (self.room(panel)[0] / 75.0).clamp(1.15, 1.5);
+            // One size for the whole format, no matter which panel comes first.
+            b.text.size_pt = 9.0 * (self.page().w / 172.0).clamp(1.15, 1.25);
+        }
+        if !calm && self.page().kind == PageKind::Print {
+            b.text.size_pt = self.usual_letters().unwrap_or(9.0 * (self.page().w / 172.0).clamp(1.15, 1.25)) * 1.4;
         }
         // A balloon wider than the panel grows down instead.
         let size = bubble::size_within(&b, self.room(panel)[0] * 0.92);
@@ -925,7 +948,25 @@ impl App {
         o.pop = Pop::Full;
         let id = self.put(panel, L_TEXT, o);
         self.aim_tail(id, who);
+        self.settle = at.is_none().then_some((id, pos));
         id
+    }
+
+    /// After typing a balloon that nobody moved looks for its place again, now with its real
+    /// size. When there is no room beside the face, the character steps down.
+    pub fn settle_balloon(&mut self) {
+        let Some((id, at)) = self.settle.take() else { return };
+        let page = self.page_mut();
+        let Some(o) = page.object(id).cloned() else { return };
+        let Some(k) = page.owner(id).and_then(|k| page.panel_mut(k)) else { return };
+        let Kind::Bubble(b) = &o.kind else { return };
+        // keep_in may push a growing balloon a little; a hand moves it further.
+        if (o.pos[0] - at[0]).hypot(o.pos[1] - at[1]) > o.size[0].max(o.size[1]) * 0.6 || b.text.text.trim().is_empty() {
+            return;
+        }
+        let who = b.tails.first().map(|t| t.to).filter(|t| *t != 0);
+        aim::settle(k, id, who);
+        aim::follow(page);
     }
 
     /// The size of letters used most often in the balloons of this comic.
@@ -1001,8 +1042,18 @@ impl App {
     pub fn add_meme_text(&mut self) {
         let panel = self.target(None);
         let r = panel.and_then(|id| self.page().panel(id)).map_or(self.page().trim(), |k| k.bbox());
+        let r = self.page().open_part(r);
         self.put(panel, L_TEXT, crate::starters::meme_text(tr("BOTTOM TEXT"), r, false));
         self.put(panel, L_TEXT, crate::starters::meme_text(tr("TOP TEXT"), r, true));
+        self.write_here();
+    }
+
+    /// A short caption that names a person or a thing, as in memes.
+    pub fn add_label(&mut self) {
+        let who = self.object.and_then(|id| self.page().object(id)).filter(|o| !o.fills_panel()).map(|o| (o.id, if aim::speaks(o) { aim::mouth(o) } else { [o.pos[0], o.pos[1] - o.size[1] / 2.0, 0.0] }));
+        let panel = self.target(None);
+        let r = panel.and_then(|id| self.page().panel(id)).map_or(self.page().trim(), |k| k.bbox());
+        self.put(panel, L_TEXT, crate::starters::label(tr("Label"), r, who.map(|w| w.1)));
         self.write_here();
     }
 
@@ -1091,9 +1142,29 @@ impl App {
 
     pub fn add_elem(&mut self, i: usize, at: Option<P>) {
         let e = &assets::catalogue()[i];
+        // A tall panel gets the upright drawing of the same place.
+        let e = if e.cat == "Backgrounds" { assets::upright(e, self.room(self.target(at))) } else { e };
+        let back = e.cat == assets::TALL || e.cat == "Backgrounds";
         match self.store.import(e.name, e.svg.clone().into_bytes(), tr("Artwork built into Kadrino"), "Kadrino", "") {
-            Ok(a) => self.add_asset(&a, e.cat == "Backgrounds", (e.cat == "Paper").then_some(60.0), at),
+            Ok(a) => {
+                let who = self.object.filter(|_| e.cat == "Emotions" && at.is_none());
+                self.add_asset(&a, back, (e.cat == "Paper").then_some(60.0), at);
+                self.beside_head(who);
+            }
             Err(e) => self.fail(format!("{e:#}")),
+        }
+    }
+
+    /// A sticker with an emotion lands at the temple of the selected character.
+    fn beside_head(&mut self, who: Option<u64>) {
+        let (Some(who), Some(id)) = (who, self.object) else { return };
+        let page = self.page_mut();
+        let Some(m) = page.object(who).filter(|o| aim::speaks(o)).map(aim::mouth) else { return };
+        let room = page.owner(id).and_then(|k| page.panel(k)).map_or(page.trim(), |k| k.bbox());
+        if let Some(o) = page.object_mut(id).filter(|_| who != id) {
+            o.scale(m[2] * 1.1 / o.size[0].max(o.size[1]).max(0.1));
+            let side = if m[0] + m[2] * 1.9 < room.x1 { 1.0 } else { -1.0 };
+            o.pos = [m[0] + side * m[2] * 1.35, (m[1] - m[2] * 1.45).max(room.y0 + o.size[1] / 2.0)];
         }
     }
 
@@ -1128,7 +1199,16 @@ impl App {
             if !keep {
                 l.objects.retain(|x| x.locked || !matches!(&x.kind, Kind::Image(i) if i.fill && i.tile.is_none()));
             }
-            if l.objects.len() < n {
+            let mut gone = l.objects.len() < n;
+            // Somebody's own picture takes the place of the whole sample scene.
+            if a.ext != "svg" && let Some(k) = panel.and_then(|id| self.page_mut().panel_mut(id)) {
+                for l in &mut k.layers {
+                    let n = l.objects.len();
+                    l.objects.retain(|x| x.name != crate::starters::SAMPLE);
+                    gone |= l.objects.len() < n;
+                }
+            }
+            if gone {
                 self.say("The new background replaced the old one");
             }
         }
@@ -1577,6 +1657,10 @@ impl App {
         }
         let typing = std::mem::replace(&mut self.typing, ctx.egui_wants_keyboard_input());
         if hit(Key::Escape) {
+            if widgets::Dropper::waiting(ctx).is_some() {
+                widgets::Dropper::stop(ctx);
+                return;
+            }
             // The first Escape only ends typing and the selection stays.
             if typing {
                 self.editing = None;
@@ -1942,6 +2026,7 @@ impl App {
         let page = crate::numbers::shown(&self.project, self.page);
         if self.drawn.as_ref() != Some(&page) {
             self.drawn = Some(page.clone());
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("comic-colours"), self.project.colours(8)));
             self.serial += 1;
             self.asked = None;
         }
@@ -2174,11 +2259,45 @@ impl App {
         p.bleed = 0.0;
         p.bg = [CARD.r(), CARD.g(), CARD.b()];
         p.panels = vec![k];
-        let scale = 190.0 / size[0].max(size[1]);
+        // A much bigger picture would look ragged in a list.
+        let scale = if key.starts_with("mini") { 60.0 } else { 190.0 } / size[0].max(size[1]);
         let pm = self.store.render(&p, p.trim(), scale, false).ok()?;
         let img = egui::ColorImage::from_rgba_premultiplied([pm.width() as usize, pm.height() as usize], pm.data());
         let t = ctx.load_texture(key, img, Default::default());
         self.thumbs.insert(key.into(), t.clone());
+        Some(t)
+    }
+
+    /// A small picture of an object for the list of layers.
+    pub fn mini(&mut self, ctx: &Context, o: &Object) -> Option<TextureHandle> {
+        let mut o = Object { pos: [o.size[0] / 2.0, o.size[1] / 2.0], rot: 0.0, visible: true, locked: false, pop: Pop::None, group: 0, ..o.clone() };
+        let old = self.minis.get(&o.id);
+        if let Some((_, t)) = old.filter(|m| m.0 == o) {
+            return Some(t.clone());
+        }
+        let old = old.map(|m| m.1.clone());
+        if self.thumb_budget == 0 || self.drag.is_some() {
+            ctx.request_repaint();
+            return old;
+        }
+        let key = format!("mini{}", o.id);
+        self.forget_thumb(&key);
+        let whole = o.clone();
+        if let Kind::Bubble(b) = &mut o.kind {
+            // Without the tail, which would stick out of the picture.
+            b.tails.clear();
+        }
+        let size = [o.size[0].max(1.0), o.size[1].max(1.0)];
+        let t = self.thumb_panel(ctx, &key, || {
+            let mut k = Panel::new(Rect::new(0.0, 0.0, size[0], size[1]).poly());
+            (k.border, k.fill) = (Border::None, None);
+            k.layer_mut(L_TEXT).objects.push(o);
+            (k, size)
+        })?;
+        if self.minis.len() > 600 {
+            self.minis.clear();
+        }
+        self.minis.insert(whole.id, (whole, t.clone()));
         Some(t)
     }
 
@@ -2242,12 +2361,19 @@ pub fn refit(o: &mut Object) {
         }
         Kind::Text(t) if !t.stretch => {
             let w = o.size[0];
-            if let Some(l) = crate::text::layout(&t.text, t.text.size_pt, &|_, _| w) {
+            let mut hold = -0.5;
+            if let Some(f) = t.fit {
+                hold = match f.hold { Hold::Top => -0.5, Hold::Middle => 0.0, Hold::Bottom => 0.5 };
+                let was = t.text.size_pt;
+                t.text.size_pt = crate::text::biggest(&t.text, f.most_pt, w, f.height);
+                t.outline_w *= t.text.size_pt / was.max(0.1);
+            }
+            if let Some(l) = crate::text::layout_in(&t.text, t.text.size_pt, w) {
                 let h = l.tall().max(2.0);
-                // The top edge stays in place.
-                let top = o.to_page([0.0, -o.size[1] / 2.0]);
+                // The top edge stays in place, in a lower caption the bottom one.
+                let top = o.to_page([0.0, o.size[1] * hold]);
                 o.size[1] = h;
-                let moved = o.to_page([0.0, -h / 2.0]);
+                let moved = o.to_page([0.0, h * hold]);
                 o.pos = add(o.pos, sub(top, moved));
             }
         }
@@ -2265,6 +2391,11 @@ fn letters_of_window(ctx: &Context) {
         let tweak = egui::FontTweak { scale: 0.95, coords: egui::epaint::text::VariationCoords::new([(b"wght", weight)]), ..Default::default() };
         f.font_data.insert(name.into(), std::sync::Arc::new(egui::FontData::from_static(INTER).tweak(tweak)));
         f.families.insert(family, std::iter::once(name.to_string()).chain(rest.iter().cloned()).collect());
+    }
+    // The typefaces for comics too, so that the list shows each of them in its own letters.
+    for (name, data) in crate::text::BUNDLED.iter().copied() {
+        f.font_data.insert(name.into(), std::sync::Arc::new(egui::FontData::from_static(data)));
+        f.families.insert(egui::FontFamily::Name(name.into()), std::iter::once(name.to_string()).chain(rest.iter().cloned()).collect());
     }
     ctx.set_fonts(f);
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique("real-bold"), true));

@@ -7,7 +7,7 @@ film target/film/09-action-bar
 wait 10
 click 610 620
 wait 25
-click 649 457
+click 649 802
 wait 25
 drag 640 640 530 660
 wait 25

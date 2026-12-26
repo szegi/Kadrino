@@ -11,10 +11,20 @@ move 366 278
 wait 10
 move 766 278
 wait 15
-click 766 278
+click 545 168
 wait 30
-click 700 250
+move 566 486
+wait 15
+click 566 278
+wait 30
+double 696 190
+wait 15
+key ctrl A
+text When the plan was perfect
+wait 10
+key ctrl Enter
 wait 20
+key Escape
 wait 50
 cut
 wait 30

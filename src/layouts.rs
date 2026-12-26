@@ -257,7 +257,9 @@ pub fn apply(page: &mut Page, mut fresh: Vec<Panel>, rtl: bool) {
             // A border chosen by the person travels with the contents; a plain one gives way
             // to the border from the layout.
             let plain = Panel::new(vec![]);
-            if (from.border, from.border_color) != (plain.border, plain.border_color) || !(from.border_w == plain.border_w || from.border_w == 0.9) {
+            // A single picture to the edges had no frame because it needed none.
+            let bare = old.len() == 1 && order.len() > 1 && from.border == crate::model::Border::None;
+            if !bare && (from.border, from.border_color) != (plain.border, plain.border_color) || !(from.border_w == plain.border_w || from.border_w == 0.9) {
                 (fresh[dst].border, fresh[dst].border_w, fresh[dst].border_color, fresh[dst].radius) = (from.border, from.border_w, from.border_color, from.radius);
             }
         }

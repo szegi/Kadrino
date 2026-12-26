@@ -40,6 +40,7 @@ pub const BUNDLED: &[(&str, &[u8])] = &[
     font!("Patrick Hand", "PatrickHand-Regular.ttf"),
     font!("Titan One", "TitanOne-Regular.ttf"),
     font!("Sigmar One", "SigmarOne-Regular.ttf"),
+    font!("Anton", "Anton-Regular.ttf"),
 ];
 
 /// Emoji in one colour, from the set that comes with egui (Noto Emoji, SIL OFL).
@@ -388,10 +389,124 @@ pub fn layout(st: &TextStyle, size_pt: f32, width_at: &dyn Fn(f32, f32) -> f32) 
             lines.push((cur, cw));
         }
         if lines.len() <= n {
+            even(&mut lines, &paras, space, &|i| width_at(top + i as f32 * line_h, top + (i + 1) as f32 * line_h));
             return Some(Layout { lines, line_h, size_mm, arc });
         }
     }
     None
+}
+
+/// Moves words between the lines, without adding any, so that the lines fill their
+/// room evenly and no short word is left alone at an end.
+fn even(lines: &mut Vec<(String, f32)>, paras: &[Vec<(&str, f32)>], space: f32, room: &dyn Fn(usize) -> f32) {
+    // Long texts read better as a plain column.
+    if lines.len() < 2 || lines.len() > 8 || paras.iter().any(|p| p.len() > 60) {
+        return;
+    }
+    let mut out = vec![];
+    let mut from = 0;
+    for para in paras {
+        let words: usize = para.len();
+        // How many of the lines belong to this paragraph.
+        let (mut n, mut seen) = (0, 0);
+        while from + n < lines.len() && (seen < words || n == 0) {
+            seen += lines[from + n].0.split_whitespace().count();
+            n += 1;
+        }
+        let mut sum = vec![0.0f32];
+        para.iter().for_each(|w| sum.push(sum[sum.len() - 1] + w.1));
+        let wide = |a: usize, b: usize| sum[b] - sum[a] + space * (b - a).saturating_sub(1) as f32;
+        let widest = (0..n).map(|i| room(from + i)).fold(1.0, f32::max).min(sum[words].max(1.0));
+        let short = |w: &str| w.chars().filter(|c| c.is_alphanumeric()).count() == 1;
+        let cost = |i: usize, a: usize, b: usize| {
+            let (w, r) = (wide(a, b), room(from + i));
+            if w > r {
+                return f32::MAX;
+            }
+            // In a very wide room only the lengths of the lines matter.
+            let r = r.min(widest);
+            ((r - w) / r).max(0.0).powi(2) + if b < words && short(para[b - 1].0) { 0.15 } else { 0.0 }
+        };
+        // best[i][b]: the first b words on the first i lines.
+        let mut best = vec![vec![(f32::MAX, 0usize); words + 1]; n + 1];
+        best[0][0].0 = 0.0;
+        for i in 0..n {
+            for a in 0..=words {
+                if best[i][a].0 == f32::MAX {
+                    continue;
+                }
+                for b in a + 1..=words {
+                    let c = cost(i, a, b);
+                    if c == f32::MAX {
+                        break;
+                    }
+                    let c = c + best[i][a].0;
+                    if c < best[i + 1][b].0 {
+                        best[i + 1][b] = (c, a);
+                    }
+                }
+            }
+        }
+        if words == 0 || best[n][words].0 == f32::MAX {
+            out.extend(lines[from..from + n].iter().cloned());
+        } else {
+            let (mut cuts, mut b) = (vec![words], words);
+            for i in (1..=n).rev() {
+                b = best[i][b].1;
+                cuts.push(b);
+            }
+            cuts.reverse();
+            out.extend(cuts.windows(2).map(|c| (para[c[0]..c[1]].iter().map(|w| w.0).collect::<Vec<_>>().join(" "), wide(c[0], c[1]))));
+        }
+        from += n;
+    }
+    if out.len() == lines.len() {
+        *lines = out;
+    }
+}
+
+/// The biggest letters, not above `most`, whose text fits the width whole and the height.
+pub fn biggest(st: &TextStyle, most: f32, w: f32, h: f32) -> f32 {
+    let mut pt = most;
+    for _ in 0..24 {
+        if layout(st, pt, &|_, _| w).is_some_and(|l| l.tall() <= h) {
+            return pt;
+        }
+        pt *= 0.95;
+    }
+    pt
+}
+
+/// A layout in the given width that always succeeds: a word wider than that is cut,
+/// best after a sign such as a dash.
+pub fn layout_in(st: &TextStyle, size_pt: f32, w: f32) -> Option<Layout> {
+    if let Some(l) = layout(st, size_pt, &|_, _| w) {
+        return Some(l);
+    }
+    let fonts = Fonts::of(st);
+    let long = |s: &str| fonts.line(&if st.caps { s.to_uppercase() } else { s.into() }, size_pt * PT, None) > w * 0.98;
+    let mut text = String::new();
+    for part in st.text.split_inclusive(char::is_whitespace) {
+        let word = part.trim_end();
+        if word.contains(['{', '}', '*']) || !long(word) {
+            text.push_str(part);
+            continue;
+        }
+        let mut piece = String::new();
+        for c in word.chars() {
+            piece.push(c);
+            if piece.chars().count() > 1 && long(&piece) {
+                let at = piece[..piece.len() - c.len_utf8()].rfind(['-', '_', '.', '/', '@']).map_or(piece.len() - c.len_utf8(), |i| i + 1);
+                text.push_str(&piece[..at]);
+                text.push(' ');
+                piece = piece[at..].into();
+            }
+        }
+        text.push_str(&piece);
+        text.push_str(&part[word.len()..]);
+    }
+    let cut = TextStyle { text, ..st.clone() };
+    layout(&cut, size_pt, &|_, _| w).or_else(|| layout(st, size_pt, &|_, _| f32::MAX))
 }
 
 #[cfg(test)]
@@ -492,5 +607,18 @@ mod tests {
         assert_eq!(emphasize("Get out now", 0, 11), "*Get out now*");
         let w = |s: f32| layout(&TextStyle { spacing: s, ..TextStyle::new("ann ha", "Bangers", 12.0) }, 12.0, &|_, _| 1e6).unwrap().width();
         assert!((w(0.2) - w(0.0) - 5.0 * 0.2 * 12.0 * PT).abs() < 0.2, "{} {}", w(0.2), w(0.0));
+    }
+
+    #[test]
+    fn lines_are_even_and_a_very_long_word_is_cut() {
+        let st = TextStyle { caps: false, ..TextStyle::new("I still have a lot of work to do", "Comic Neue", 10.0) };
+        let plain = layout(&st, 10.0, &|_, _| 1e6).unwrap().width();
+        let l = layout(&st, 10.0, &|_, _| plain * 0.62).unwrap();
+        assert_eq!(l.lines.len(), 2);
+        assert!((l.lines[0].1 - l.lines[1].1).abs() < plain * 0.2, "{:?}", l.lines);
+        let long = TextStyle { text: "Save as final_final_v7_REALLY_the_last_one.png".into(), ..st };
+        let l = layout_in(&long, 10.0, 25.0).unwrap();
+        assert!(l.lines.len() > 2 && l.lines.iter().all(|x| x.1 <= 25.0), "{:?}", l.lines);
+        assert_eq!(l.lines.iter().flat_map(|x| x.0.chars()).filter(|c| !c.is_whitespace()).collect::<String>(), long.text.replace(' ', ""));
     }
 }

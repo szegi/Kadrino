@@ -1,7 +1,9 @@
 wait 60
 key ctrl N
 wait 40
-click 966 486
+click 545 168
+wait 30
+click 366 278
 wait 50
 film target/film/05-faces
 wait 15

@@ -8,9 +8,9 @@ The program should always compile. After every change: `cargo test --lib`.
 - `src/scene.rs`: turns a page into SVG; the preview, PNG and PDF all come from it (`src/render.rs`, `src/export.rs`)
 - `src/geom.rs`: cutting, shared edges, joining panels (`union`), making room on a strip (`slice`), panel shapes
 - `src/curve.rs`: panel edges as points and Bézier curves. `Panel::arcs` remembers which pieces of `poly` are curves, so the rest of the program still sees a plain polygon. `follow` bends the neighbours, `clip` cuts curves, `fit` turns a dense outline into a few curves
-- `src/bubble.rs`, `src/text.rs`: balloons, tails, shaping and line breaking. `*word*` becomes marks (`STRONG`) and is drawn with the bold face or a slant. `src/words.rs`: `{Font 150%: words}` in the same way. `Layout::bend` puts lines on an arc
-- `src/aim.rs`: tails that follow a character's mouth, a free place for a balloon, the shots (close-up, waist up, whole)
-- `src/assets.rs`, `src/pets.rs`: people and animals. An animal is a `CharSpec` with `pet`; its head is drawn in the place of a human one. `assets::frame` gives the drawing area, `Object::dress` changes the look and keeps the feet in place
+- `src/bubble.rs`, `src/text.rs`: balloons, tails, shaping and line breaking. `*word*` becomes marks (`STRONG`) and is drawn with the bold face or a slant. `src/words.rs`: `{Font 150%: words}` in the same way. `Layout::bend` puts lines on an arc, `even` balances the lines, `TextObj::fit` sizes meme captions
+- `src/aim.rs`: tails that follow a character's mouth, a free place for a balloon (again after typing, `settle`), the shots (close-up, waist up, whole)
+- `src/assets.rs`, `src/pets.rs`: people and animals. An animal is a `CharSpec` with `pet`; its head is drawn in the place of a human one. `assets::frame` gives the drawing area, `Object::dress` changes the look and keeps the feet in place. `upright` swaps a background for its tall drawing. `character_at` keeps lines equally thick at every size
 - `src/sketch.rs`: the hand-drawn look. It redraws a parsed SVG tree, so people, balloons, pictures and borders share it; photos and tones stay as they are. The look of a picture travels in its address (`Svg::href`), other drawings go through `Svg::by_hand`. `outlines` makes a page of a colouring book from any drawing (`render::LINES`)
 - `src/layouts.rs`, `src/letters.rs`, `src/spread.rs`: layout templates, letter-shaped panels, two-page spreads
 - `src/convert.rs`: pages to a Webtoon strip and back, episodes
@@ -29,7 +29,7 @@ The program should always compile. After every change: `cargo test --lib`.
 ## Tests
 
 - chaos monkey: `src/app/monkey.rs`, tests `monkey_clicks`, `monkey_files`, `monkey_kill` (marked `ignored`; seed in `MONKEY_SEED`, time in `MONKEY_SECONDS`, data folder in `KADRINO_DATA`)
-- sheets to look at: `cargo run --example choice`, `overview`, `balloons`, `animals`, `pets`, `words`, `sketch`, `starters`
+- sheets to look at: `cargo run --example choice`, `overview`, `balloons`, `animals`, `pets`, `words`, `sketch`, `starters`, `people`
 - speed: `cargo run --release --example speed` and `big`
 
 ## Still to check

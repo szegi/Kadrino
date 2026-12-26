@@ -10,7 +10,7 @@ Every recording shows the real program.
 
 ### Start from a ready page
 
-An empty page, a Webtoon strip, a post in pixels or one of thirteen ready pages, and everything on them can be changed.
+An empty page, a Webtoon strip, a post in pixels or one of seventeen ready pages, comics and memes, and everything on them can be changed.
 
 ![Start from a ready page](docs/gif/01-start.gif)
 
@@ -74,7 +74,7 @@ Turn A4 pages into a strip, set the pace with gaps and read it on a phone previe
 - A finished Windows program after building: `target\release\kadrino.exe`
 - Linux needs the packages `libgl1` and `libxkbcommon0` and the XDG Desktop Portal service (file windows)
 
-The program opens with a window that offers an empty page, a sample comic and thirteen ready pages to change, four of them memes.
+The program opens with a window that offers an empty page, a sample comic and seventeen ready pages to change, eight of them memes.
 
 ## What it can do
 
@@ -83,11 +83,11 @@ The program opens with a window that offers an empty page, a sample comic and th
 | Panels | edges that split in half and bend into Bézier curves together with the neighbouring panel; a knife with steady gaps that leaves the background in place and cuts straight, as a bolt, a wave or a tear; 26 borders and 17 shapes shown as pictures; shared edges; panels shaped like the letters of a typed word; 88 layouts by mood and number of panels, two-page spreads with a fold, your own layouts, irregular shapes, pages without panels, bleed and safe margin |
 | Objects | panel mask, stepping out of the frame as a whole or with a chosen part (a fist, a head), smart cropping and rotation of photos inside a panel, separate layers in every panel, selecting many objects, aligning and groups |
 | Work | a bar with the most used actions beside the selected object, "Deleted" with an Undo button, scaling and lining up many objects, one key for every tab, Tab and Enter walk over objects and texts, repeating the last export with Ctrl+Shift+E, searching with or without Polish marks, clear outlines for stronger contrast; all keys are in Help |
-| Text | emphasis on single words (Ctrl+B or `*word*`), several fonts and sizes in one balloon (`{Bangers 150%: boom}`), text on an arc, letter spacing, 20 balloon shapes, 14 colour sets and a hand-drawn one, tails attached to characters and with bends, 5 kinds of lines, joined balloons (also all of one character with one click), line breaking and fitting, sound effects, one-colour emoji in every font, meme text with one click, a script turned into balloons, all texts in one list with find and replace, translating a whole comic through a CSV sheet |
-| Pictures | a builder for your own characters (from the front, turned aside or from behind, big manga eyes, blush, sweat, line thickness; close-up, waist up or whole with one click), pasting a picture from the clipboard, 15 animals with faces, 8 poses and their own fur, markings, ears, tails and collars, animal heads on human bodies with clothes, all of them also as black outlines to colour in, a hand-drawn look (trembling lines, marker strokes) for any object or panel, faces and poses chosen from pictures, backgrounds, effects, props, 14 special effects (focus lines, glow, explosion, whirl, rain…), vector screentones on a whole panel or an outlined part, photos turned into comic style (colours, dots, greys, ink) and removing a plain background |
+| Text | emphasis on single words (Ctrl+B or `*word*`), several fonts and sizes in one balloon (`{Bangers 150%: boom}`), text on an arc, letter spacing, 20 balloon shapes, 14 colour sets and a hand-drawn one, tails attached to characters and with bends, 5 kinds of lines, joined balloons (also all of one character with one click), line breaking and fitting, sound effects, one-colour emoji in every font, meme text that chooses its own size, labels for people and things, a script turned into balloons, all texts in one list with find and replace, translating a whole comic through a CSV sheet |
+| Pictures | a builder for your own characters (from the front, turned aside, in profile or from behind, 21 poses and 18 faces, a white rim for dark scenes, big manga eyes, blush, sweat, line thickness; close-up, waist up or whole with one click), pasting a picture from the clipboard, 15 animals with faces, 8 poses and their own fur, markings, ears, tails and collars, animal heads on human bodies with clothes, all of them also as black outlines to colour in, a hand-drawn look (trembling lines, marker strokes) for any object or panel, faces and poses chosen from pictures, backgrounds (tall panels get upright ones), colours taken from the page, effects, props, 14 special effects (focus lines, glow, explosion, whirl, rain…), vector screentones on a whole panel or an outlined part, photos turned into comic style (colours, dots, greys, ink) and removing a plain background |
 | Online assets | Wikimedia Commons (CC0), Cleveland Museum of Art (CC0), Openclipart (CC0), PublicDomainVectors (CC0), SVG Repo (only CC0, public domain and MIT files), Open Doodles and Humaaans (CC0), Tabler and Phosphor (MIT), Lucide (ISC), Noto Emoji (Apache 2.0), OpenMoji and Mulberry Symbols (CC BY-SA 4.0), Fontsource (OFL); a list of sources with their licences, each with its own switch |
 | Webtoon | A4 pages to a strip and back, a new panel with one click, adjustable gaps, visible cut places, phone preview, episode summary, splitting a long strip into episodes |
-| Export | vector PDF with bleed, a booklet to fold and staple (two pages on an A4 sheet), greyscale, JPG to send, PNG up to 1200 DPI (colour, grey, black and white), the page copied to the clipboard as a picture, post and story formats in pixels, a preview in shades of grey, JPG/PNG for Webtoon, page numbers, manga reading direction in PDF, a check before publishing, a list of licences, progress and stopping; a worksheet with empty balloons and room for a student's name |
+| Export | vector PDF with bleed, a booklet to fold and staple (two pages on an A4 sheet), greyscale, JPG to send, PNG up to 1200 DPI (colour, grey, black and white), the page copied to the clipboard as a picture, post and story formats in pixels, a preview in shades of grey, JPG/PNG for Webtoon, page numbers, manga reading direction in PDF, a check before publishing (covered faces, text under the buttons of a phone app, tails far from the speaker and more), a list of licences, progress and stopping; a worksheet with empty balloons and room for a student's name |
 
 PDF files are saved in RGB or CMYK. CMYK needs an ICC profile: the program finds the ones in the system, but the best choice is the file from your printer.
 
@@ -96,7 +96,7 @@ PDF files are saved in RGB or CMYK. CMYK needs an ICC profile: the program finds
 - `cargo test --lib` runs the tests, `cargo test --lib -- --ignored` also checks the online sources
 - `cargo run --example icon` makes the icon files again from `assets/icon.svg`
 - the `ui-test` feature plays gestures from a file (`src/app/robot.rs`)
-- `.github/workflows/build.yml` builds the program on three systems after every push
+- `.github/workflows/build.yml` builds the program on three systems after every push to main; a tag such as `v0.1.0` also makes a release from `docs/release-notes.md`
 - translations: English texts stand in the code, `assets/lang/pl.txt` has the Polish ones; a test finds texts without a translation
 - [NOTES.md](NOTES.md) describes how the code is laid out
 - the recordings above: `docs/recordings` has the gestures; `KADRINO_ROBOT=docs/recordings/01-start.txt` with the `ui-test` feature saves the frames to `target/film`, and ffmpeg joins them into a GIF

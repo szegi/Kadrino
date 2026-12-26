@@ -447,6 +447,20 @@ pub fn size_within(b: &BubbleObj, most: f32) -> P {
             while s[1] > l.height() * 2.2 && fit([s[0], s[1] * 0.95]).is_some_and(|m| m.lines.len() == l.lines.len()) {
                 s[1] *= 0.95;
             }
+            // A slightly bigger balloon may save an ugly break, such as one short word in a line.
+            let ugly = |l: &text::Layout| {
+                let end = l.lines.len();
+                l.lines.iter().enumerate().filter(|(i, (t, _))| end > 1 && (t.chars().filter(|c| c.is_alphanumeric()).count() < 5 || (i + 1 < end && t.split_whitespace().last().is_some_and(|w| w.chars().filter(|c| c.is_alphanumeric()).count() == 1)))).count()
+            };
+            let bad = ugly(&l);
+            if bad > 0 && own.is_none() {
+                for k in [1.06, 1.12, 1.18, 1.25] {
+                    let t = [(s[0] * k * 1.04).min(most), s[1] * k * 0.98];
+                    if fit(t).is_some_and(|m| ugly(&m) < bad) {
+                        return t;
+                    }
+                }
+            }
             return s;
         }
         h *= 1.05;

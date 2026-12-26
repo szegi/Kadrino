@@ -1,7 +1,7 @@
 wait 60
 key ctrl N
 wait 40
-click 766 486
+click 566 278
 wait 50
 click 39 98
 wait 30

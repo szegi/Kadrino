@@ -602,6 +602,30 @@ pub fn check(project: &Project, store: &Store) -> Vec<Issue> {
     }
     for (pi, p) in project.pages.iter().enumerate() {
         for k in &p.panels {
+            let open = p.open_part(p.trim());
+            for o in k.objects().filter(|o| o.visible && matches!(o.kind, crate::model::Kind::Bubble(_) | crate::model::Kind::Text(_))) {
+                let (b, r) = (crate::geom::bbox(&o.corners()), k.bbox());
+                if k.objects().any(|w| w.visible && crate::aim::speaks(w) && crate::aim::hides(crate::aim::mouth(w), b) > 0.3) {
+                    out.push(Issue::new(pi, o.id, "A text or balloon covers a face"));
+                }
+                if p.is_story() && (b.y0 < open.y0 - 0.5 || b.y1 > open.y1 + 0.5) {
+                    out.push(Issue::new(pi, o.id, "The buttons of the phone app will cover this text"));
+                }
+                if let crate::model::Kind::Bubble(x) = &o.kind {
+                    // Joined balloons share a tail, and a caption may lie in the corner.
+                    let near = |a: f32, z: f32| (a - z).abs() < 0.5;
+                    if x.shape != crate::model::BubbleShape::Caption && k.is_box() && (near(b.x0, r.x0) || near(b.x1, r.x1) || near(b.y0, r.y0) || near(b.y1, r.y1)) {
+                        out.push(Issue::new(pi, o.id, "The balloon only touches the panel edge. Move it away or clearly past the edge").minor());
+                    }
+                    for t in x.tails.iter().filter(|t| t.to != 0) {
+                        let Some(m) = k.objects().find(|w| w.id == t.to).map(crate::aim::mouth) else { continue };
+                        let q = o.to_page(t.tip);
+                        if (q[0] - m[0]).hypot(q[1] - m[1]) > m[2] * 3.5 {
+                            out.push(Issue::new(pi, o.id, "The tail ends far from the one who speaks").minor());
+                        }
+                    }
+                }
+            }
             for l in k.layers.iter().filter(|l| !l.visible && !l.objects.is_empty()) {
                 out.push(Issue::new(pi, k.id, crate::i18n::tf("The {} layer is hidden and will not be in the file", &[&l.name])).minor());
             }

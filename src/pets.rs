@@ -191,7 +191,7 @@ impl Pet {
         if look.view == View::Back {
             return self.hanging(o, mood);
         }
-        if look.view == View::Turned {
+        if matches!(look.view, View::Turned | View::Side) {
             o.push_str(crate::assets::TURNED);
         }
         // Dark eyes and brows need a light ground.
@@ -224,7 +224,7 @@ impl Pet {
         if self.snout == Snout::Small {
             o.push_str(r##"<path d="M-30 -104L-62 -110M-30 -96L-60 -92M30 -104L62 -110M30 -96L60 -92" fill="none" stroke-width="3"/>"##);
         }
-        if look.view == View::Turned {
+        if matches!(look.view, View::Turned | View::Side) {
             o.push_str("</g>");
         }
         self.hanging(o, mood);

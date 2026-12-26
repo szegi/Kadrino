@@ -169,6 +169,17 @@ impl Page {
         p.panels.clear();
         p
     }
+    /// Whether it is a story for the phone, where the app covers the top and the bottom.
+    pub fn is_story(&self) -> bool {
+        (self.w - crate::export::WEB_W).abs() < 0.01 && self.bleed == 0.0 && self.h > self.w * 1.7
+    }
+    /// The part of `r` that the buttons of a phone app do not cover.
+    pub fn open_part(&self, r: Rect) -> Rect {
+        if !self.is_story() {
+            return r;
+        }
+        Rect::new(r.x0, r.y0.max(self.h * 250.0 / 1920.0), r.x1, r.y1.min(self.h * (1.0 - 340.0 / 1920.0)))
+    }
     pub fn safe(&self) -> Rect {
         let m = self.margin;
         Rect::new(m, m, self.w - m, self.h - m)
@@ -369,6 +380,11 @@ impl Panel {
                 .map(|n| Layer { export: *n != L_SKETCH, ..Layer::new(n) })
                 .collect(),
         }
+    }
+    /// Whether the outline is an upright rectangle.
+    pub fn is_box(&self) -> bool {
+        let c = self.corners();
+        c.len() == 4 && (0..4).all(|i| { let (a, b) = (c[i], c[(i + 1) % 4]); (a[0] - b[0]).abs() < 0.05 || (a[1] - b[1]).abs() < 0.05 })
     }
     pub fn bbox(&self) -> Rect {
         crate::geom::bbox(&self.poly)
@@ -654,6 +670,9 @@ impl Object {
                 t.text.size_pt *= k;
                 t.outline_w *= k;
                 t.outline2_w *= k;
+                if let Some(f) = &mut t.fit {
+                    (f.most_pt, f.height) = (f.most_pt * k, f.height * k);
+                }
             }
             Kind::Stroke(s) => s.width *= k,
             _ => {}
@@ -1053,7 +1072,7 @@ impl BubbleObj {
         let mut style = TextStyle::new(text, "Comic Neue Bold", 9.0);
         if shape == BubbleShape::Shout {
             style.font = "Bangers".into();
-            style.size_pt = 12.0;
+            style.size_pt = 13.0;
         }
         // Cheerful shapes come with their own colours; they can be changed on the right.
         let (fill, stroke) = match shape {
@@ -1077,7 +1096,7 @@ impl BubbleObj {
             tails: vec![],
             fill,
             stroke,
-            stroke_w: if shape == BubbleShape::Shout { 0.6 } else { 0.4 },
+            stroke_w: if shape == BubbleShape::Shout { 0.8 } else { 0.5 },
             auto_size: true,
             seed: 7,
             link: 0,
@@ -1135,6 +1154,25 @@ pub struct TextObj {
     /// true: the lettering stretches to the object's size (sound effects);
     /// false: ordinary text wrapped to the width.
     pub stretch: bool,
+    /// Letters as big as the room allows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fit: Option<Fit>,
+}
+
+/// The room of a caption that chooses the size of its letters by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Fit {
+    pub most_pt: f32,
+    pub height: f32,
+    /// What stays in place when the number of lines changes.
+    pub hold: Hold,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Hold {
+    Top,
+    Middle,
+    Bottom,
 }
 
 impl TextObj {
@@ -1151,6 +1189,7 @@ impl TextObj {
             burst: false,
             burst_color: [255, 214, 0],
             stretch: false,
+            fit: None,
         }
     }
 }
@@ -1346,6 +1385,34 @@ pub struct Asset {
 pub const VERSION: u32 = 2;
 
 impl Project {
+    /// Colours chosen most often in the comic, without black and white.
+    pub fn colours(&self, most: usize) -> Vec<Rgb> {
+        let mut all: Vec<(Rgb, usize)> = vec![];
+        let mut add = |c: Rgb| {
+            if c == BLACK || c == WHITE {
+                return;
+            }
+            match all.iter_mut().find(|x| x.0 == c) {
+                Some(x) => x.1 += 1,
+                None => all.push((c, 1)),
+            }
+        };
+        for p in &self.pages {
+            add(p.bg);
+            p.panels.iter().filter_map(|k| k.fill).for_each(&mut add);
+            for o in p.all_objects() {
+                match &o.kind {
+                    Kind::Character(c) => [c.top, c.bottom, c.hair_color].into_iter().for_each(&mut add),
+                    Kind::Bubble(b) => [b.fill, b.stroke, b.text.color].into_iter().for_each(&mut add),
+                    Kind::Text(t) => [t.text.color, t.outline].into_iter().for_each(&mut add),
+                    Kind::Stroke(s) => add(s.color),
+                    _ => {}
+                }
+            }
+        }
+        all.sort_by_key(|x| std::cmp::Reverse(x.1));
+        all.into_iter().take(most).map(|x| x.0).collect()
+    }
     /// Repairs a file damaged or edited by hand: impossible sizes and repeated numbers.
     pub fn mend(&mut self) {
         let good = |v: f32| v.is_finite() && v.abs() < 1e5;

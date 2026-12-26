@@ -1,6 +1,6 @@
 //! The single source of truth about how a page looks: turns it into SVG, from which
 //! both the preview and the PNG and PDF files are made.
-use crate::assets::{character, frame, hex};
+use crate::assets::{frame, hex};
 use crate::bubble;
 use crate::geom::{self, add, bbox, lerp, mul, noise, norm, sub};
 use crate::model::*;
@@ -590,7 +590,7 @@ impl Svg<'_> {
             Kind::Character(c) => {
                 let (fw, fh) = frame(c);
                 self.by_hand(how, area, |s| {
-                    let _ = write!(s.out, r##"<g transform="scale({:.5} {:.5})">{}</g>"##, w / fw, h / fh, character(c));
+                    let _ = write!(s.out, r##"<g transform="scale({:.5} {:.5})">{}</g>"##, w / fw, h / fh, crate::assets::character_at(c, h / fh));
                 });
             }
             Kind::Bubble(b) => {
@@ -717,9 +717,7 @@ impl Svg<'_> {
     fn text(&mut self, t: &TextObj, size: P) {
         let fonts = Fonts::of(&t.text);
         let wrap = if t.stretch { f32::MAX } else { size[0] };
-        let Some(l) = text::layout(&t.text, t.text.size_pt, &|_, _| wrap)
-            .or_else(|| text::layout(&t.text, t.text.size_pt, &|_, _| f32::MAX))
-        else {
+        let Some(l) = text::layout_in(&t.text, t.text.size_pt, wrap) else {
             return;
         };
         let mut c = l.paths(&fonts, t.text.align, if t.stretch { l.width() } else { size[0] });

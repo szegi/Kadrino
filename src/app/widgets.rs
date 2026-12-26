@@ -110,6 +110,30 @@ pub fn elided(ui: &Ui, at: Pos2, label: &str, width: f32) {
 /// A colour field with a few quick samples.
 /// A colour sample that opens a palette: ready colours with one click,
 /// and sliders for an exact choice below.
+/// Taking a colour from the page: which colour button asked and what was clicked.
+#[derive(Clone, Copy)]
+pub struct Dropper {
+    who: egui::Id,
+    pub got: Option<Rgb>,
+}
+
+impl Dropper {
+    fn key() -> egui::Id {
+        egui::Id::unique("dropper")
+    }
+    /// The one that waits for a click on the page.
+    pub fn waiting(ctx: &egui::Context) -> Option<Dropper> {
+        ctx.data(|d| d.get_temp::<Dropper>(Dropper::key())).filter(|d| d.got.is_none())
+    }
+    pub fn give(self, ctx: &egui::Context, c: Rgb) {
+        ctx.data_mut(|d| d.insert_temp(Dropper::key(), Dropper { got: Some(c), ..self }));
+        ctx.request_repaint();
+    }
+    pub fn stop(ctx: &egui::Context) {
+        ctx.data_mut(|d| d.remove::<Dropper>(Dropper::key()));
+    }
+}
+
 pub fn palette(ui: &mut Ui, c: &mut Rgb) -> bool {
     use egui::ecolor::Hsva;
     let of = |c: Rgb| Color32::from_rgb(c[0], c[1], c[2]);
@@ -121,7 +145,38 @@ pub fn palette(ui: &mut Ui, c: &mut Rgb) -> bool {
         resp
     };
     let r = button(ui, *c, vec2(40.0, 22.0), false).on_hover_text(tr("Change colour"));
+    let recent = egui::Id::unique("recent-colours");
+    let note = |ui: &Ui, c: Rgb| ui.data_mut(|d| {
+        let v: &mut Vec<Rgb> = d.get_temp_mut_or_default(recent);
+        v.retain(|x| *x != c);
+        v.insert(0, c);
+        v.truncate(8);
+    });
+    let asked = ui.data(|d| d.get_temp::<Dropper>(Dropper::key()));
+    if let Some(got) = asked.filter(|d| d.who == r.id).and_then(|d| d.got) {
+        Dropper::stop(ui.ctx());
+        note(ui, got);
+        *c = got;
+        ch = true;
+    }
     egui::Popup::menu(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        for (name, key) in [("In this comic", egui::Id::unique("comic-colours")), ("Recently used", recent)] {
+            let list: Vec<Rgb> = ui.data(|d| d.get_temp(key)).unwrap_or_default();
+            if !list.is_empty() {
+                ui.label(egui::RichText::new(tr(name)).size(12.0).color(MUTED));
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    for one in list {
+                        if button(ui, one, vec2(28.0, 28.0), one == *c).clicked() {
+                            *c = one;
+                            ch = true;
+                            ui.close();
+                        }
+                    }
+                });
+            }
+        }
+        ui.label(egui::RichText::new(tr("Ready colours")).size(12.0).color(MUTED));
         let hues: [Rgb; 8] = [[226, 50, 40], [245, 130, 30], [255, 205, 40], [70, 175, 75], [40, 175, 190], [40, 105, 215], [130, 75, 200], [235, 90, 150]];
         let greys: [Rgb; 8] = [[0, 0, 0], [70, 70, 74], [140, 140, 146], [205, 205, 210], [255, 255, 255], [120, 74, 40], [200, 145, 95], [250, 215, 180]];
         let mix = |c: Rgb, to: f32, k: f32| c.map(|v| (v as f32 + (to - v as f32) * k).round() as u8);
@@ -130,6 +185,7 @@ pub fn palette(ui: &mut Ui, c: &mut Rgb) -> bool {
                 for one in row {
                     if button(ui, one, vec2(28.0, 28.0), one == *c).clicked() {
                         *c = one;
+                        note(ui, one);
                         ch = true;
                         ui.close();
                     }
@@ -137,6 +193,10 @@ pub fn palette(ui: &mut Ui, c: &mut Rgb) -> bool {
                 ui.end_row();
             }
         });
+        if ui.button(tr("Take from the page")).on_hover_text(tr("Then click any place on the page")).clicked() {
+            ui.data_mut(|d| d.insert_temp(Dropper::key(), Dropper { who: r.id, got: None }));
+            ui.close();
+        }
         ui.collapsing(tr("Exact colour"), |ui| {
             // A shade of grey does not remember its hue, so the sliders keep it separately.
             let key = ui.scope_id().with("hsv");
@@ -150,6 +210,9 @@ pub fn palette(ui: &mut Ui, c: &mut Rgb) -> bool {
                 ch = true;
             }
             ui.data_mut(|d| d.insert_temp(key, (*c, h)));
+            if ch && ui.input(|i| i.pointer.any_released()) {
+                note(ui, *c);
+            }
             ui.horizontal(|ui| {
                 for (v, name) in c.iter_mut().zip(["R ", "G ", "B "]) {
                     ch |= ui.add(egui::DragValue::new(v).prefix(name)).changed();
@@ -410,7 +473,11 @@ pub fn font_pick(ui: &mut Ui, cur: &mut String) -> bool {
         field(ui, "Font");
         egui::ComboBox::from_id_salt("font").width(170.0).height(360.0).selected_text(cur.as_str()).show_ui(ui, |ui| {
             for f in crate::text::font_names() {
-                ch |= ui.selectable_value(cur, f.clone(), &f).changed();
+                // Each typeface shows itself, as long as the window has it.
+                let own = egui::FontFamily::Name(f.as_str().into());
+                let known = ui.data(|d| d.get_temp::<bool>(egui::Id::unique("real-bold")).unwrap_or(false)) && crate::text::BUNDLED.iter().any(|(n, _)| *n == f);
+                let label = egui::RichText::new(&f).size(16.0);
+                ch |= ui.selectable_value(cur, f.clone(), if known { label.family(own) } else { label }).changed();
             }
         });
     });

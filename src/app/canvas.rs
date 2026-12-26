@@ -142,7 +142,15 @@ impl App {
             self.draw_handles(&painter, &m, &ctx, &resp);
             self.drops(&ctx, &resp, &m, &painter);
             self.inline_editor(ui, &m);
-            self.quick_bar(ui, &m);
+            if super::widgets::Dropper::waiting(&ctx).is_none() {
+                self.quick_bar(ui, &m);
+            } else {
+                let at = pos2(rect.center().x, rect.min.y + 22.0);
+                let text = painter.layout_no_wrap(tr("Click a colour on the page. Escape cancels").into(), FontId::proportional(14.0), Color32::WHITE);
+                let r = egui::Rect::from_center_size(at, text.size() + egui::vec2(24.0, 12.0));
+                painter.rect_filled(r, 6, INK);
+                painter.galley(r.center() - text.size() / 2.0, text, Color32::WHITE);
+            }
             self.toast_bar(ui, rect);
         });
     }
@@ -216,6 +224,13 @@ impl App {
                 p.rect_filled(egui::Rect::from_x_y_ranges(x - crate::spread::FOLD * m.zoom..=x + crate::spread::FOLD * m.zoom, t.y_range()), 0, Color32::from_rgba_unmultiplied(0, 140, 170, 14));
                 p.extend(Shape::dashed_line(&[pos2(x, t.min.y - 10.0), pos2(x, t.max.y + 10.0)], Stroke::new(1.2, Color32::from_rgba_unmultiplied(0, 120, 150, 190)), 8.0, 5.0));
                 p.text(pos2(x, t.min.y - 12.0), egui::Align2::CENTER_BOTTOM, "fold", egui::FontId::proportional(11.0), GUIDE);
+            }
+            if page.is_story() {
+                // The name of the account and the field for an answer lie there.
+                let (all, open) = (m.rect(page.trim()), m.rect(page.open_part(page.trim())));
+                let veil = Color32::from_rgba_unmultiplied(0, 140, 170, 22);
+                p.rect_filled(egui::Rect::from_min_max(all.min, pos2(all.max.x, open.min.y)), 0, veil);
+                p.rect_filled(egui::Rect::from_min_max(pos2(all.min.x, open.max.y), all.max), 0, veil);
             }
             let r = m.rect(page.safe());
             let c = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
@@ -316,6 +331,10 @@ impl App {
     fn gestures(&mut self, ctx: &Context, resp: &egui::Response, m: &Map) {
         // The keyboard question must come before `input`: asked inside, it waits for itself and hangs the program.
         let typing = ctx.egui_wants_keyboard_input();
+        // A gesture begun on another page must not carry its panels over to this one.
+        if self.before_drag.as_ref().is_some_and(|p| p.id != self.page().id) {
+            (self.drag, self.before_drag) = (None, None);
+        }
         let copy = ctx.input(|i| i.modifiers.command);
         let (space, middle, shift, alt) = ctx.input(|i| (i.key_down(Key::Space) && !typing, i.pointer.middle_down(), i.modifiers.shift, i.modifiers.alt));
         let Some(ptr) = resp.interact_pointer_pos().or(resp.hover_pos()) else {
@@ -329,6 +348,14 @@ impl App {
             return;
         };
         let at = m.p(ptr);
+        if let Some(d) = super::widgets::Dropper::waiting(ctx) {
+            // The next click only takes a colour and changes nothing on the page.
+            ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
+            if resp.clicked() && let Some(c) = self.color_at(at) {
+                d.give(ctx, c);
+            }
+            return;
+        }
         if resp.drag_started() {
             self.editing = None;
             // Someone who moves things on the page has chosen the face already.
@@ -348,7 +375,9 @@ impl App {
             self.click(m, ptr, shift);
         }
         if resp.clicked() && self.tab == Tab::Draw && alt {
-            self.take_color(at);
+            if let Some(c) = self.color_at(at) {
+                self.brush.color = c;
+            }
         } else if resp.clicked() && self.tab == Tab::Draw && !self.brush.eraser {
             self.commit_stroke(vec![at]);
         }
@@ -479,13 +508,11 @@ impl App {
     }
 
     /// The brush gets the colour of the page under the cursor.
-    fn take_color(&mut self, at: P) {
+    /// The colour seen on the page at a point.
+    fn color_at(&self, at: P) -> Option<crate::model::Rgb> {
         let page = crate::numbers::shown(&self.project, self.page);
-        if let Ok(p) = self.store.render(&page, R::new(at[0] - 0.1, at[1] - 0.1, at[0] + 0.1, at[1] + 0.1), 10.0, false)
-            && let Some(c) = p.pixels().first()
-        {
-            self.brush.color = [c.red(), c.green(), c.blue()];
-        }
+        let p = self.store.render(&page, R::new(at[0] - 0.1, at[1] - 0.1, at[0] + 0.1, at[1] + 0.1), 10.0, false).ok()?;
+        p.pixels().first().map(|c| [c.red(), c.green(), c.blue()])
     }
 
     fn double_click(&mut self, m: &Map, s: Pos2) {
@@ -1265,11 +1292,33 @@ impl App {
         if !r.intersects(m.rect) {
             return;
         }
-        // Over the rotation handle; when there is no room, under the object, and at last inside the window.
-        let above = r.min.y - 42.0;
-        let below = r.max.y + 24.0;
-        let (y, pivot) = if above - 38.0 > m.rect.min.y || below + 38.0 > m.rect.max.y { (above, Align2::CENTER_BOTTOM) } else { (below, Align2::CENTER_TOP) };
-        let area = egui::Area::new(egui::Id::unique("quick-bar")).order(egui::Order::Middle).pivot(pivot).fixed_pos(pos2(r.center().x, y)).constrain_to(m.rect.shrink(4.0));
+        // Over the rotation handle or under the object, unless a face, a balloon or another thing
+        // would vanish there; then at the edge of the window.
+        let id = egui::Id::unique("quick-bar");
+        let size = ui.ctx().memory(|k| k.area_rect(id)).map_or(egui::vec2(360.0, 38.0), |r| r.size());
+        let inside = m.rect.shrink(4.0);
+        let x = r.center().x.clamp(inside.min.x + size.x / 2.0, (inside.max.x - size.x / 2.0).max(inside.min.x + size.x / 2.0));
+        let spots = [r.min.y - 42.0 - size.y, r.max.y + 24.0, inside.min.y, inside.max.y - size.y].map(|y| egui::Rect::from_min_size(pos2(x - size.x / 2.0, y), size));
+        let mut busy = vec![(r.expand(8.0), 0.3)];
+        for o in self.page().all_objects().filter(|o| o.visible && !o.fills_panel() && !all.iter().any(|a| a.id == o.id)) {
+            let b = geom::bbox(&o.corners());
+            if aim::speaks(o) {
+                let f = aim::mouth(o);
+                busy.push((m.rect(R::new(f[0] - f[2], f[1] - f[2] * 1.4, f[0] + f[2], f[1] + f[2] * 0.7)), 1.0));
+                busy.push((m.rect(b), 0.15));
+            } else {
+                busy.push((m.rect(b), if matches!(o.kind, Kind::Bubble(_) | Kind::Text(_)) { 1.0 } else { 0.4 }));
+            }
+        }
+        let cost = |i: usize| {
+            let s = spots[i];
+            let out = if inside.expand(1.0).contains_rect(s) { 0.0 } else { 1e6 };
+            // The usual place wins unless it really covers something.
+            let hid: f32 = busy.iter().map(|(b, w)| { let c = b.intersect(s); if c.is_positive() { c.area() * w } else { 0.0 } }).sum();
+            out + (hid - size.x * size.y * 0.05).max(0.0) + i as f32 * 60.0 + 8.0 * (r.min.y - s.max.y).max(s.min.y - r.max.y).max(0.0)
+        };
+        let best = (0..spots.len()).min_by(|a, b| cost(*a).total_cmp(&cost(*b))).unwrap_or(0);
+        let area = egui::Area::new(id).order(egui::Order::Middle).fixed_pos(spots[best].min).constrain_to(inside);
         let one = if all.len() == 1 { Some(all[0].clone()) } else { None };
         area.show(ui.ctx(), |ui| {
             egui::Frame::popup(ui.style()).inner_margin(3.0).show(ui, |ui| {
@@ -1373,7 +1422,12 @@ impl App {
 
     /// Editing the text right on the balloon.
     fn inline_editor(&mut self, ui: &Ui, m: &Map) {
-        let Some(id) = self.editing else { return };
+        let Some(id) = self.editing else {
+            if self.drag.is_none() {
+                self.settle_balloon();
+            }
+            return;
+        };
         let Some(o) = self.page().object(id).cloned() else {
             self.editing = None;
             return;

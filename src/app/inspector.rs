@@ -920,9 +920,14 @@ impl App {
             ui.horizontal(|ui| {
                 super::widgets::field(ui, "Size");
                 ui.spacing_mut().item_spacing.x = 5.0;
-                ui.add(egui::DragValue::new(&mut new.0).range(30.0..=1000.0).suffix(" mm"));
-                ui.label("×");
-                ui.add(egui::DragValue::new(&mut new.1).range(30.0..=1000.0).suffix(" mm"));
+                if cur.0 == WEB_W || cur.1 == WEB_W {
+                    // A picture for the web is measured in pixels.
+                    ui.label(format!("{:.0} × {:.0} px", cur.0 / WEB_W * 1080.0, cur.1 / WEB_W * 1080.0));
+                } else {
+                    ui.add(egui::DragValue::new(&mut new.0).range(30.0..=1000.0).max_decimals(1).suffix(" mm"));
+                    ui.label("×");
+                    ui.add(egui::DragValue::new(&mut new.1).range(30.0..=1000.0).max_decimals(1).suffix(" mm"));
+                }
                 if ui.button(tr("Rotate")).on_hover_text(if land { tr("To portrait") } else { tr("To landscape") }).clicked() {
                     new = (cur.1, cur.0);
                 }
