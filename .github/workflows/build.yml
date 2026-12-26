@@ -20,7 +20,13 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      # The repository uses SHA-256 names, which actions/checkout@v4 does not find.
+      - name: Get the code
+        run: |
+          git config --global core.autocrlf false
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\r\n')" clone --depth 1 --branch "$GITHUB_REF_NAME" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" .
+        env:
+          TOKEN: ${{ github.token }}
       - run: rustup update stable && rustup default stable
       - run: cargo test --lib --locked
       - run: cargo build --release --locked --bins
@@ -40,17 +46,27 @@ jobs:
 
   # A tag such as v0.1.0 becomes a release with the three programs to download.
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    # A runner for one system may be missing for hours; the others are published anyway,
+    # and running the failed job again adds its file.
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      # The repository uses SHA-256 names, which actions/checkout@v4 does not find.
+      - name: Get the code
+        run: |
+          git config --global core.autocrlf false
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\r\n')" clone --depth 1 --branch "$GITHUB_REF_NAME" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" .
+        env:
+          TOKEN: ${{ github.token }}
       - uses: actions/download-artifact@v4
         with:
           path: files
           merge-multiple: true
-      - run: gh release create "$GITHUB_REF_NAME" files/* --title "Kadrino ${GITHUB_REF_NAME#v}" --notes-file docs/release-notes.md --verify-tag
+      - run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "Kadrino ${GITHUB_REF_NAME#v}" --notes-file docs/release-notes.md --verify-tag
+          gh release upload "$GITHUB_REF_NAME" files/* --clobber
         env:
           GH_TOKEN: ${{ github.token }}
