@@ -363,7 +363,7 @@ impl App {
                 self.delete_selection();
             }
         });
-        ui.label(RichText::new(tr("A group is selected with one click.")).size(12.0).color(MUTED));
+        ui.label(RichText::new(tr("A group is selected with one click.")).size(12.0).color(theme::muted()));
     }
 
     pub fn align_buttons(&mut self, ui: &mut Ui) {
@@ -429,12 +429,12 @@ fn align_icon(ui: &mut Ui, axis: usize, k: f32) -> egui::Response {
     let r = ui.add_sized([36.0, 28.0], egui::Button::new(""));
     let c = r.rect.center();
     let turn = |x: f32, y: f32| if axis == 0 { egui::vec2(x, y) } else { egui::vec2(y, x) };
-    let ink = egui::Stroke::new(1.5, INK);
+    let ink = egui::Stroke::new(1.5, theme::ink());
     let line = k * 14.0 - 7.0;
     ui.painter().line_segment([c + turn(line, -8.0), c + turn(line, 8.0)], ink);
     for (y, w) in [(-3.5, 13.0), (3.5, 8.0)] {
         let x = line - w * (k - 0.5);
-        ui.painter().rect_filled(egui::Rect::from_center_size(c + turn(x, y), turn(w, 4.0)), 1, MUTED);
+        ui.painter().rect_filled(egui::Rect::from_center_size(c + turn(x, y), turn(w, 4.0)), 1, theme::muted());
     }
     r
 }

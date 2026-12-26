@@ -11,26 +11,37 @@ impl App {
             egui::ScrollArea::vertical().scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 ui.add_space(4.0);
-                for (t, name) in Tab::ALL {
-                    let name = tr(name);
+                let gap = (ui.available_height() - 58.0 * 9.0 - 20.0).max(0.0);
+                for t in Tab::TOP.into_iter().chain(Tab::BOTTOM) {
+                    let name = tr(Tab::ALL.iter().find(|x| x.0 == t).map_or("", |x| x.1));
+                    if t == Tab::BOTTOM[0] {
+                        ui.add_space(gap);
+                        ui.separator();
+                    }
                     let (r, resp) = ui.allocate_exact_size(vec2(62.0, 56.0), Sense::click());
-                    let on = self.tab == t;
+                    let on = self.tab.button() == t;
                     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tf("Key {}", &[&t.key().name()]));
                     if on || resp.hovered() {
-                        ui.painter().rect_filled(r, 8, if on { ACCENT_SOFT } else { CARD });
+                        ui.painter().rect_filled(r, 8, if on { theme::accent_soft() } else { theme::card() });
                     }
                     if on {
-                        ui.painter().rect_filled(egui::Rect::from_min_size(pos2(r.min.x - 7.0, r.min.y + 12.0), vec2(3.0, r.height() - 24.0)), 2, ACCENT);
+                        ui.painter().rect_filled(egui::Rect::from_min_size(pos2(r.min.x - 7.0, r.min.y + 12.0), vec2(3.0, r.height() - 24.0)), 2, theme::accent());
                     }
-                    let col = if on { ACCENT_DARK } else { INK };
+                    let col = if on { theme::accent_text() } else { theme::ink() };
                     icon(ui.painter(), pos2(r.center().x, r.min.y + 21.0), t, col);
                     ui.painter().text(pos2(r.center().x, r.max.y - 10.0), Align2::CENTER_CENTER, name, FontId::proportional(11.5), col);
                     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, name));
                     if resp.has_focus() {
-                        ui.painter().rect_stroke(r.shrink(1.0), 8, Stroke::new(2.0, INK), egui::StrokeKind::Inside);
+                        ui.painter().rect_stroke(r.shrink(1.0), 8, Stroke::new(2.0, theme::focus()), egui::StrokeKind::Inside);
                     }
                     if resp.clicked() {
-                        self.open_tab(t);
+                        // The second click on the same tab folds the panel.
+                        if on && !self.roomy && !self.folded {
+                            self.folded = true;
+                            self.view.fit |= self.view.fitted;
+                        } else if !on || self.roomy || self.folded {
+                            self.open_tab(if on { self.tab } else { t });
+                        }
                     }
                 }
             });
@@ -38,7 +49,9 @@ impl App {
     }
 
     pub fn side_panel(&mut self, ui: &mut Ui) {
-        egui::Panel::left("side").default_size(300.0).size_range(250.0..=if ui.available_width() < 1050.0 { 260.0 } else { 460.0 }).resizable(true).show(ui, |ui| {
+        let mut open = !self.roomy && !self.folded;
+        let was = open;
+        egui::Panel::left("side").default_size(300.0).size_range(250.0..=if ui.available_width() < 1050.0 { 260.0 } else { 460.0 }).resizable(true).show_collapsible(ui, &mut open, |ui| {
             let _room = ui.available_width();
             let _out = egui::ScrollArea::vertical().id_salt(self.tab as u8).auto_shrink([false, false]).show(ui, |ui| match self.tab {
                 Tab::Panels => self.panels_tab(ui),
@@ -55,6 +68,10 @@ impl App {
             #[cfg(test)]
             super::monkey::measured("side", self.tab as u8, _out.content_size.x, _room);
         });
+        // The edge of the panel was dragged or clicked twice.
+        if open != was {
+            (self.folded, self.roomy) = (!open, false);
+        }
     }
 
     /// A grid of cards with a column count fitted to the width.
@@ -105,21 +122,13 @@ impl App {
     // ---------------------------------------------------------------- panels
 
     fn panels_tab(&mut self, ui: &mut Ui) {
-        title(ui, "Panels", tr("The layout can be changed only in this tab. Elsewhere the borders stay put."));
-        chips(ui, &[(PanelTool::Edit, tr("Layout")), (PanelTool::Points, tr("Points")), (PanelTool::Knife, tr("Knife")), (PanelTool::Add, tr("New panel"))], &mut self.tool);
         let hint = match self.tool {
-            PanelTool::Edit => tr("Click a panel and choose its border and shape on the right. Drag an edge and the neighbours adapt. Shift moves only one edge. Double-click an edge to add a corner, right-click to remove it. A panel dropped on another swaps contents with it."),
-            PanelTool::Points => tr("Drag an edge to bend it into an arc. The plus splits an edge in half and gives you a point to move. Double-click a point to turn a corner into a smooth curve. The blue dots fine-tune the arc. Right-click removes a point or straightens an edge. Neighbouring panels bend together; with Shift only one changes."),
+            PanelTool::Edit => tr("Click a panel to choose its shape and border. Drag an edge to resize it. Double-click an edge to add a corner."),
+            PanelTool::Points => tr("Drag an edge to bend it. The plus splits it in half. Double-click a point to smooth a corner, right-click to remove it. The blue dots fine-tune the arc."),
             PanelTool::Knife => tr("Drag a line across a panel. A nearly level or upright cut straightens itself. Alt turns this off."),
             PanelTool::Add => tr("Choose a shape and draw the place for the panel on the page."),
         };
-        ui.collapsing(tr("How it works"), |ui| ui.label(RichText::new(hint).size(12.0).color(MUTED)));
-        if matches!(self.tool, PanelTool::Edit | PanelTool::Points)
-            && ui.checkbox(&mut self.follow, tr("Neighbours adapt")).on_hover_text(tr("When you move an edge, bend it or choose a shape, the panels around fill the room and keep the gutter. Shift turns this off for one move.")).changed()
-            && let Err(e) = crate::storage::write_follow(self.follow)
-        {
-            self.fail(format!("{e:#}"));
-        }
+        title(ui, "Panels", hint);
         if self.tool == PanelTool::Points {
             self.points_box(ui);
         }
@@ -127,7 +136,7 @@ impl App {
             chips(ui, &geom::Cut::ALL, &mut self.cut);
         }
         if self.tool == PanelTool::Add
-            && let Some(s) = self.shape_cards(ui, self.new_shape)
+            && let Some(s) = self.shape_cards(ui, self.new_shape, 99)
         {
             self.new_shape = s;
         }
@@ -138,10 +147,58 @@ impl App {
         let page = Page { kind: PageKind::Print, ..self.page().clone() };
         // The preview always has the page's proportions, A4 for a Webtoon strip.
         let shape = if page.h > page.w * 3.0 { Page::print("", 210.0, 297.0) } else { Page { panels: vec![], objects: vec![], ..page } };
-        ui.collapsing(tr("Panels from letters"), |ui| {
-            ui.label(RichText::new(tr("Type a word and every letter becomes a panel.")).size(12.0).color(MUTED));
+        self.search_field(ui, tr("Search layouts, e.g. fight, talk"));
+        ui.horizontal(|ui| {
+            let w = ((ui.available_width() - 12.0) / 2.0).clamp(90.0, 190.0);
+            let now = tf("Mood: {}", &[&self.mood.map_or(tr("any"), tr)]);
+            theme::combo("mood").width(w).height(420.0).truncate().selected_text(now).show_ui(ui, |ui| {
+                ui.selectable_value(&mut self.mood, None, tr("Any mood"));
+                for m in layouts::MOODS {
+                    ui.selectable_value(&mut self.mood, Some(m), tr(m));
+                }
+            });
+            let name = |n: usize| match n { 0 => tr("any").to_string(), 7 => "7+".into(), n => n.to_string() };
+            theme::combo("how-many").width(w).height(420.0).truncate().selected_text(tf("Panels: {}", &[&name(self.how_many)])).show_ui(ui, |ui| {
+                for n in 0..=7 {
+                    ui.selectable_value(&mut self.how_many, n, if n == 0 { tr("Any number").into() } else { name(n) });
+                }
+            });
+        });
+        let fits = |i: usize| self.how_many == 0 || layouts::counts()[i].min(7) == self.how_many;
+        let mut list: Vec<usize> = (0..layouts::TEMPLATES.len()).filter(|&i| fits(i) && layouts::TEMPLATES[i].matches(self.mood, &self.search)).collect();
+        if self.mood.is_none() && self.search.is_empty() {
+            // A few plain grids come first, they are the easiest to start from.
+            let easy: Vec<usize> = list.iter().copied().filter(|&i| layouts::TEMPLATES[i].plain()).take(6).collect();
+            list.sort_by_key(|i| !easy.contains(i));
+        }
+        if list.is_empty() {
+            ui.label(tr("No such layout. Change the number of panels or the mood."));
+        }
+        self.cards(ui, 84.0, 122.0, list.len() + 1, |s, ui, n, size| {
+            let Some(&i) = list.get(n) else {
+                // The last card makes panels from the letters of a word.
+                let area = Page { margin: 14.0, ..Page::print("", shape.w, shape.h) };
+                let [v, _] = crate::letters::panels("ABC", area.safe(), [3.0, 3.0]);
+                if layout_card(ui, size, &shape, &v, "Panels from letters").on_hover_text(tr("Type a word and every letter becomes a panel.")).clicked() {
+                    s.letters = !s.letters;
+                    s.word_find = s.letters;
+                }
+                return;
+            };
+            let t = &layouts::TEMPLATES[i];
+            let resp = layout_card(ui, size, &shape, &t.panels(&shape), t.name);
+            let resp = resp.on_hover_text(tf("{}\n{}\nPanels: {}", &[&tr(t.name), &tr(t.hint), &(layouts::counts()[i])]));
+            s.offer(&resp, Drop::Layout(i));
+        });
+
+        if self.letters {
+            ui.label(RichText::new(tr("Type a word and every letter becomes a panel.")).size(12.0).color(theme::muted()));
             ui.horizontal(|ui| {
                 let r = ui.add(egui::TextEdit::singleline(&mut self.word).hint_text(tr("e.g. BOOM")).char_limit(crate::letters::MAX + 3).desired_width(150.0));
+                if std::mem::take(&mut self.word_find) {
+                    r.request_focus();
+                    r.scroll_to_me(None);
+                }
                 let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if ui.button(tr("Arrange")).clicked() || enter {
                     let p = self.page();
@@ -154,47 +211,7 @@ impl App {
                     }
                 }
             });
-        });
-        section(ui, "Ready layouts");
-        self.search_field(ui, tr("Search, e.g. fight, talk, tension"));
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
-            if super::widgets::chip(ui, self.mood.is_none(), tr("All")).clicked() {
-                self.mood = None;
-            }
-            for m in layouts::MOODS {
-                if super::widgets::chip(ui, self.mood == Some(m), tr(m)).clicked() {
-                    self.mood = if self.mood == Some(m) { None } else { Some(m) };
-                }
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-            ui.label(tr("Panels:"));
-            for n in 1..=7 {
-                let name = if n == 7 { "7+".to_string() } else { n.to_string() };
-                if super::widgets::chip(ui, self.how_many == n, name).clicked() {
-                    self.how_many = if self.how_many == n { 0 } else { n };
-                }
-            }
-        });
-        let fits = |i: usize| self.how_many == 0 || layouts::counts()[i].min(7) == self.how_many;
-        let mut list: Vec<usize> = (0..layouts::TEMPLATES.len()).filter(|&i| fits(i) && layouts::TEMPLATES[i].matches(self.mood, &self.search)).collect();
-        if self.mood.is_none() && self.search.is_empty() {
-            // A few plain grids come first, they are the easiest to start from.
-            let easy: Vec<usize> = list.iter().copied().filter(|&i| layouts::TEMPLATES[i].plain()).take(6).collect();
-            list.sort_by_key(|i| !easy.contains(i));
         }
-        if list.is_empty() {
-            ui.label(tr("No such layout. Change the number of panels or the mood."));
-        }
-        self.cards(ui, 84.0, 122.0, list.len(), |s, ui, n, size| {
-            let i = list[n];
-            let t = &layouts::TEMPLATES[i];
-            let resp = layout_card(ui, size, &shape, &t.panels(&shape), t.name);
-            let resp = resp.on_hover_text(tf("{}\n{}\nPanels: {}", &[&tr(t.name), &tr(t.hint), &(layouts::counts()[i])]));
-            s.offer(&resp, Drop::Layout(i));
-        });
 
         section(ui, "Gaps between panels");
         let (mut gx, mut gy) = (self.page().gutter_x, self.page().gutter_y);
@@ -302,7 +319,7 @@ impl App {
         if ui.button(tr("Aim the tails at characters")).on_hover_text(tr("Pins the tails to the nearest characters on the page. They then follow them")).clicked() {
             self.aim_all();
         }
-        ui.label(RichText::new(tr("Drag the blue dot at the end of the tail to the character’s mouth. Double-click a balloon to edit its text.")).size(12.0).color(MUTED));
+        ui.label(RichText::new(tr("Drag the blue dot at the end of the tail to the character’s mouth. Double-click a balloon to edit its text.")).size(12.0).color(theme::muted()));
     }
 
     fn text_tab(&mut self, ui: &mut Ui) {
@@ -515,8 +532,23 @@ impl App {
         hit
     }
 
+    /// Where the pictures come from: the program, the internet or one's own files.
+    fn picture_sources(&mut self, ui: &mut Ui) {
+        let mut now = match (self.tab, self.online.shown) {
+            (Tab::Online, OnlineView::Library) => 2,
+            (Tab::Online, _) => 1,
+            _ => 0,
+        };
+        if chips(ui, &[(0, tr("Built in")), (1, tr("Internet")), (2, tr("My files"))], &mut now) {
+            self.open_tab(if now == 0 { Tab::Elements } else { Tab::Online });
+            self.online.shown = if now == 2 { OnlineView::Library } else { OnlineView::Search };
+        }
+        ui.add_space(4.0);
+    }
+
     fn elements_tab(&mut self, ui: &mut Ui) {
         title(ui, "Pictures", tr("Artwork built into the program. Use it in your comics, also those you sell, without credits."));
+        self.picture_sources(ui);
         self.search_field(ui, tr("Search, e.g. city, heart, robot"));
         let one = self.object.and_then(|id| self.page().object(id)).is_some_and(|o| matches!(o.kind, Kind::Image(_)));
         self.swap_row(ui, one);
@@ -528,7 +560,7 @@ impl App {
             let cats: Vec<(usize, &str)> = assets::CATS.iter().copied().enumerate().collect();
             chips(ui, &cats, &mut self.cat);
             if self.cat == 0 {
-                ui.checkbox(&mut self.stack_bg, tr("Lay over the current background")).on_hover_text(tr("The new background goes on top at 50% opacity instead of replacing the old one"));
+                super::widgets::tick(ui, &mut self.stack_bg, tr("Lay over the current background")).on_hover_text(tr("The new background goes on top at 50% opacity instead of replacing the old one"));
             }
         }
         let all = assets::catalogue();
@@ -609,26 +641,30 @@ impl App {
             ui.label(tr("Outline a place on the page, such as a shadow or hair. Change the kind and density on the right afterwards."));
         }
         ui.add_space(6.0);
-        ui.label(RichText::new(tr("Old paper textures are in Pictures, in the Paper group. Import your own PNG tile from a file and choose Tiles on the right.")).size(12.0).color(MUTED));
+        ui.label(RichText::new(tr("Old paper textures are in Pictures, in the Paper group. Import your own PNG tile from a file and choose Tiles on the right.")).size(12.0).color(theme::muted()));
     }
 
     // -------------------------------------------------- assets from the network
 
     fn online_tab(&mut self, ui: &mut Ui) {
-        title(ui, "Pictures and fonts from the internet", tr("Finds only files that may be used in a comic. The licence is written under every picture."));
-        ui.horizontal_wrapped(|ui| {
-            super::widgets::choice(ui, &mut self.online.shown, OnlineView::Search, tr("Search online"));
-            super::widgets::choice(ui, &mut self.online.shown, OnlineView::Library, tf("My library ({})", &[&self.library.items.len()]));
-            super::widgets::choice(ui, &mut self.online.shown, OnlineView::Sources, tr("Sources"));
-        });
+        title(ui, "Pictures", tr("Finds only files that may be used in a comic. The licence is written under every picture."));
+        self.picture_sources(ui);
         match self.online.shown {
             OnlineView::Search => {}
             OnlineView::Library => return self.library_list(ui),
-            OnlineView::Sources => return self.source_list(ui),
+            OnlineView::Sources => {
+                if ui.button(tr("Back to searching")).clicked() {
+                    self.online.shown = OnlineView::Search;
+                }
+                return self.source_list(ui);
+            }
         }
         let on: Vec<&online::About> = online::SOURCES.iter().filter(|a| !self.online.off.contains(&a.source)).collect();
         let Some(first) = on.first() else {
             ui.label(tr("All sources are turned off. Turn one on under Sources."));
+            if ui.button(tr("Sources…")).clicked() {
+                self.online.shown = OnlineView::Sources;
+            }
             return;
         };
         let mut switched = false;
@@ -648,18 +684,27 @@ impl App {
             go |= ui.button(tr("Search")).clicked();
         });
         let mut picked = false;
-        egui::ComboBox::from_id_salt("source").width(ui.available_width() - 10.0).height(360.0).selected_text(tr(self.online.query.source.about().name)).show_ui(ui, |ui| {
-            for a in &on {
-                picked |= ui.selectable_value(&mut self.online.query.source, a.source, format!("{}  ·  {}", tr(a.name), a.license)).changed();
+        ui.horizontal(|ui| {
+            let list = theme::combo("source").width(ui.available_width() - 90.0).height(360.0).truncate().selected_text(tr(self.online.query.source.about().name));
+            super::widgets::combo_list(ui, list, on.len(), |ui, find| {
+                for a in on.iter().filter(|a| super::widgets::found(tr(a.name), find)) {
+                    if ui.selectable_value(&mut self.online.query.source, a.source, format!("{}  ·  {}", tr(a.name), a.license)).clicked() {
+                        picked = true;
+                        ui.close();
+                    }
+                }
+            });
+            if ui.button(tr("Sources…")).on_hover_text(tr("Turn sources on and off")).clicked() {
+                self.online.shown = OnlineView::Sources;
             }
         });
         go |= picked;
         switched |= picked;
         let about = self.online.query.source.about();
-        ui.label(RichText::new(format!("{}. {}", tr(about.hint), tf("Licence: {}", &[&about.license]))).size(12.0).color(MUTED));
+        ui.label(RichText::new(format!("{}. {}", tr(about.hint), tf("Licence: {}", &[&about.license]))).size(12.0).color(theme::muted()));
         if !about.duty.is_empty() {
             let loud = about.shares();
-            ui.label(RichText::new(tr(about.duty)).size(12.0).color(if loud { ACCENT } else { MUTED }));
+            ui.label(RichText::new(tr(about.duty)).size(12.0).color(if loud { theme::accent() } else { theme::muted() }));
         }
         let looks = about.source.looks();
         if !looks.is_empty() {
@@ -673,7 +718,7 @@ impl App {
         if self.online.query.source == online::Source::Commons {
             let q = &mut self.online.query;
             go |= chips(ui, &[(online::Media::Any, tr("Everything")), (online::Media::Vector, tr("SVG vectors")), (online::Media::Bitmap, tr("Photos and drawings"))], &mut q.media);
-            go |= ui.checkbox(&mut q.public_domain, tr("Public domain too")).on_hover_text(tr("E.g. Golden Age comics. Public domain can depend on the country, so check the file’s page before selling.")).changed();
+            go |= super::widgets::tick(ui, &mut q.public_domain, tr("Public domain too")).on_hover_text(tr("E.g. Golden Age comics. Public domain can depend on the country, so check the file’s page before selling.")).changed();
         }
         let is_fonts = self.online.query.source == online::Source::Fonts;
         // Small sets are shown right away.
@@ -684,7 +729,7 @@ impl App {
             self.start_search(&ctx, 0);
         }
         if let Some(e) = self.online.error.clone() {
-            ui.colored_label(ACCENT, e);
+            ui.colored_label(theme::accent(), e);
             if ui.button(tr("Try again")).clicked() {
                 match self.online.retry.take() {
                     Some((h, at)) => self.download(h, at),
@@ -694,7 +739,7 @@ impl App {
         }
         let searched = self.online.searched.clone();
         if !searched.is_empty() && searched != self.online.query.text.trim().to_lowercase() && !self.online.results.is_empty() {
-            ui.label(RichText::new(tf("Searched in English: {searched}", &[&searched])).size(12.0).color(MUTED));
+            ui.label(RichText::new(tf("Searched in English: {searched}", &[&searched])).size(12.0).color(theme::muted()));
         }
         let hits = self.online.results.clone();
         if is_fonts {
@@ -724,10 +769,7 @@ impl App {
                     // Only what is on the screen is fetched.
                     let seen = ui.is_rect_visible(egui::Rect::from_min_size(ui.next_widget_position(), size));
                     if h.license == online::UNCHECKED {
-                        ui.allocate_ui(size, |ui| {
-                            ui.set_min_size(size);
-                            ui.centered_and_justified(|ui| ui.label(RichText::new(tr("Checking the licence…")).size(12.0).color(MUTED)));
-                        });
+                        super::widgets::ghost(ui, size);
                         if seen {
                             s.check_license(ui.ctx(), h);
                         }
@@ -750,10 +792,14 @@ impl App {
             });
         }
         if self.online.job.is_some() {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(tr("Searching…"));
-            });
+            if hits.is_empty() && !is_fonts {
+                self.cards(ui, 120.0, 150.0, 8, |_, ui, _, size| super::widgets::ghost(ui, size));
+            } else {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(tr("Searching…"));
+                });
+            }
         } else if self.online.more {
             if ui.button(tr("Show more")).clicked() {
                 self.start_search(&ctx, self.online.query.page + 1);
@@ -765,7 +811,7 @@ impl App {
 
     /// Every source with its licence and a switch.
     fn source_list(&mut self, ui: &mut Ui) {
-        ui.label(RichText::new(tr("The program asks only the sources that are turned on. Pictures already in a comic stay there.")).size(12.0).color(MUTED));
+        ui.label(RichText::new(tr("The program asks only the sources that are turned on. Pictures already in a comic stay there.")).size(12.0).color(theme::muted()));
         let mut changed = false;
         ui.horizontal(|ui| {
             if ui.button(tr("Turn all on")).clicked() {
@@ -782,7 +828,7 @@ impl App {
             section(ui, head);
             for a in list {
                 let mut on = !self.online.off.contains(&a.source);
-                if ui.checkbox(&mut on, RichText::new(tr(a.name)).strong()).changed() {
+                if super::widgets::tick(ui, &mut on, RichText::new(tr(a.name)).strong()).changed() {
                     self.online.off.retain(|s| *s != a.source);
                     if !on {
                         self.online.off.push(a.source);
@@ -790,10 +836,10 @@ impl App {
                     changed = true;
                 }
                 ui.indent(a.key, |ui| {
-                    ui.label(RichText::new(tr(a.hint)).size(12.0).color(MUTED));
+                    ui.label(RichText::new(tr(a.hint)).size(12.0).color(theme::muted()));
                     ui.hyperlink_to(RichText::new(tf("Licence: {}", &[&a.license])).size(12.0), a.home);
                     if !a.duty.is_empty() {
-                        ui.label(RichText::new(tr(a.duty)).size(12.0).color(if free(&a) { MUTED } else { ACCENT }));
+                        ui.label(RichText::new(tr(a.duty)).size(12.0).color(if free(&a) { theme::muted() } else { theme::accent() }));
                     }
                 });
                 ui.add_space(4.0);
@@ -807,7 +853,7 @@ impl App {
 
     fn other_sites(&mut self, ui: &mut Ui) {
         section(ui, "Other sources to download by hand");
-        ui.label(RichText::new(tr("These sites offer no search for programs. Download a file in your browser and drop it on the page.")).size(12.0).color(MUTED));
+        ui.label(RichText::new(tr("These sites offer no search for programs. Download a file in your browser and drop it on the page.")).size(12.0).color(theme::muted()));
         ui.hyperlink_to(tr("Humaaans: the whole CC0 set of people to put together"), "https://www.humaaans.com/");
         ui.hyperlink_to(tr("FreeSVG: CC0 vectors"), "https://freesvg.org/");
         ui.hyperlink_to(tr("itch.io: CC0 packs with halftones"), "https://itch.io/game-assets/assets-cc0/tag-halftone");
@@ -874,18 +920,18 @@ impl App {
             }
         });
         slider(ui, "Thickness", &mut self.brush.width, 0.1..=12.0, " mm");
-        ui.label(RichText::new(tr("Keys: [ and ] thickness, E eraser, Alt + click takes a colour, Esc ends drawing.")).size(12.0).color(MUTED));
+        ui.label(RichText::new(tr("Keys: [ and ] thickness, E eraser, Alt + click takes a colour, Esc ends drawing.")).size(12.0).color(theme::muted()));
         color(ui, "Colour", &mut self.brush.color);
         ui.horizontal(|ui| {
             for c in [BLACK, WHITE, [229, 50, 45], [44, 120, 220], [255, 214, 0], [64, 170, 84], [255, 122, 26], [130, 130, 138]] {
                 let (r, resp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
-                ui.painter().rect(r, 5, Color32::from_rgb(c[0], c[1], c[2]), Stroke::new(if self.brush.color == c { 2.5 } else { 1.0 }, if self.brush.color == c { ACCENT } else { MUTED }), egui::StrokeKind::Inside);
+                ui.painter().rect(r, 5, Color32::from_rgb(c[0], c[1], c[2]), Stroke::new(if self.brush.color == c { 2.5 } else { 1.0 }, if self.brush.color == c { theme::accent() } else { theme::muted() }), egui::StrokeKind::Inside);
                 if resp.clicked() {
                     self.brush.color = c;
                 }
             }
         });
-        ui.checkbox(&mut self.brush.taper, tr("Tapered ends, like ink"));
+        super::widgets::tick(ui, &mut self.brush.taper, tr("Tapered ends, like ink"));
         section(ui, "Layer");
         for (n, h) in [(L_SKETCH, tr("Sketch (not exported)")), (L_INK, tr("Ink")), (L_COLOR, tr("Colour")), (L_BG, tr("Background"))] {
             if ui.radio(self.brush.layer == n, h).clicked() {
@@ -893,13 +939,13 @@ impl App {
             }
         }
         section(ui, "Perspective");
-        ui.checkbox(&mut self.perspective, tr("Show the perspective grid"));
+        super::widgets::tick(ui, &mut self.perspective, tr("Show the perspective grid"));
         if self.perspective {
             let mut v = self.vanish.map(|v| v * 100.0);
             slider(ui, "vanishing point", &mut v[0], -50.0..=150.0, " %");
             slider(ui, "horizon", &mut v[1], 0.0..=100.0, " %");
             self.vanish = v.map(|v| v / 100.0);
-            ui.label(RichText::new(tr("The grid helps you draw backgrounds. It is never printed or exported.")).size(12.0).color(MUTED));
+            ui.label(RichText::new(tr("The grid helps you draw backgrounds. It is never printed or exported.")).size(12.0).color(theme::muted()));
         }
     }
 
@@ -928,7 +974,7 @@ impl App {
             if !self.project.script.trim().is_empty() && ui.add(super::widgets::main_button("Spread over this page’s panels")).on_hover_text(tr("Places all the balloons at once, panel by panel")).clicked() {
                 self.spread_script();
             }
-            ui.label(RichText::new(tr("Notes in brackets choose the balloon shape: whispers, shouts, thinks, over the radio.")).size(12.0).color(MUTED));
+            ui.label(RichText::new(tr("Notes in brackets choose the balloon shape: whispers, shouts, thinks, over the radio.")).size(12.0).color(theme::muted()));
             return;
         }
         let items = crate::script::parse(&self.project.script);
@@ -943,7 +989,7 @@ impl App {
             match it {
                 Item::Heading(h) => section(ui, h),
                 Item::Note(n) => {
-                    ui.label(RichText::new(n).italics().size(12.5).color(MUTED));
+                    ui.label(RichText::new(n).italics().size(12.5).color(theme::muted()));
                 }
                 Item::Line { .. } | Item::Sfx(_) => {
                     let used = self.project.used_lines.contains(&i);
@@ -952,10 +998,10 @@ impl App {
                         Item::Sfx(t) => ("SFX", t.as_str(), tr("Sound effect")),
                         _ => unreachable!(),
                     };
-                    let f = egui::Frame::new().fill(if used { Color32::TRANSPARENT } else { CARD }).stroke(Stroke::new(1.0, Color32::from_rgb(214, 210, 218))).corner_radius(8).inner_margin(8).show(ui, |ui| {
+                    let f = egui::Frame::new().fill(if used { Color32::TRANSPARENT } else { theme::card() }).stroke(Stroke::new(1.0, theme::line())).corner_radius(8).inner_margin(8).show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.label(RichText::new(format!("{who} · {kind}{}", if used { tr(" · on the page") } else { "" })).size(11.5).color(MUTED));
-                        ui.add(egui::Label::new(if used { RichText::new(text).color(MUTED) } else { RichText::new(text) }).selectable(false));
+                        ui.label(RichText::new(format!("{who} · {kind}{}", if used { tr(" · on the page") } else { "" })).size(11.5).color(theme::muted()));
+                        ui.add(egui::Label::new(if used { RichText::new(text).color(theme::muted()) } else { RichText::new(text) }).selectable(false));
                     });
                     let r = ui.interact(f.response.rect, egui::Id::unique(("line-item", i)), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::Grab);
                     self.offer(&r, Drop::Script(i));
@@ -999,9 +1045,9 @@ impl App {
                     _ => tr(o.title()).into(),
                 };
                 // The selected row also has two arrows.
-                let room = ui.available_width() - 18.0 - if object == Some(o.id) { 66.0 } else { 0.0 };
+                let room = ui.available_width() - 18.0 - if object == Some(o.id) { 86.0 } else { 0.0 };
                 let name = name.replace('\n', " ");
-                let wide = |t: &str| ui.painter().layout_no_wrap(t.into(), egui::TextStyle::Button.resolve(ui.style()), INK).size().x > room;
+                let wide = |t: &str| ui.painter().layout_no_wrap(t.into(), egui::TextStyle::Button.resolve(ui.style()), theme::ink()).size().x > room;
                 let mut short: String = name.chars().take(40).collect();
                 while short.chars().count() > 3 && wide(&short) {
                     // The last sign may be the mark of an earlier cut.
@@ -1041,7 +1087,7 @@ impl App {
                         }
                         ui.label(RichText::new(tr(&l.name)).strong());
                         ui.add(egui::DragValue::new(&mut l.opacity).range(0.0..=1.0).speed(0.01).custom_formatter(|v, _| format!("{:.0}%", v * 100.0))).on_hover_text(tr("Layer opacity"));
-                        ui.checkbox(&mut l.export, "").on_hover_text(tr("Include in export"));
+                        super::widgets::tick(ui, &mut l.export, "").on_hover_text(tr("Include in export"));
                     });
                     for o in l.objects.iter_mut().rev() {
                         row(ui, o, &mut select, &mut action);
@@ -1076,23 +1122,23 @@ fn layout_card(ui: &mut Ui, size: egui::Vec2, sheet_of: &Page, panels: &[Panel],
     let (r, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
     let p = ui.painter();
     if resp.hovered() {
-        p.rect_filled(r, 8, CARD);
+        p.rect_filled(r, 8, theme::card());
     }
     let area = egui::Rect::from_min_max(r.min + vec2(4.0, 5.0), r.max - vec2(4.0, 25.0));
     let k = (area.width() / sheet_of.w).min(area.height() / sheet_of.h);
     let sheet = egui::Rect::from_center_size(area.center(), vec2(sheet_of.w * k, sheet_of.h * k));
-    p.rect(sheet, 1, Color32::WHITE, Stroke::new(1.0, Color32::from_rgb(200, 196, 204)), egui::StrokeKind::Outside);
+    p.rect(sheet, 1, Color32::WHITE, Stroke::new(1.0, theme::edge()), egui::StrokeKind::Outside);
     for q in panels {
         let v: Vec<_> = q.poly.iter().map(|v| pos2(sheet.min.x + v[0] * k, sheet.min.y + v[1] * k)).collect();
         if convex(&q.poly) {
-            p.add(egui::Shape::convex_polygon(v, ACCENT_SOFT, Stroke::new(1.2, INK)));
+            p.add(egui::Shape::convex_polygon(v, PANEL_FILL, Stroke::new(1.2, INK)));
         } else {
             let c = geom::centroid(&q.poly);
             let c = pos2(sheet.min.x + c[0] * k, sheet.min.y + c[1] * k);
             // A mesh has no smoothed edges, which shot across the whole panel with very narrow triangles.
             let mut mesh = egui::Mesh::default();
-            mesh.colored_vertex(c, ACCENT_SOFT);
-            v.iter().for_each(|q| mesh.colored_vertex(*q, ACCENT_SOFT));
+            mesh.colored_vertex(c, PANEL_FILL);
+            v.iter().for_each(|q| mesh.colored_vertex(*q, PANEL_FILL));
             let n = v.len() as u32;
             (0..n).for_each(|w| mesh.add_triangle(0, w + 1, (w + 1) % n + 1));
             p.add(egui::Shape::mesh(mesh));
@@ -1161,8 +1207,8 @@ pub fn person_editor(ui: &mut Ui, c: &mut CharSpec, id: &str) -> bool {
     }
     pick(ui, &key("view"), tr("View"), assets::View::ALL, &mut c.view);
     ui.horizontal(|ui| {
-        ui.checkbox(&mut c.blush, tr("Blush"));
-        ui.checkbox(&mut c.sweat, tr("Drop of sweat"));
+        super::widgets::tick(ui, &mut c.blush, tr("Blush"));
+        super::widgets::tick(ui, &mut c.sweat, tr("Drop of sweat"));
     });
     if id == "p" {
         super::widgets::fold(ui, "Looks and clothes", false, |ui| person_look(ui, c, id));
@@ -1204,11 +1250,11 @@ pub fn person_look(ui: &mut Ui, c: &mut CharSpec, id: &str) -> bool {
         c.pet = (kind > 0).then(|| crate::pets::Pet { human: kind == 2, ..c.pet.clone().unwrap_or_else(|| crate::pets::cast()[0].1.clone()) });
         c.hair = if kind > 0 { assets::Hair::Bald } else { assets::Hair::Short };
     }
-    ui.checkbox(&mut c.outline, tr("Outlines only")).on_hover_text(tr("Black lines on white, as in a colouring book"));
+    super::widgets::tick(ui, &mut c.outline, tr("Outlines only")).on_hover_text(tr("Black lines on white, as in a colouring book"));
     if c.outline {
-        ui.checkbox(&mut c.ink, tr("Dark hair and clothes stay black")).on_hover_text(tr("As in manga, with ink"));
+        super::widgets::tick(ui, &mut c.ink, tr("Dark hair and clothes stay black")).on_hover_text(tr("As in manga, with ink"));
     }
-    ui.checkbox(&mut c.rim, tr("White rim")).on_hover_text(tr("Parts a dark figure from a dark background"));
+    super::widgets::tick(ui, &mut c.rim, tr("White rim")).on_hover_text(tr("Parts a dark figure from a dark background"));
     slider(ui, "line thickness", &mut c.line, 0.4..=1.6, "");
     pick(ui, &key("eyes"), tr("Eyes"), assets::Eyes::ALL, &mut c.eyes);
     if c.eyes == assets::Eyes::Big {
@@ -1217,7 +1263,7 @@ pub fn person_look(ui: &mut Ui, c: &mut CharSpec, id: &str) -> bool {
     if let Some(p) = &mut c.pet {
         pet_look(ui, p, id);
         if !p.human {
-            ui.checkbox(&mut c.glasses, tr("Glasses"));
+            super::widgets::tick(ui, &mut c.glasses, tr("Glasses"));
             return *c != before;
         }
     }
@@ -1226,8 +1272,8 @@ pub fn person_look(ui: &mut Ui, c: &mut CharSpec, id: &str) -> bool {
     if c.pet.is_none() { ui.horizontal(|ui| {
         ui.label(tr("Skin"));
         for s in assets::SKINS {
-            let (r, resp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
-            ui.painter().circle(r.center(), 10.0, Color32::from_rgb(s[0], s[1], s[2]), Stroke::new(if c.skin == s { 2.5 } else { 1.0 }, if c.skin == s { ACCENT } else { MUTED }));
+            let (r, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
+            ui.painter().circle(r.center(), 11.0, Color32::from_rgb(s[0], s[1], s[2]), Stroke::new(if c.skin == s { 2.5 } else { 1.0 }, if c.skin == s { theme::accent() } else { theme::muted() }));
             if resp.on_hover_text(tr("Skin colour")).clicked() {
                 c.skin = s;
             }
@@ -1240,9 +1286,9 @@ pub fn person_look(ui: &mut Ui, c: &mut CharSpec, id: &str) -> bool {
     });
     ui.horizontal(|ui| {
         if c.pet.is_none() {
-            ui.checkbox(&mut c.beard, tr("Beard"));
+            super::widgets::tick(ui, &mut c.beard, tr("Beard"));
         }
-        ui.checkbox(&mut c.glasses, tr("Glasses"));
+        super::widgets::tick(ui, &mut c.glasses, tr("Glasses"));
     });
     *c != before
 }

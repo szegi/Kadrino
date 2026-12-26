@@ -42,7 +42,24 @@ pub enum Drag {
     Erase,
 }
 
-const GRAB: f32 = 8.0;
+/// How far from the middle of a handle a click still takes it: a target of 24 points, 32 for a finger or a pen.
+fn reach() -> f32 {
+    if TOUCH.load(std::sync::atomic::Ordering::Relaxed) { 16.0 } else { 12.0 }
+}
+
+/// A finger or a pen makes the targets bigger until the mouse moves again.
+pub fn note_touch(ctx: &Context) {
+    let now = ctx.input(|i| {
+        let touch = i.events.iter().any(|e| matches!(e, egui::Event::Touch { .. }));
+        let mouse = i.events.iter().any(|e| matches!(e, egui::Event::PointerMoved(_)));
+        if touch { Some(true) } else { mouse.then_some(false) }
+    });
+    if let Some(t) = now {
+        TOUCH.store(t, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+static TOUCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub(super) struct Map {
     rect: egui::Rect,
@@ -101,20 +118,157 @@ fn shift_panel(orig: &Panel, d: P) -> Panel {
     k
 }
 
+/// Width of the bar with the tools for panels.
+const MODES: f32 = 74.0;
+
 impl App {
+    /// After a click the right panel slides in; the thing clicked must not end up under it.
+    fn show_picked(&mut self, rect: egui::Rect) {
+        let now = self.object.or(self.panels.first().copied());
+        if now == self.was_picked || self.drag.is_some() {
+            return;
+        }
+        // The panel has to stand still first.
+        if now.is_some() && (rect.max.x - (self.view.full.max.x - super::inspector::WIDTH)).abs() > 1.0 && !self.roomy {
+            return;
+        }
+        self.was_picked = now;
+        let m = Map { rect, center: self.view.center, zoom: self.view.zoom };
+        let part = self.object.and_then(|id| self.page().object(id)).map(|o| geom::bbox(&o.corners())).or_else(|| self.panels.first().and_then(|id| self.page().panel(*id)).map(|k| k.bbox()));
+        if let Some(b) = part.map(|b| m.rect(b)) {
+            let over = b.max.x + 12.0 - rect.max.x;
+            if over > 0.0 && b.width() < rect.width() {
+                self.view.center[0] += over / self.view.zoom;
+            }
+        }
+    }
+
+    /// The tools for panels, right beside the page.
+    fn mode_bar(&mut self, ui: &Ui, rect: egui::Rect) {
+        use super::widgets::{Glyph, mode_icon};
+        const TOOLS: [(PanelTool, Glyph, &str, &str); 4] = [
+            (PanelTool::Edit, Glyph::Layout, "Layout", "Choose panels and move their edges"),
+            (PanelTool::Points, Glyph::Points, "Points", "Drag an edge to bend it. The plus adds a point."),
+            (PanelTool::Knife, Glyph::Knife, "Knife", "Drag a line across a panel to cut it. Key N"),
+            (PanelTool::Add, Glyph::Add, "New panel", "Choose a shape on the left and draw the place for the panel."),
+        ];
+        let mut pick = None;
+        let mut around = false;
+        egui::Area::new(egui::Id::unique("mode-bar")).order(egui::Order::Middle).pivot(Align2::LEFT_CENTER).fixed_pos(pos2(rect.min.x + 8.0, rect.center().y)).constrain_to(rect).show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style()).inner_margin(4.0).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.set_width(MODES - 8.0);
+                let one = |ui: &mut Ui, g: Glyph, name: &str, on: bool, soft: bool| {
+                    let (r, resp) = ui.allocate_exact_size(egui::vec2(MODES - 8.0, 50.0), Sense::click());
+                    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+                    let fill = if on && !soft { theme::accent_soft() } else if resp.hovered() { theme::hover() } else { Color32::TRANSPARENT };
+                    ui.painter().rect_filled(r, 8, fill);
+                    if resp.has_focus() {
+                        ui.painter().rect_stroke(r, 8, Stroke::new(2.0, theme::focus()), StrokeKind::Inside);
+                    }
+                    let col = if !on { theme::muted() } else if soft { theme::ink() } else { theme::accent_text() };
+                    mode_icon(ui.painter(), pos2(r.center().x, r.min.y + 18.0), g, col);
+                    super::widgets::elided_in(ui, pos2(r.center().x, r.max.y - 11.0), name, r.width() - 2.0, 11.0, if on { col } else { theme::ink() });
+                    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, tr(name)));
+                    resp
+                };
+                for (t, g, name, about) in TOOLS {
+                    if one(ui, g, name, self.tool == t, false).on_hover_text(tr(about)).clicked() {
+                        pick = Some(t);
+                    }
+                }
+                ui.separator();
+                let g = if self.follow { Glyph::Around } else { Glyph::Apart };
+                around = one(ui, g, "Neighbours", self.follow, true).on_hover_text(tr("When you move an edge, bend it or choose a shape, the panels around fill the room and keep the gutter. Shift turns this off for one move.")).clicked();
+            });
+        });
+        if let Some(t) = pick {
+            self.tool = t;
+        }
+        if around {
+            self.follow = !self.follow;
+            self.say(if self.follow { "Neighbouring panels adapt" } else { "Neighbouring panels stay in place" });
+            if let Err(e) = crate::storage::write_follow(self.follow) {
+                self.fail(format!("{e:#}"));
+            }
+        }
+        if self.tool != self.was_tool {
+            self.was_tool = self.tool;
+            self.tip = TOOLS.iter().find(|t| t.0 == self.tool && t.0 != PanelTool::Edit && super::widgets::first_time(ui, &format!("tool {}", t.2))).map(|t| (t.3, ui.input(|i| i.time) + 9.0));
+        }
+    }
+
+    /// One sentence about a tool, the first time it is used.
+    fn tip_bar(&mut self, ui: &Ui, rect: egui::Rect) {
+        let Some((text, until)) = self.tip else { return };
+        if ui.input(|i| i.time) > until || !self.layout_mode() {
+            self.tip = None;
+            return;
+        }
+        ui.ctx().request_repaint_after_secs(0.5);
+        let p = ui.painter_at(rect);
+        let g = p.layout(tr(text).into(), FontId::proportional(14.0), theme::panel(), rect.width() - 80.0);
+        let r = egui::Rect::from_center_size(pos2(rect.center().x, rect.min.y + 16.0 + g.size().y / 2.0), g.size() + egui::vec2(24.0, 14.0));
+        p.rect_filled(r, 8, theme::ink());
+        p.galley(r.center() - g.size() / 2.0, g, theme::panel());
+    }
+
+    /// An empty panel offers the first things to put in it.
+    fn empty_panel(&mut self, ui: &Ui, m: &Map, resp: &egui::Response) {
+        if self.drag.is_some() || self.tab == Tab::Draw || self.bubble_pen || self.tone_pen || self.tool != PanelTool::Edit || self.start || self.export.open || self.palette.is_some() || resp.dnd_hover_payload::<Drop>().is_some() {
+            return;
+        }
+        let empty = |k: &&Panel| k.layers.iter().all(|l| l.objects.is_empty());
+        let page = self.page();
+        let Some(k) = (match self.panels[..] { [id] => page.panel(id), _ => None }).filter(empty) else { return };
+        // A picture lying over the panel means it is not empty to the eye.
+        let b = k.bbox();
+        if page.objects.iter().any(|o| geom::bbox(&o.corners()).intersects(&b)) {
+            return;
+        }
+        let (id, r) = (k.id, m.rect(b));
+        let wide = r.width() > 300.0;
+        if r.width() < 116.0 || r.height() < if wide { 60.0 } else { 140.0 } || !m.rect.contains(r.center()) {
+            return;
+        }
+        let mut go = None;
+        egui::Area::new(egui::Id::unique("empty-panel")).order(egui::Order::Middle).pivot(Align2::CENTER_CENTER).fixed_pos(r.center()).constrain_to(m.rect).show(ui.ctx(), |ui| {
+            let mut add = |ui: &mut Ui| {
+                for (name, t) in [("+ Background", Tab::Elements), ("+ Character", Tab::People), ("+ Balloon", Tab::Bubbles)] {
+                    if ui.add(egui::Button::new(tr(name)).min_size(egui::vec2(100.0, 32.0))).clicked() {
+                        go = Some(t);
+                    }
+                }
+            };
+            if wide { ui.horizontal(add); } else { ui.vertical(|ui| add(ui)); }
+        });
+        if let Some(t) = go {
+            if t == Tab::Elements {
+                self.cat = 0;
+            }
+            self.open_tab(t);
+            self.panels = vec![id];
+        }
+    }
+
     fn layout_mode(&self) -> bool {
         self.tab == Tab::Panels
     }
 
     pub fn canvas(&mut self, ui: &mut Ui) {
-        egui::CentralPanel::no_frame().frame(egui::Frame::new().fill(DESK)).show(ui, |ui| {
+        egui::CentralPanel::no_frame().frame(egui::Frame::new().fill(theme::desk())).show(ui, |ui| {
             let rect = ui.available_rect_before_wrap();
             let resp = ui.allocate_rect(rect, Sense::click_and_drag());
-            if self.view.fitted && self.view.rect.size() != rect.size() && self.drag.is_none() {
-                self.view.fit = true;
-            }
-            self.view.rect = rect;
             let ctx = ui.ctx().clone();
+            // The right panel lies over the edge of the canvas: the page keeps its place under it.
+            let full = egui::Rect::from_min_max(rect.min, pos2(ctx.content_rect().max.x, rect.max.y));
+            if self.view.fitted && self.view.full.size() != full.size() && self.drag.is_none() {
+                self.view.fit = true;
+            } else if self.view.rect != rect && !self.view.fit && self.view.rect.is_positive() {
+                let d = rect.center() - self.view.rect.center();
+                self.view.center = add(self.view.center, [d.x / self.view.zoom, d.y / self.view.zoom]);
+            }
+            (self.view.rect, self.view.full) = (rect, full);
             self.navigate(&ctx, &resp, rect);
             let m = Map { rect, center: self.view.center, zoom: self.view.zoom };
             let painter = ui.painter_at(rect);
@@ -142,6 +296,12 @@ impl App {
             self.draw_handles(&painter, &m, &ctx, &resp);
             self.drops(&ctx, &resp, &m, &painter);
             self.inline_editor(ui, &m);
+            self.show_picked(rect);
+            if self.layout_mode() {
+                self.mode_bar(ui, rect);
+            }
+            self.empty_panel(ui, &m, &resp);
+            self.tip_bar(ui, rect);
             if super::widgets::Dropper::waiting(&ctx).is_none() {
                 self.quick_bar(ui, &m);
             } else {
@@ -159,7 +319,10 @@ impl App {
         if self.view.fit {
             let b = self.page().bleed_rect();
             let webtoon = self.page().kind == PageKind::Webtoon;
-            let kx = (rect.width() - 50.0) / b.w();
+            // The page stands where neither the tools nor the right panel will cover it, the same in every tab.
+            let left = rect.min.x + MODES;
+            let right = if self.roomy { rect.max.x } else { self.view.full.max.x - super::inspector::WIDTH };
+            let kx = ((right - left).max(200.0) - 40.0) / b.w();
             let ky = (rect.height() - 40.0) / b.h();
             if webtoon && ky < kx * 0.6 {
                 self.view.zoom = (kx * 0.6).min(6.0);
@@ -167,6 +330,7 @@ impl App {
             } else {
                 self.view.zoom = kx.min(ky).max(0.05);
                 self.view.center = b.center();
+                self.view.center[0] += (rect.center().x - (left + right) / 2.0) / self.view.zoom;
             }
             self.view.fit = false;
             self.view.fitted = true;
@@ -256,7 +420,7 @@ impl App {
         if self.panels.len() != 1 || v.len() > curve::MANY {
             return None;
         }
-        (0..v.len()).find(|&i| m.s(v[i]).distance(s) < GRAB).map(|i| (k.id, i))
+        (0..v.len()).find(|&i| m.s(v[i]).distance(s) < reach() - 4.0).map(|i| (k.id, i))
     }
 
     /// A panel with a dense outline shows no vertices, only the corners of the frame around it.
@@ -267,12 +431,12 @@ impl App {
 
     fn hit_frame(&self, m: &Map, s: Pos2) -> Option<(Panel, usize)> {
         let k = self.framed()?;
-        k.bbox().poly().iter().position(|c| m.s(*c).distance(s) < GRAB + 4.0).map(|i| (k.clone(), i))
+        k.bbox().poly().iter().position(|c| m.s(*c).distance(s) < reach()).map(|i| (k.clone(), i))
     }
 
     fn hit_edge(&self, m: &Map, s: Pos2) -> Option<EdgeRef> {
         let p = m.p(s);
-        let mut best = (GRAB / m.zoom, None);
+        let mut best = ((reach() - 4.0) / m.zoom, None);
         for (pi, k) in self.page().panels.iter().enumerate().rev() {
             let v = k.nodes();
             let c = k.corners();
@@ -445,7 +609,7 @@ impl App {
         if self.drag.is_some() {
             return if matches!(self.drag, Some(Drag::Marquee { .. })) { CursorIcon::Default } else { CursorIcon::Grabbing };
         }
-        let near = |p: P| m.s(p).distance(s) < GRAB + 4.0;
+        let near = |p: P| m.s(p).distance(s) < reach();
         if let Some(o) = self.object.and_then(|id| self.page().object(id)).filter(|o| !o.locked && !o.fills_panel() && self.more.is_empty()) {
             if near(rot_handle(o, m.zoom)) {
                 return CursorIcon::Alias;
@@ -586,7 +750,7 @@ impl App {
             return Some(Drag::DrawTone { pts: vec![p] });
         }
         if let Some((id, c)) = self.ray_center()
-            && m.s(c).distance(s) < GRAB + 4.0
+            && m.s(c).distance(s) < reach()
         {
             return Some(Drag::RayCenter { id });
         }
@@ -595,7 +759,7 @@ impl App {
             && !o.fills_panel() && self.more.is_empty() {
                 if let Kind::Bubble(b) = &o.kind
                     && b.shape.has_tail() {
-                        let near = |p: P| m.s(o.to_page(p)).distance(s) < GRAB + 4.0;
+                        let near = |p: P| m.s(o.to_page(p)).distance(s) < reach();
                         for (index, t) in b.tails.iter().enumerate() {
                             if near(t.tip) {
                                 return Some(Drag::Tail { id: o.id, index, mid: None });
@@ -608,21 +772,21 @@ impl App {
                 if o.pop == Pop::Part {
                     for (index, (c, r)) in o.spots.iter().map(|v| o.spot(v)).enumerate() {
                         for (at, size) in [(add(c, [r, 0.0]), true), (c, false)] {
-                            if m.s(at).distance(s) < GRAB + 4.0 {
+                            if m.s(at).distance(s) < reach() {
                                 return Some(Drag::Spot { id: o.id, index, size });
                             }
                         }
                     }
                 }
-                if m.s(rot_handle(&o, m.zoom)).distance(s) < GRAB + 4.0 {
+                if m.s(rot_handle(&o, m.zoom)).distance(s) < reach() {
                     return Some(Drag::Rotate { id: o.id });
                 }
-                if let Some(corner) = o.corners().iter().position(|c| m.s(*c).distance(s) < GRAB + 4.0) {
+                if let Some(corner) = o.corners().iter().position(|c| m.s(*c).distance(s) < reach()) {
                     return Some(Drag::Resize { orig: o, corner });
                 }
             }
         if let Some(frame) = self.common_frame()
-            && let Some(corner) = frame.poly().iter().position(|c| m.s(*c).distance(s) < GRAB + 4.0)
+            && let Some(corner) = frame.poly().iter().position(|c| m.s(*c).distance(s) < reach())
         {
             return Some(Drag::ResizeMany { orig: self.picked_objects(), frame, corner });
         }
@@ -1101,20 +1265,21 @@ impl App {
     // --------------------------------------------------------------- handles
 
     fn draw_handles(&self, p: &egui::Painter, m: &Map, ctx: &Context, resp: &egui::Response) {
-        let acc = Stroke::new(2.0, ACCENT);
+        let acc = Stroke::new(2.0, SELECT);
         let knob = |s: Pos2| {
-            // White under the red, because red is the most common colour in comics.
+            // A white ring keeps the knob visible on any picture.
             p.circle_filled(s, 7.0, Color32::WHITE);
-            p.circle_stroke(s, 5.0, Stroke::new(1.8, ACCENT));
+            p.circle_stroke(s, 5.0, Stroke::new(2.0, SELECT));
         };
         let poly = |k: &Panel| -> Vec<Pos2> { k.outline().iter().map(|v| m.s(*v)).collect() };
         for id in &self.panels {
             if let Some(k) = self.page().panel(*id) {
+                p.add(Shape::closed_line(poly(k), Stroke::new(4.0, Color32::WHITE)));
                 p.add(Shape::closed_line(poly(k), acc));
                 if self.layout_mode() && self.panels.len() == 1 && self.tool != PanelTool::Points {
                     if self.framed().is_some() {
                         let c: Vec<Pos2> = k.bbox().poly().iter().map(|v| m.s(*v)).collect();
-                        p.add(Shape::closed_line(c.clone(), Stroke::new(1.0, ACCENT.gamma_multiply(0.6))));
+                        p.add(Shape::closed_line(c.clone(), Stroke::new(1.0, SELECT.gamma_multiply(0.6))));
                         c.into_iter().for_each(knob);
                     } else {
                         k.corners().iter().for_each(|v| knob(m.s(*v)));
@@ -1135,7 +1300,7 @@ impl App {
             for ((pi, ei), _) in group {
                 let v = self.page().panels[pi].nodes();
                 let line = (0..=curve::STEPS).map(|i| m.s(curve::point(&v, ei, i as f32 / curve::STEPS as f32))).collect();
-                p.add(Shape::line(line, Stroke::new(4.0, ACCENT)));
+                p.add(Shape::line(line, Stroke::new(4.0, SELECT)));
             }
         }
         // A thin outline announces what a click will grab.
@@ -1152,7 +1317,7 @@ impl App {
             let c: Vec<Pos2> = part.iter().map(|v| m.s(*v)).collect();
             let mark = |c: Vec<Pos2>| {
                 p.add(Shape::closed_line(c.clone(), Stroke::new(4.0, Color32::WHITE)));
-                p.add(Shape::closed_line(c, Stroke::new(1.6, ACCENT)));
+                p.add(Shape::closed_line(c, Stroke::new(1.6, SELECT)));
             };
             mark(c.clone());
             for x in self.more.iter().filter_map(|id| self.page().object(*id)) {
@@ -1160,7 +1325,7 @@ impl App {
             }
             if let Some(f) = self.common_frame() {
                 let c: Vec<Pos2> = f.poly().iter().map(|v| m.s(*v)).collect();
-                p.add(Shape::closed_line(c.clone(), Stroke::new(1.0, ACCENT.gamma_multiply(0.6))));
+                p.add(Shape::closed_line(c.clone(), Stroke::new(1.0, SELECT.gamma_multiply(0.6))));
                 c.into_iter().for_each(knob);
             }
             if let Some((_, c)) = self.ray_center() {
@@ -1191,7 +1356,7 @@ impl App {
                     }
                 }
                 let r = m.s(rot_handle(o, m.zoom));
-                p.line_segment([m.s(o.to_page([0.0, -o.size[1] / 2.0])), r], Stroke::new(1.4, ACCENT));
+                p.line_segment([m.s(o.to_page([0.0, -o.size[1] / 2.0])), r], Stroke::new(1.4, SELECT));
                 knob(r);
                 c.iter().for_each(|s| knob(*s));
             }
@@ -1202,7 +1367,7 @@ impl App {
             Some(Drag::Knife { start }) => {
                 let (shift, alt) = ctx.input(|i| (i.modifiers.shift, i.modifiers.alt));
                 let end = if alt { at } else { geom::straighten(*start, at, if shift { 45.0 } else { 5.0 }) };
-                p.line_segment([m.s(*start), m.s(end)], Stroke::new(2.5, ACCENT));
+                p.line_segment([m.s(*start), m.s(end)], Stroke::new(2.5, SELECT));
                 // Gutter preview: this is how the panels will look after the cut.
                 let mut q = self.page().clone();
                 if geom::slice(&mut q, *start, end, self.cut, &|_| None) > 0 {
@@ -1216,7 +1381,7 @@ impl App {
             }
             Some(Drag::NewPanel { start }) => {
                 let r = egui::Rect::from_two_pos(m.s(*start), ptr);
-                p.rect(r, 0, Color32::from_rgba_unmultiplied(204, 62, 38, 30), Stroke::NONE, StrokeKind::Middle);
+                p.rect(r, 0, SELECT.gamma_multiply(0.12), Stroke::NONE, StrokeKind::Middle);
                 let ring = geom::shape(self.new_shape, R::new(r.min.x, r.min.y, r.max.x, r.max.y));
                 p.add(Shape::closed_line(ring.iter().map(|q| pos2(q[0], q[1])).collect(), acc));
                 p.text(r.center(), Align2::CENTER_CENTER, format!("{:.0} × {:.0} mm", r.width() / m.zoom, r.height() / m.zoom), FontId::proportional(13.0), INK);
@@ -1233,7 +1398,7 @@ impl App {
                 p.add(Shape::line(line, Stroke::new(2.5, INK)));
             }
             _ if self.tab == Tab::Draw && resp.hovered() => {
-                p.circle_stroke(ptr, (self.brush.width * m.zoom / 2.0).max(2.0), Stroke::new(1.0, MUTED));
+                p.circle_stroke(ptr, (self.brush.width * m.zoom / 2.0).max(2.0), Stroke::new(1.0, theme::muted()));
             }
             _ => {}
         }
@@ -1253,7 +1418,7 @@ impl App {
                         p.rect_stroke(m.rect(self.page().trim()), 0, Stroke::new(3.0, GUIDE), StrokeKind::Outside);
                     }
                 }
-                p.circle_filled(s, 9.0, Color32::from_rgba_unmultiplied(204, 62, 38, 120));
+                p.circle_filled(s, 9.0, SELECT.gamma_multiply(0.5));
             }
         if let Some(d) = resp.dnd_release_payload::<Drop>() {
             let at = ctx.input(|i| i.pointer.interact_pos()).map(|s| m.p(s));
@@ -1284,10 +1449,13 @@ impl App {
 
     /// The actions used most often, right above the selected thing.
     fn quick_bar(&mut self, ui: &Ui, m: &Map) {
-        if self.drag.is_some() || self.editing.is_some() || self.tab == Tab::Draw || self.layout_mode() || self.bubble_pen || self.tone_pen || self.look_for.is_some() || self.start || self.export.open || self.show_webtoon || self.show_help {
+        if self.drag.is_some() || self.editing.is_some() || self.tab == Tab::Draw || self.bubble_pen || self.tone_pen || self.look_for.is_some() || self.start || self.export.open || self.show_webtoon || self.show_help {
             return;
         }
         let all = self.picked_objects();
+        if all.is_empty() || self.layout_mode() {
+            return self.panel_bar(ui, m);
+        }
         let Some(r) = all.iter().map(|o| geom::bbox(&o.corners())).reduce(|a, b| a.union(&b)).map(|b| m.rect(b)) else { return };
         if !r.intersects(m.rect) {
             return;
@@ -1342,9 +1510,38 @@ impl App {
                     }
                     ui.menu_button(tr("More"), |ui| self.menu_items(ui)).response.on_hover_text(tr("The same menu as under the right mouse button"));
                     ui.separator();
-                    if ui.add_enabled(free, egui::Button::new(egui::RichText::new(tr("Delete")).color(ACCENT))).on_hover_text("Delete").clicked() {
+                    if ui.add_enabled(free, egui::Button::new(egui::RichText::new(tr("Delete")).color(theme::accent_text()))).on_hover_text("Delete").clicked() {
                         self.delete_selection();
                     }
+                });
+            });
+        });
+    }
+
+    /// The same bar for panels.
+    fn panel_bar(&mut self, ui: &Ui, m: &Map) {
+        if self.panels.is_empty() || self.tool != PanelTool::Edit && self.layout_mode() {
+            return;
+        }
+        let Some(b) = self.panels.iter().filter_map(|id| self.page().panel(*id)).map(|k| k.bbox()).reduce(|a, b| a.union(&b)) else { return };
+        let r = m.rect(b);
+        if !r.intersects(m.rect) {
+            return;
+        }
+        let id = egui::Id::unique("panel-bar");
+        let size = ui.ctx().memory(|k| k.area_rect(id)).map_or(egui::vec2(360.0, 38.0), |r| r.size());
+        let inside = m.rect.shrink(4.0);
+        // Above the panel, below it, and at last inside, so that the edges stay free.
+        let y = [r.min.y - size.y - 14.0, r.max.y + 14.0].into_iter().find(|y| *y >= inside.min.y && y + size.y <= inside.max.y).unwrap_or(r.min.y.max(inside.min.y) + 14.0);
+        let left = inside.min.x + if self.layout_mode() { MODES + 12.0 } else { 0.0 };
+        let x = (r.center().x - size.x / 2.0).min(inside.max.x - size.x).max(left);
+        egui::Area::new(id).order(egui::Order::Middle).fixed_pos(pos2(x, y)).constrain_to(inside).show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style()).inner_margin(3.0).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    let bare = &mut ui.visuals_mut().widgets.inactive;
+                    (bare.weak_bg_fill, bare.bg_stroke) = (Color32::TRANSPARENT, Stroke::NONE);
+                    self.panel_actions(ui);
                 });
             });
         });
@@ -1408,9 +1605,9 @@ impl App {
         ui.ctx().request_repaint_after_secs(0.5);
         let mut back = false;
         egui::Area::new(egui::Id::unique("toast")).order(egui::Order::Foreground).pivot(Align2::CENTER_BOTTOM).fixed_pos(pos2(rect.center().x, rect.max.y - 14.0)).show(ui.ctx(), |ui| {
-            egui::Frame::popup(ui.style()).fill(INK).inner_margin(egui::Margin::symmetric(12, 7)).show(ui, |ui| {
+            egui::Frame::popup(ui.style()).fill(theme::ink()).inner_margin(egui::Margin::symmetric(12, 7)).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(text).color(Color32::WHITE));
+                    ui.label(egui::RichText::new(text).color(theme::panel()));
                     back = ui.button(tr("Undo")).on_hover_text("Ctrl+Z").clicked();
                 });
             });
@@ -1456,7 +1653,7 @@ impl App {
                 changed = e.changed();
                 ui.horizontal(|ui| {
                     changed |= super::widgets::word_tools(ui, e.id, text);
-                    ui.label(egui::RichText::new(tr("Ctrl+Enter ends, Tab goes to the next text")).size(11.0).color(MUTED));
+                    ui.label(egui::RichText::new(tr("Ctrl+Enter ends, Tab goes to the next text")).size(11.0).color(theme::muted()));
                 });
                 // Clicking a button below the field does not end typing.
                 let inside = ui.input(|i| !i.key_pressed(egui::Key::Escape) && i.pointer.latest_pos().is_some_and(|p| ui.min_rect().expand(8.0).contains(p)));

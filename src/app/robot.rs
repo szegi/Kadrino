@@ -195,7 +195,7 @@ impl Robot {
         }
         let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Debug, egui::Id::unique("robot-pointer")));
         if self.down {
-            p.circle(self.at, 17.0, egui::Color32::from_rgba_unmultiplied(198, 61, 36, 70), egui::Stroke::new(2.0, super::ACCENT));
+            p.circle(self.at, 17.0, egui::Color32::from_rgba_unmultiplied(198, 61, 36, 70), egui::Stroke::new(2.0, super::theme::accent()));
         }
         let v = |k: &[(f32, f32)]| k.iter().map(|q| self.at + egui::vec2(q.0, q.1) * 1.35).collect::<Vec<_>>();
         let ink = egui::Stroke::new(1.6, egui::Color32::BLACK);

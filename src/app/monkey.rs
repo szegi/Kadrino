@@ -43,9 +43,9 @@ const TEXTS: [&str; 13] = [
     "Hey!", "żółć ŹDŹBŁO", "👩‍👩‍👧‍👦🏳️‍🌈", "مرحبا بالعالم", "漢字かな", "a\u{0301}\u{0302}\u{0303}\u{200b}\u{202e}", "\n\n\n", "   ", "<svg onload=\"x\">&amp;\"'", "-999999999", "1e38", "a {Bangers 300%: *b*} {Kalam: c",
     "Veryveryveryveryveryveryveryveryveryveryveryveryveryveryverylongword",
 ];
-const KEYS: [Key; 26] = [
+const KEYS: [Key; 29] = [
     Key::Delete, Key::Backspace, Key::Escape, Key::Enter, Key::Tab, Key::Space, Key::ArrowLeft, Key::ArrowRight, Key::ArrowUp, Key::ArrowDown, Key::PageUp, Key::PageDown, Key::Home, Key::End, Key::Z,
-    Key::Y, Key::C, Key::V, Key::X, Key::D, Key::A, Key::S, Key::N, Key::O, Key::F, Key::E,
+    Key::Y, Key::C, Key::V, Key::X, Key::D, Key::A, Key::S, Key::N, Key::O, Key::F, Key::E, Key::K, Key::P, Key::W,
 ];
 
 fn sandbox(dir: &std::path::Path) -> Vec<PathBuf> {
@@ -139,8 +139,15 @@ fn monkey_fits() {
                 if n == ids.len() + 3 {
                     run.app.pick_many(ids[..3].to_vec());
                 }
+                run.app.page_open = n == ids.len();
                 WIDE.take();
-                (0..4).for_each(|_| run.frame(vec![], Modifiers::NONE, |_| {}));
+                // The panels slide in first.
+                (0..if n == 0 { 30 } else { 4 }).for_each(|i| {
+                    if i == 26 {
+                        WIDE.take();
+                    }
+                    run.frame(vec![], Modifiers::NONE, |_| {});
+                });
                 let what = run.app.object.and_then(|i| run.app.page().object(i)).map_or(format!("no object {n}"), |o| o.name.clone());
                 bad.extend(WIDE.take().into_iter().next_back().map(|w| format!("{what}: {w}")));
             }
@@ -228,7 +235,12 @@ impl Run {
 /// A place where there usually is something: a card, a field on the right, the canvas or a menu.
 fn spot(r: &mut Rng, s: egui::Vec2) -> egui::Pos2 {
     match r.n(12) {
-        0 => pos2(39.0, 98.0 + 58.0 * r.n(10) as f32),
+        // Seven tabs from the top and two at the bottom.
+        0 => pos2(39.0, match r.n(9) {
+            7 => s.y - 133.0,
+            8 => s.y - 75.0,
+            n => 80.0 + 58.0 * n as f32,
+        }),
         1 => pos2(r.f(10.0, 380.0), 21.0),
         2 => pos2(r.f(10.0, s.x), s.y - 18.0),
         3 | 4 => pos2(r.f(80.0, 375.0), r.f(40.0, s.y)),
@@ -326,8 +338,7 @@ fn act(run: &mut Run, r: &mut Rng, files: &[PathBuf]) {
                     _ => a.p,
                 };
                 let view = &run.app.view;
-                // The canvas lies between the side panels.
-                let mid = pos2(378.0 + (run.size.x - 721.0) / 2.0, 43.0 + (run.size.y - 79.0) / 2.0);
+                let mid = view.rect.center();
                 let p = mid + vec2(p[0] - view.center[0], p[1] - view.center[1]) * view.zoom;
                 let q = p + vec2(r.f(-150.0, 150.0), r.f(-150.0, 150.0));
                 run.frame(vec![Event::PointerMoved(p)], m, |_| {});

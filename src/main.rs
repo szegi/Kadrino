@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() -> eframe::Result {
+    kadrino::app::theme::ask_about_motion();
     let open = std::env::args_os().nth(1).map(std::path::PathBuf::from).filter(|p| p.exists());
     let icon = kadrino::render::thumb(include_str!("../assets/icon.svg"), 128.0).map(|p| kadrino::render::to_image(&p).to_rgba8());
     let icon = icon.map(|i| egui::IconData { width: i.width(), height: i.height(), rgba: i.into_raw() }).unwrap_or_default();

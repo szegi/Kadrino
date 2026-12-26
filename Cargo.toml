@@ -19,7 +19,7 @@ ui-test = []
 
 [dependencies]
 eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts", "wayland", "x11", "accesskit"] }
-egui = { version = "0.38.1", features = ["monochrome_emoji_fonts"] }
+egui = { version = "0.38.1", features = ["monochrome_emoji_fonts", "experimental"] }
 # resvg has to match the version used by svg2pdf
 resvg = "0.45"
 svg2pdf = "0.13"

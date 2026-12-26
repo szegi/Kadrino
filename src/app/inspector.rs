@@ -20,9 +20,15 @@ const FORMATS: [(&str, f32, f32); 11] = [
     ("Square", 210.0, 210.0),
 ];
 
+/// Width of the right panel with its edge.
+pub const WIDTH: f32 = 344.0;
+
 impl App {
+    /// The panel is there only when it has something to say.
     pub fn inspector_panel(&mut self, ui: &mut Ui) {
-        egui::Panel::right("properties").exact_size(344.0).resizable(false).show(ui, |ui| {
+        let any = self.page_open || !self.panels.is_empty() || self.object.is_some_and(|id| self.page().object(id).is_some());
+        let mut open = any && !self.roomy;
+        egui::Panel::right("properties").exact_size(WIDTH).resizable(false).show_collapsible(ui, &mut open, |ui| {
             let _room = ui.available_width();
             let _out = egui::ScrollArea::vertical().id_salt("properties").auto_shrink([false, false]).show(ui, |ui| {
                 ui.set_max_width(ui.available_width() - 10.0);
@@ -116,7 +122,7 @@ impl App {
                             if t.mids.is_empty() {
                                 slider(ui, "bend", &mut t.bend, -1.0..=1.0, "");
                             } else {
-                                ui.checkbox(&mut t.sharp, tr("Sharp bends"));
+                                super::widgets::tick(ui, &mut t.sharp, tr("Sharp bends"));
                             }
                             ui.horizontal(|ui| {
                                 if t.mids.len() < 6 && ui.button(tr("Bend the tail")).on_hover_text(tr("Drag the white point on the page")).clicked() {
@@ -144,7 +150,7 @@ impl App {
                     b.tails.push(Tail { tip: [o.size[0] * 0.3 * s, o.size[1] * 0.5 + 9.0], width: 4.0, bend: 0.1, ..Tail::default() });
                 }
                 ui.collapsing(tr("More balloon settings"), |ui| {
-                    if b.shape != BubbleShape::Custom && ui.checkbox(&mut b.auto_size, tr("Balloon fits its text")).on_hover_text(tr("When off, the text shrinks to fit the balloon")).changed() {
+                    if b.shape != BubbleShape::Custom && super::widgets::tick(ui, &mut b.auto_size, tr("Balloon fits its text")).on_hover_text(tr("When off, the text shrinks to fit the balloon")).changed() {
                         fit = true;
                     }
                     let mut see = b.fill_opacity * 100.0;
@@ -178,7 +184,7 @@ impl App {
                 if !t.stretch {
                     fit |= slider(ui, "text on an arc", &mut t.text.arc, -1.0..=1.0, "");
                 }
-                fit |= ui.checkbox(&mut t.stretch, tr("Effect lettering (stretches)")).changed();
+                fit |= super::widgets::tick(ui, &mut t.stretch, tr("Effect lettering (stretches)")).changed();
                 section(ui, "Outline");
                 slider(ui, "inner", &mut t.outline_w, 0.0..=5.0, " mm");
                 color(ui, "Inner outline colour", &mut t.outline);
@@ -189,7 +195,7 @@ impl App {
                     slider(ui, "arc", &mut t.arc, -1.0..=1.0, "");
                     slider(ui, "letters grow", &mut t.grow, -1.0..=1.0, "");
                     slider(ui, "slant", &mut t.slant, -40.0..=40.0, "°");
-                    ui.checkbox(&mut t.burst, tr("Burst behind"));
+                    super::widgets::tick(ui, &mut t.burst, tr("Burst behind"));
                     if t.burst {
                         color(ui, "Burst colour", &mut t.burst_color);
                     }
@@ -198,7 +204,7 @@ impl App {
             Kind::Image(i) => {
                 if let Some(a) = self.store.get(&i.asset) {
                     ui.label(tr(&a.name));
-                    ui.label(RichText::new(tf("Licence: {}", &[&tr(&a.license)])).size(12.0).color(MUTED));
+                    ui.label(RichText::new(tf("Licence: {}", &[&tr(&a.license)])).size(12.0).color(theme::muted()));
                     if a.source.starts_with("https://") {
                         ui.hyperlink_to(RichText::new(tr("Source page")).size(12.0), &a.source);
                     }
@@ -245,7 +251,7 @@ impl App {
                     } else if i.fill {
                         slider(ui, "zoom", &mut i.zoom, 1.0..=12.0, "×");
                         slider(ui, "rotation", &mut i.turn, -180.0..=180.0, "°");
-                        ui.label(RichText::new(tr("When the panel changes shape, the image reframes itself around the chosen point. Drag the image to choose it.")).size(12.0).color(MUTED));
+                        ui.label(RichText::new(tr("When the panel changes shape, the image reframes itself around the chosen point. Drag the image to choose it.")).size(12.0).color(theme::muted()));
                         if ui.button(tr("Centre on the subject")).on_hover_text(tr("Looks for figures and contrast, without the internet")).clicked() {
                             i.focus = a.focus;
                         }
@@ -266,7 +272,7 @@ impl App {
                                 }
                             }
                         });
-                        ui.checkbox(&mut want.cut, tr("Remove background")).on_hover_text(tr("Works best with a plain background: a wall, sky or paper"));
+                        super::widgets::tick(ui, &mut want.cut, tr("Remove background")).on_hover_text(tr("Works best with a plain background: a wall, sky or paper"));
                         if want.cut {
                             let mut v = want.reach * 100.0;
                             slider(ui, "how much to remove", &mut v, 0.0..=100.0, " %");
@@ -300,7 +306,7 @@ impl App {
                             section(ui, "Colours");
                             let mut bare = i.recolor.contains_key(crate::render::LINES);
                             let can = self.store.sketchable(&i.asset);
-                            if can && ui.checkbox(&mut bare, tr("Outlines only")).on_hover_text(tr("Black lines on white, as in a colouring book")).changed() {
+                            if can && super::widgets::tick(ui, &mut bare, tr("Outlines only")).on_hover_text(tr("Black lines on white, as in a colouring book")).changed() {
                                 i.recolor.clear();
                                 if bare {
                                     i.recolor.insert(crate::render::LINES.into(), "1".into());
@@ -330,6 +336,8 @@ impl App {
                 let home = owner.and_then(|k| self.page().panel(k)).map_or(self.page().safe(), |k| k.bbox());
                 ui.horizontal(|ui| {
                     super::widgets::field(ui, "Shot");
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.spacing_mut().button_padding.x = 7.0;
                     for (n, t) in [(tr("Close-up"), Shot::Face), (tr("Waist up"), Shot::Bust), (tr("Whole"), Shot::Whole)] {
                         if ui.button(n).on_hover_text(tr("Sets the size and place of the character in the panel")).clicked() {
                             shot = Some((t, home));
@@ -338,14 +346,14 @@ impl App {
                 });
                 self.looks(ui, c);
                 side::person_editor(ui, c, "p");
-                ui.checkbox(&mut self.alike, tr("Change matching characters too")).on_hover_text(tr("Clothes, hair and colours change in the whole comic. Faces and poses stay"));
+                super::widgets::tick(ui, &mut self.alike, tr("Change matching characters too")).on_hover_text(tr("Clothes, hair and colours change in the whole comic. Faces and poses stay"));
                 self.save_person(ui, &spec, true);
                 o.dress(spec);
             }
             Kind::Stroke(s) => {
                 slider(ui, "Thickness", &mut s.width, 0.1..=12.0, " mm");
                 color(ui, "Colour", &mut s.color);
-                ui.checkbox(&mut s.taper, tr("Tapered ends"));
+                super::widgets::tick(ui, &mut s.taper, tr("Tapered ends"));
             }
             Kind::Tone(t) => {
                 pick(ui, "kind", tr("Kind"), &ToneKind::ALL, &mut t.kind);
@@ -365,7 +373,7 @@ impl App {
                 }
                 match t.kind {
                     ToneKind::Focus => {
-                        ui.label(RichText::new(tr("Drag the blue dot on the page to where the rays should start.")).size(12.0).color(MUTED));
+                        ui.label(RichText::new(tr("Drag the blue dot on the page to where the rays should start.")).size(12.0).color(theme::muted()));
                         slider(ui, "empty middle", &mut t.from, -0.3..=0.8, "");
                         slider(ui, "line weight", &mut t.to, 0.03..=1.0, "");
                         let y = &mut t.rays;
@@ -376,7 +384,7 @@ impl App {
                         if y.stamp == Stamp::Line {
                             pick(ui, "ends", tr("Ends"), &Taper::ALL, &mut y.taper);
                         }
-                        ui.checkbox(&mut y.dots, tr("Made of dots"));
+                        super::widgets::tick(ui, &mut y.dots, tr("Made of dots"));
                         ui.add(egui::Slider::new(&mut y.group, 0..=20).text(tr("lines in a group")));
                         if y.group > 0 {
                             ui.add(egui::Slider::new(&mut y.gap, 1..=20).text(tr("gap between groups")));
@@ -387,7 +395,7 @@ impl App {
                         }
                         pick(ui, "middle", tr("Middle shape"), &[(0, tr("Oval")), (3, tr("Triangle")), (4, tr("Diamond")), (5, tr("Pentagon")), (6, tr("Hexagon"))], &mut y.sides);
                         let mut filled = y.ground.is_some();
-                        ui.checkbox(&mut filled, tr("Coloured middle"));
+                        super::widgets::tick(ui, &mut filled, tr("Coloured middle"));
                         y.ground = filled.then_some(y.ground.unwrap_or(WHITE));
                         if let Some(g) = &mut y.ground {
                             color(ui, "Middle colour", g);
@@ -448,9 +456,9 @@ impl App {
             slider(ui, "rotation", &mut o.rot, -180.0..=180.0, "°");
         }
         if matches!(o.kind, Kind::Image(_) | Kind::Character(_) | Kind::Stroke(_)) {
-            ui.checkbox(&mut o.flip, tr("Mirror image"));
+            super::widgets::tick(ui, &mut o.flip, tr("Mirror image"));
         }
-        ui.checkbox(&mut o.locked, tr("Locked"));
+        super::widgets::tick(ui, &mut o.locked, tr("Locked"));
         ui.horizontal(|ui| {
             if ui.button(tr("Bring to front")).on_hover_text(tr("Within its own layer. Balloons always lie above characters")).clicked() {
                 order = Some(true);
@@ -597,10 +605,8 @@ impl App {
     /// Ready borders as pictures; a clicked one changes the given panel.
     pub fn frame_cards(&mut self, ui: &mut Ui, k: &mut Panel) {
         // A few of the most common first, the rest after a click.
-        let more = egui::Id::unique("more-borders");
-        let open = ui.data(|d| d.get_temp::<bool>(more).unwrap_or(false));
-        let shown = if open { FRAMES.len() } else { FRAMES.len().min(8) };
-        self.cards(ui, 72.0, 76.0, shown, |s, ui, i, size| {
+        let shown = more_or_fewer(ui, "borders", 4, FRAMES.len());
+        self.cards(ui, 70.0, 80.0, shown, |s, ui, i, size| {
             let f = &FRAMES[i];
             let t = s.thumb_panel(ui.ctx(), &format!("border{i}"), || {
                 let mut q = Panel::new(crate::model::Rect::new(5.0, 5.0, 41.0, 31.0).poly());
@@ -612,15 +618,15 @@ impl App {
                 (k.border, k.border_w, k.radius, k.border_color) = (f.border, f.w, f.radius, f.color);
             }
         });
-        if ui.button(if open { tr("Fewer borders").into() } else { tf("More borders ({})", &[&(FRAMES.len() - shown)]) }).clicked() {
-            ui.data_mut(|d| d.insert_temp(more, !open));
-        }
+        more_button(ui, "borders", 4, FRAMES.len());
     }
 
     /// Panel shapes as pictures; returns the name of the clicked one.
-    pub fn shape_cards(&mut self, ui: &mut Ui, cur: &str) -> Option<&'static str> {
+    /// Only the first `few` of them before a click on "More".
+    pub fn shape_cards(&mut self, ui: &mut Ui, cur: &str, few: usize) -> Option<&'static str> {
         let mut out = None;
-        self.cards(ui, 72.0, 76.0, geom::SHAPES.len(), |s, ui, i, size| {
+        let n = more_or_fewer(ui, "shapes", few, geom::SHAPES.len());
+        self.cards(ui, 70.0, 80.0, n, |s, ui, i, size| {
             let t = s.thumb_panel(ui.ctx(), &format!("shape{i}"), || {
                 let mut q = Panel::new(geom::shape(geom::SHAPES[i], crate::model::Rect::new(4.0, 3.0, 42.0, 33.0)));
                 (q.border_w, q.fill) = (1.0, Some([253, 226, 218]));
@@ -630,6 +636,7 @@ impl App {
                 out = Some(geom::SHAPES[i]);
             }
         });
+        more_button(ui, "shapes", few, geom::SHAPES.len());
         out
     }
 
@@ -654,90 +661,27 @@ impl App {
                 }
             });
         }
-        if n == 1 {
-            self.effect_list(ui, &first);
+        super::widgets::fold(ui, "Shape", true, |ui| {
+        if let Some(s) = self.shape_cards(ui, "", 4) {
+            self.give_shape(&ids, s);
         }
-        section(ui, "Actions");
-        ui.horizontal_wrapped(|ui| {
-            if n == 1 && ui.button(tr("Duplicate")).on_hover_text(tr("A copy of the panel with everything in it")).clicked() {
-                let mut c = first.clone();
-                aim::renew(&mut c);
-                let p = self.page_mut();
-                if p.kind == PageKind::Webtoon {
-                    let d = b.h() + p.gutter_y;
-                    aim::make_room(p, b.y1, d);
-                    aim::shift(&mut c, [0.0, d]);
-                } else {
-                    aim::shift(&mut c, [6.0, 6.0]);
-                }
-                self.panels = vec![c.id];
-                let at = self.page().panels.iter().position(|k| k.id == first.id).map_or(0, |i| i + 1);
-                self.page_mut().panels.insert(at, c);
-            }
-            if n == 1 {
-                for (name, after) in [(tr("Panel before"), false), (tr("Panel after"), true)] {
-                    if ui.button(name).on_hover_text(tr("An empty panel next to it. On an A4 page they share the space; a strip gets longer")).clicked() {
-                        self.insert_panel(first.id, after);
-                    }
-                }
-            }
-            if n > 1 && ui.button(tr("Merge panels")).clicked() {
-                if !geom::neighbours(self.page(), &ids) {
-                    self.fail("Only neighbouring panels can be merged");
-                } else if geom::joined(self.page(), &ids).is_none() {
-                    self.fail("The merged panel would cover its neighbour. Select panels that together make a rectangle or an L");
-                } else {
-                    let sizes = self.store.sizes();
-                    let lost = geom::merge(self.page_mut(), &ids, &|a| sizes.get(a).copied());
-                    self.panels = vec![ids[0]];
-                    if lost > 0 {
-                        self.say(tf("The first selected panel kept its background. Backgrounds and tones lost: {lost}. Undo brings them back", &[&lost]));
-                    }
-                }
-            }
-            if ui.button(tr("Bring to front")).on_hover_text(tr("Useful when one panel lies on another")).clicked() {
-                let p = self.page_mut();
-                let (mut top, mut rest): (Vec<_>, Vec<_>) = std::mem::take(&mut p.panels).into_iter().partition(|k| ids.contains(&k.id));
-                rest.append(&mut top);
-                p.panels = rest;
-            }
-            if ui.button(tr("Send to back")).clicked() {
-                let p = self.page_mut();
-                let (mut low, mut rest): (Vec<_>, Vec<_>) = std::mem::take(&mut p.panels).into_iter().partition(|k| ids.contains(&k.id));
-                low.append(&mut rest);
-                p.panels = low;
-            }
-            if n == 1 && ui.button(tr("Episode thumbnail…")).on_hover_text(tr("Saves a 300×300 square of this panel for WEBTOON and Tapas, without balloons")).clicked() {
-                self.save_thumb(&first);
-            }
-            if ui.button(tr("Clear panel")).clicked() {
-                for id in &ids {
-                    if let Some(p) = self.page_mut().panel_mut(*id) {
-                        p.layers.iter_mut().for_each(|l| l.objects.clear());
-                    }
-                }
-            }
-            if ui.button(tr("Delete")).clicked() {
-                self.delete_selection();
-            }
-            if n == 1 && self.page().kind == PageKind::Print && self.page().panels.len() > 1 && ui.button(tr("Delete and close the gap")).on_hover_text(tr("The neighbouring panels grow into the free space")).clicked() {
-                self.give_place(ids[0]);
-            }
         });
         let mut k = first.clone();
         let (mut here, mut all) = (false, false);
         super::widgets::fold(ui, "Border", true, |ui| {
         self.frame_cards(ui, &mut k);
-        pick(ui, "style", tr("Style"), &Border::ALL, &mut k.border);
         slider(ui, "line weight", &mut k.border_w, 0.0..=5.0, " mm");
+        ui.collapsing(tr("More about the border"), |ui| {
+        pick(ui, "style", tr("Style"), &Border::ALL, &mut k.border);
         slider(ui, "rounding", &mut k.radius, 0.0..=30.0, " mm");
         color(ui, "Border colour", &mut k.border_color);
         here = ui.button(tr("This border on the whole page")).clicked();
         all = ui.button(tr("This border on all pages")).clicked();
         });
+        });
         super::widgets::fold(ui, "Panel background", false, |ui| {
         let mut filled = k.fill.is_some();
-        ui.checkbox(&mut filled, tr("Filled with colour"));
+        super::widgets::tick(ui, &mut filled, tr("Filled with colour"));
         k.fill = filled.then_some(k.fill.unwrap_or(WHITE));
         if let Some(c) = &mut k.fill {
             color(ui, "Colour", c);
@@ -775,11 +719,9 @@ impl App {
                 (p.border, p.border_w, p.radius, p.border_color) = (k.border, k.border_w, k.radius, k.border_color);
             }
         }
-        super::widgets::fold(ui, "Shape", true, |ui| {
-        if let Some(s) = self.shape_cards(ui, "") {
-            self.give_shape(&ids, s);
+        if n == 1 {
+            self.effect_list(ui, &first);
         }
-        });
         if self.page().kind == PageKind::Print {
             super::widgets::fold(ui, "Panel to the paper edge", false, |ui| ui.horizontal_wrapped(|ui| {
                 let mut go = vec![];
@@ -808,7 +750,100 @@ impl App {
         }
         if n == 1 {
             ui.add_space(6.0);
-            ui.label(RichText::new(tr("Shift and click selects several panels at once.")).size(12.0).color(MUTED));
+            ui.label(RichText::new(tr("Shift and click selects several panels at once.")).size(12.0).color(theme::muted()));
+        }
+    }
+
+    /// What can be done with the selected panels, for the bar beside them.
+    pub fn panel_actions(&mut self, ui: &mut Ui) {
+        let ids = self.panels.clone();
+        let n = ids.len();
+        let Some(first) = ids.first().and_then(|id| self.page().panel(*id)).cloned() else { return };
+        if n == 1 && ui.button(tr("Duplicate")).on_hover_text(tr("A copy of the panel with everything in it")).clicked() {
+            self.duplicate_panel(&first);
+        }
+        if n == 1 {
+            ui.menu_button(tr("Add beside"), |ui| {
+                for (name, after) in [(tr("Panel before"), false), (tr("Panel after"), true)] {
+                    if ui.button(name).on_hover_text(tr("An empty panel next to it. On an A4 page they share the space; a strip gets longer")).clicked() {
+                        self.insert_panel(first.id, after);
+                    }
+                }
+            });
+        }
+        if n > 1 && ui.button(tr("Merge panels")).clicked() {
+            self.merge_panels(&ids);
+        }
+        if self.tab != Tab::Panels && ui.button(tr("Border and shape")).on_hover_text(tr("Opens the Panels tab, where the layout can be changed")).clicked() {
+            self.open_tab(Tab::Panels);
+        }
+        ui.menu_button(tr("More"), |ui| {
+            for (name, front) in [(tr("Bring to front"), true), (tr("Send to back"), false)] {
+                if ui.button(name).on_hover_text(tr("Useful when one panel lies on another")).clicked() {
+                    let p = self.page_mut();
+                    let (mut mine, mut rest): (Vec<_>, Vec<_>) = std::mem::take(&mut p.panels).into_iter().partition(|k| ids.contains(&k.id));
+                    if front {
+                        rest.append(&mut mine);
+                        p.panels = rest;
+                    } else {
+                        mine.append(&mut rest);
+                        p.panels = mine;
+                    }
+                }
+            }
+            if n == 1 && ui.button(tr("Episode thumbnail…")).on_hover_text(tr("Saves a 300×300 square of this panel for WEBTOON and Tapas, without balloons")).clicked() {
+                self.save_thumb(&first);
+            }
+            ui.separator();
+            if ui.button(tr("Clear panel")).clicked() {
+                for id in &ids {
+                    if let Some(p) = self.page_mut().panel_mut(*id) {
+                        p.layers.iter_mut().for_each(|l| l.objects.clear());
+                    }
+                }
+            }
+            if n == 1 && self.page().kind == PageKind::Print && self.page().panels.len() > 1 && ui.button(tr("Delete and close the gap")).on_hover_text(tr("The neighbouring panels grow into the free space")).clicked() {
+                self.give_place(ids[0]);
+            }
+        });
+        // Outside the Panels tab the layout stays as it is.
+        if self.tab == Tab::Panels {
+            ui.separator();
+            if ui.button(RichText::new(tr("Delete")).color(theme::accent_text())).on_hover_text("Delete").clicked() {
+                self.delete_selection();
+            }
+        }
+    }
+
+    fn duplicate_panel(&mut self, first: &Panel) {
+        let mut c = first.clone();
+        aim::renew(&mut c);
+        let b = first.bbox();
+        let p = self.page_mut();
+        if p.kind == PageKind::Webtoon {
+            let d = b.h() + p.gutter_y;
+            aim::make_room(p, b.y1, d);
+            aim::shift(&mut c, [0.0, d]);
+        } else {
+            aim::shift(&mut c, [6.0, 6.0]);
+        }
+        self.panels = vec![c.id];
+        let at = self.page().panels.iter().position(|k| k.id == first.id).map_or(0, |i| i + 1);
+        self.page_mut().panels.insert(at, c);
+    }
+
+    fn merge_panels(&mut self, ids: &[u64]) {
+        if !geom::neighbours(self.page(), ids) {
+            self.fail("Only neighbouring panels can be merged");
+        } else if geom::joined(self.page(), ids).is_none() {
+            self.fail("The merged panel would cover its neighbour. Select panels that together make a rectangle or an L");
+        } else {
+            let sizes = self.store.sizes();
+            let lost = geom::merge(self.page_mut(), ids, &|a| sizes.get(a).copied());
+            self.panels = vec![ids[0]];
+            if lost > 0 {
+                self.say(tf("The first selected panel kept its background. Backgrounds and tones lost: {lost}. Undo brings them back", &[&lost]));
+            }
         }
     }
 
@@ -830,7 +865,7 @@ impl App {
                     o.visible = seen;
                 }
                 super::widgets::small_picture(ui, mini.as_ref());
-                if ui.add_sized(egui::vec2(120.0, 24.0), egui::Button::new(tr(o.title())).truncate()).on_hover_text(tr("Opens the settings of this effect")).clicked() {
+                if ui.add_sized(egui::vec2(120.0, 32.0), egui::Button::new(tr(o.title())).truncate()).on_hover_text(tr("Opens the settings of this effect")).clicked() {
                     open = Some(o.id);
                 }
                 if ui.add_enabled(!o.locked, egui::Button::new(tr("Delete"))).clicked() {
@@ -840,9 +875,9 @@ impl App {
         }
         if k.sketch.is_some() {
             ui.horizontal(|ui| {
-                ui.add_space(24.0 + ui.spacing().item_spacing.x);
+                ui.add_space(32.0 + ui.spacing().item_spacing.x);
                 super::widgets::small_picture(ui, None);
-                ui.add_sized(egui::vec2(120.0, 24.0), egui::Label::new(tr("Drawn by hand")).truncate()).on_hover_text(tr("Its settings are under Look"));
+                ui.add_sized(egui::vec2(120.0, 32.0), egui::Label::new(tr("Drawn by hand")).truncate()).on_hover_text(tr("Its settings are under Look"));
                 if ui.button(tr("Delete")).clicked()
                     && let Some(p) = self.page_mut().panel_mut(k.id)
                 {
@@ -928,7 +963,15 @@ impl App {
     }
 
     fn page_props(&mut self, ui: &mut Ui) {
-        title(ui, "Page", tr("Click a panel or an object to change its properties."));
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            title(ui, "Page settings", "");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if super::widgets::glyph_button(ui, super::widgets::Glyph::Close, tr("Close")).clicked() {
+                    self.page_open = false;
+                }
+            });
+        });
         let web = self.page().kind == PageKind::Webtoon;
         ui.horizontal(|ui| {
             super::widgets::field(ui, "Name");
@@ -954,7 +997,7 @@ impl App {
             let mut new = cur;
             ui.horizontal(|ui| {
                 super::widgets::field(ui, "Format");
-                egui::ComboBox::from_id_salt("format").width(200.0).height(440.0).truncate().selected_text(tr(name)).show_ui(ui, |ui| {
+                theme::combo("format").width(200.0).height(440.0).truncate().selected_text(tr(name)).show_ui(ui, |ui| {
                     for (n, w, h) in FORMATS {
                         let label = if w == WEB_W { tr(n).to_string() } else { format!("{} ({w}×{h} mm)", tr(n)) };
                         if ui.selectable_label(n == name, label).clicked() {
@@ -965,7 +1008,8 @@ impl App {
             });
             ui.horizontal(|ui| {
                 super::widgets::field(ui, "Size");
-                ui.spacing_mut().item_spacing.x = 5.0;
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.spacing_mut().button_padding.x = 7.0;
                 if cur.0 == WEB_W || cur.1 == WEB_W {
                     // A picture for the web is measured in pixels.
                     ui.label(format!("{:.0} × {:.0} px", cur.0 / WEB_W * 1080.0, cur.1 / WEB_W * 1080.0));
@@ -1019,17 +1063,15 @@ impl App {
                     reshape(p, w, h, bleed, m);
                 }
                 slider(ui, "margin", &mut p.margin, 0.0..=30.0, " mm");
-                ui.add(egui::Label::new(RichText::new(tr("The red line is where the paper is cut, the blue one is the safe area for text.")).size(12.0).color(MUTED)).wrap());
+                ui.add(egui::Label::new(RichText::new(tr("The red line is where the paper is cut, the blue one is the safe area for text.")).size(12.0).color(theme::muted())).wrap());
             });
         }
         color(ui, "Page colour", &mut self.page_mut().bg);
-        ui.checkbox(&mut self.guides, tr("Show guides"));
-        ui.checkbox(&mut self.snap, tr("Snapping (Alt turns it off for a moment)"));
-        ui.checkbox(&mut self.project.rtl, tr("Read from right to left (manga)"));
+        super::widgets::fold(ui, "Reading and page numbers", false, |ui| {
+        super::widgets::tick(ui, &mut self.project.rtl, tr("Read from right to left (manga)"));
         if !web {
-            section(ui, "Page numbers");
             let mut on = self.project.numbers.is_some();
-            if ui.checkbox(&mut on, tr("Number the pages")).changed() {
+            if super::widgets::tick(ui, &mut on, tr("Number the pages")).changed() {
                 self.project.numbers = on.then(Default::default);
             }
             if let Some(n) = &mut self.project.numbers {
@@ -1041,7 +1083,7 @@ impl App {
                         }
                     }
                 });
-                ui.checkbox(&mut n.skip_first, tr("No number on the first page"));
+                super::widgets::tick(ui, &mut n.skip_first, tr("No number on the first page"));
                 ui.horizontal(|ui| {
                     ui.add(egui::DragValue::new(&mut n.first).range(0..=999));
                     ui.label(tr("first page number"));
@@ -1049,7 +1091,8 @@ impl App {
                 slider(ui, "letter size", &mut n.size_pt, 6.0..=16.0, " pt");
             }
         }
-        section(ui, "Webtoon and print");
+        });
+        super::widgets::fold(ui, "Webtoon and print", web, |ui| {
         if web {
             ui.horizontal(|ui| {
                 if ui.button(tr("Split into episodes")).on_hover_text(tr("Cuts only between panels. The right-click menu starts an episode from a chosen panel")).clicked() {
@@ -1065,12 +1108,7 @@ impl App {
         } else if ui.button(tr("Make a strip from these pages…")).clicked() {
             self.show_webtoon = true;
         }
-        if ui.button(tr("Phone preview")).clicked() {
-            self.phone.open = true;
-        }
-        if ui.button(tr("Check before publishing")).clicked() {
-            self.issues = Some(crate::export::check(&self.project, &self.store));
-        }
+        });
     }
 
     pub fn put_episodes(&mut self, v: Vec<Page>) {
@@ -1093,6 +1131,23 @@ impl App {
         self.project.pages.extend(new);
         self.go_to(at);
         self.say(tf("Pages added: {n}", &[&n]));
+    }
+}
+
+/// How many of the cards show: a few or all, as the person last chose.
+fn more_or_fewer(ui: &Ui, what: &'static str, few: usize, all: usize) -> usize {
+    let open = ui.data(|d| d.get_temp::<bool>(egui::Id::unique("more").with(what)).unwrap_or(false));
+    if open { all } else { few.min(all) }
+}
+
+fn more_button(ui: &mut Ui, what: &'static str, few: usize, all: usize) {
+    if few >= all {
+        return;
+    }
+    let key = egui::Id::unique("more").with(what);
+    let open = ui.data(|d| d.get_temp::<bool>(key).unwrap_or(false));
+    if ui.button(if open { tr("Fewer").into() } else { tf("More ({})", &[&(all - few)]) }).clicked() {
+        ui.data_mut(|d| d.insert_temp(key, !open));
     }
 }
 
@@ -1130,7 +1185,7 @@ fn spots(ui: &mut Ui, o: &mut Object) {
         // A hand is what breaks the frame most often.
         o.spots.push(parts.iter().find(|p| p.0 == "Right hand").unwrap_or(&parts[0]).1);
     }
-    ui.label(RichText::new(tr("Drag the blue circle on the page to the part that should stick out. The white point changes its size.")).size(12.0).color(MUTED));
+    ui.label(RichText::new(tr("Drag the blue circle on the page to the part that should stick out. The white point changes its size.")).size(12.0).color(theme::muted()));
     ui.horizontal_wrapped(|ui| {
         for (name, at) in parts {
             let on = o.spots.iter().position(|s| *s == at);
@@ -1183,15 +1238,15 @@ pub(super) fn text_style(ui: &mut Ui, t: &mut TextStyle) -> bool {
     }
     ch |= pick(ui, "alignment", tr("Alignment"), &[(Align::Left, tr("Left")), (Align::Center, tr("Centre")), (Align::Right, tr("Right"))], &mut t.align);
     ui.horizontal(|ui| {
-        ch |= ui.checkbox(&mut t.caps, tr("CAPITALS")).changed();
-        ch |= ui.checkbox(&mut t.vertical, tr("Vertical")).on_hover_text(tr("Letters one below another, as on a shop sign")).changed();
+        ch |= super::widgets::tick(ui, &mut t.caps, tr("CAPITALS")).changed();
+        ch |= super::widgets::tick(ui, &mut t.vertical, tr("Vertical")).on_hover_text(tr("Letters one below another, as on a shop sign")).changed();
         color(ui, "Colour", &mut t.color);
     });
     let miss = crate::text::missing_glyphs(&t.font, &t.letters());
     if !miss.is_empty() {
-        ui.colored_label(ACCENT, tf("This font has no characters: {miss}", &[&miss]));
+        ui.colored_label(theme::accent(), tf("This font has no characters: {miss}", &[&miss]));
         if miss.chars().any(|c| c as u32 > 0x2600) {
-            ui.label(RichText::new(tr("Newer emoji can be added as pictures: the Internet tab, source Noto Emoji.")).size(12.0).color(MUTED));
+            ui.label(RichText::new(tr("Newer emoji can be added as pictures: Pictures, Internet, source Noto Emoji.")).size(12.0).color(theme::muted()));
         }
     }
     ch

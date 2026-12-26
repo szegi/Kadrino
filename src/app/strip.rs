@@ -61,8 +61,8 @@ impl App {
                             }
                         }
                         let on = i == self.page;
-                        paint.rect_stroke(sheet, 1, if on { Stroke::new(2.5, ACCENT) } else { Stroke::new(1.0, Color32::from_rgb(190, 186, 196)) }, StrokeKind::Outside);
-                        paint.text(pos2(r.center().x, r.max.y - 5.0), Align2::CENTER_CENTER, label(&self.project.pages, i), FontId::proportional(11.5), if on { ACCENT } else { MUTED });
+                        paint.rect_stroke(sheet, 1, if on { Stroke::new(2.5, theme::accent()) } else { Stroke::new(1.0, Color32::from_rgb(190, 186, 196)) }, StrokeKind::Outside);
+                        paint.text(pos2(r.center().x, r.max.y - 5.0), Align2::CENTER_CENTER, label(&self.project.pages, i), FontId::proportional(11.5), if on { theme::accent() } else { theme::muted() });
                         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &p.name));
                         if on && self.strip.at != p.id {
                             self.strip.at = p.id;
@@ -76,7 +76,7 @@ impl App {
                             let after = m.x > r.center().x;
                             let x = if after { r.max.x + 5.0 } else { r.min.x - 5.0 };
                             if c.0 != i {
-                                paint.vline(x, sheet.y_range(), Stroke::new(3.0, ACCENT));
+                                paint.vline(x, sheet.y_range(), Stroke::new(3.0, theme::accent()));
                             }
                             if let Some(c) = resp.dnd_release_payload::<Carried>() {
                                 moved = Some((c.0, i + (after != rtl) as usize));
@@ -88,7 +88,7 @@ impl App {
                     ui.add_space(12.0);
                     let (r, add) = ui.allocate_exact_size(vec2(44.0, H + 20.0), Sense::click());
                     let sheet = egui::Rect::from_center_size(pos2(r.center().x, r.min.y + 4.0 + H / 2.0), vec2(40.0, H - 4.0));
-                    let col = if add.hovered() || add.has_focus() { ACCENT } else { MUTED };
+                    let col = if add.hovered() || add.has_focus() { theme::accent() } else { theme::muted() };
                     ui.painter().rect_stroke(sheet, 4, Stroke::new(1.2, col), StrokeKind::Inside);
                     for d in [vec2(7.0, 0.0), vec2(0.0, 7.0)] {
                         ui.painter().line_segment([sheet.center() - d, sheet.center() + d], Stroke::new(1.8, col));
@@ -98,7 +98,7 @@ impl App {
                     // The free place after the last thumbnail means the end of the comic, and in manga the beginning.
                     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width().max(40.0), H + 20.0), Sense::hover());
                     if resp.dnd_hover_payload::<Carried>().is_some() {
-                        ui.painter().vline(r.min.x + 5.0, r.y_range().shrink(6.0), Stroke::new(3.0, ACCENT));
+                        ui.painter().vline(r.min.x + 5.0, r.y_range().shrink(6.0), Stroke::new(3.0, theme::accent()));
                     }
                     if let Some(c) = resp.dnd_release_payload::<Carried>() {
                         moved = Some((c.0, if rtl { 0 } else { self.project.pages.len() }));

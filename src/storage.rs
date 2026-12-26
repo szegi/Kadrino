@@ -166,6 +166,82 @@ pub fn write_sources_off(off: &[crate::online::Source]) -> Result<()> {
     Ok(std::fs::write(d.join("sources-off.txt"), s)?)
 }
 
+/// Projects opened or saved lately, the newest first.
+pub fn read_recent() -> Vec<PathBuf> {
+    let s = data_dir().and_then(|d| std::fs::read_to_string(d.join("recent.txt")).ok()).unwrap_or_default();
+    s.lines().filter(|l| !l.is_empty()).map(PathBuf::from).collect()
+}
+
+pub fn note_recent(path: &Path, picture: Option<&[u8]>) -> Result<()> {
+    let d = data_dir().context(tr("No data folder"))?;
+    std::fs::create_dir_all(d.join("recent"))?;
+    let path = std::path::absolute(path)?;
+    if let (Some(b), Some(f)) = (picture, recent_picture(&path)) {
+        std::fs::write(f, b)?;
+    }
+    let mut v = read_recent();
+    v.retain(|p| *p != path);
+    v.insert(0, path);
+    for old in v.drain(v.len().min(8)..) {
+        if let Some(f) = recent_picture(&old) {
+            let _ = std::fs::remove_file(f);
+        }
+    }
+    write_recent(&v)
+}
+
+fn write_recent(v: &[PathBuf]) -> Result<()> {
+    let d = data_dir().context(tr("No data folder"))?;
+    let s: String = v.iter().map(|p| format!("{}\n", p.display())).collect();
+    Ok(std::fs::write(d.join("recent.txt"), s)?)
+}
+
+/// Takes a project off the list; the project itself stays.
+pub fn forget_recent(path: &Path) -> Result<()> {
+    if let Some(f) = recent_picture(path) {
+        let _ = std::fs::remove_file(f);
+    }
+    let mut v = read_recent();
+    v.retain(|p| p != path);
+    write_recent(&v)
+}
+
+pub fn recent_picture(path: &Path) -> Option<PathBuf> {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    path.hash(&mut h);
+    Some(data_dir()?.join("recent").join(format!("{:016x}.png", h.finish())))
+}
+
+/// Descriptions that were already shown once.
+pub fn read_hints() -> std::collections::HashSet<String> {
+    let s = data_dir().and_then(|d| std::fs::read_to_string(d.join("hints-seen.txt")).ok()).unwrap_or_default();
+    s.lines().map(str::to_string).collect()
+}
+
+/// A lost note only means that a description shows once more.
+pub fn note_hint(key: &str) {
+    use std::io::Write;
+    if let Some(d) = data_dir() {
+        let _ = std::fs::create_dir_all(&d);
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(d.join("hints-seen.txt")) {
+            let _ = writeln!(f, "{key}");
+        }
+    }
+}
+
+/// The light, the dark or the system theme.
+pub fn read_look() -> crate::app::Look {
+    let s = data_dir().and_then(|d| std::fs::read_to_string(d.join("theme.txt")).ok()).unwrap_or_default();
+    crate::app::Look::ALL.iter().find(|l| l.2 == s.trim()).map_or_else(Default::default, |l| l.0)
+}
+
+pub fn write_look(look: crate::app::Look) -> Result<()> {
+    let d = data_dir().context(tr("No data folder"))?;
+    std::fs::create_dir_all(&d)?;
+    Ok(std::fs::write(d.join("theme.txt"), crate::app::Look::ALL.iter().find(|l| l.0 == look).map_or("", |l| l.2))?)
+}
+
 /// Whether the panels around a changed one adapt to it.
 pub fn read_follow() -> bool {
     !data_dir().is_some_and(|d| d.join("neighbours-stay.txt").exists())

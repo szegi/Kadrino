@@ -298,7 +298,7 @@ impl App {
                 });
             }
             None => {
-                ui.label(RichText::new(tr("Click an edge or a point and buttons will appear here.")).size(12.0).color(MUTED));
+                ui.label(RichText::new(tr("Click an edge or a point and buttons will appear here.")).size(12.0).color(theme::muted()));
             }
         }
     }
@@ -309,12 +309,12 @@ impl App {
         if let Some((id, Grip::Edge(e))) = over
             && let Some(k) = self.page().panel(id)
         {
-            p.add(Shape::line(line(&k.edit_nodes(), e), Stroke::new(4.0, ACCENT.gamma_multiply(0.6))));
+            p.add(Shape::line(line(&k.edit_nodes(), e), Stroke::new(4.0, SELECT.gamma_multiply(0.6))));
         }
         let Some((k, v)) = self.shaped() else { return };
         let grip = self.grip_of(k.id, v.len());
         if let Some(Grip::Edge(e) | Grip::Handle(e, _)) = grip {
-            p.add(Shape::line(line(&v, e), Stroke::new(3.5, ACCENT)));
+            p.add(Shape::line(line(&v, e), Stroke::new(3.5, SELECT)));
         }
         let hot = |g: Grip| over == Some((k.id, g));
         if self.drag.is_none() {
@@ -337,7 +337,7 @@ impl App {
             let s = m.s(n.p);
             let on = grip == Some(Grip::Node(i));
             let r = if on || hot(Grip::Node(i)) { 6.5 } else { 5.0 };
-            let (fill, edge) = if on { (ACCENT, Color32::WHITE) } else { (Color32::WHITE, ACCENT) };
+            let (fill, edge) = if on { (SELECT, Color32::WHITE) } else { (Color32::WHITE, SELECT) };
             // A circle is a smooth passage, a square is a corner.
             if curve::smooth(&v, i) {
                 p.circle(s, r, fill, Stroke::new(1.8, edge));

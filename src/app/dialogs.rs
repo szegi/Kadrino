@@ -46,6 +46,9 @@ impl App {
                     if ui.add(super::widgets::item(tr("Copy the page as a picture   Ctrl+Shift+C"))).on_hover_text(tr("To paste into a chat or a post")).clicked() {
                         self.copy_page(ui.ctx());
                     }
+                    if ui.button(tr("Check before publishing")).clicked() {
+                        self.issues = Some(export::check(&self.project, &self.store));
+                    }
                     if ui.button(tr("Save the licence list…")).clicked() {
                         self.save_licenses();
                     }
@@ -55,6 +58,10 @@ impl App {
                     }
                 });
                 ui.menu_button(tr("Page"), |ui| {
+                    if ui.button(tr("Page settings")).clicked() {
+                        self.show_page();
+                    }
+                    ui.separator();
                     if ui.button(tr("Add page")).clicked() {
                         self.add_page();
                     }
@@ -104,9 +111,6 @@ impl App {
                         ui.label(format!("{:.0}%", z * 100.0));
                     });
                     ui.separator();
-                    if ui.checkbox(&mut self.roomy, tr("More room for the page   P")).changed() {
-                        self.view.fit = true;
-                    }
                     ui.horizontal(|ui| {
                         for (l, _, name) in Lang::ALL {
                             if super::widgets::chip(ui, i18n::now() == l, name).clicked() {
@@ -114,19 +118,30 @@ impl App {
                             }
                         }
                     });
+                    ui.horizontal(|ui| {
+                        for (l, name, _) in Look::ALL {
+                            if super::widgets::chip(ui, self.look == l, tr(name)).clicked() {
+                                self.set_look(ui.ctx(), l);
+                            }
+                        }
+                    });
                     ui.separator();
                     let mut edges = self.edges;
-                    if ui.checkbox(&mut edges, tr("Clear outlines")).on_hover_text(tr("A frame around every button and field")).changed() {
+                    if super::widgets::tick(ui, &mut edges, tr("Clear outlines")).on_hover_text(tr("A frame around every button and field")).changed() {
                         self.set_edges(ui.ctx(), edges);
                     }
-                    ui.checkbox(&mut self.guides, tr("Guides"));
-                    if ui.checkbox(&mut self.grey, format!("{}   G", tr("Shades of grey"))).on_hover_text(tr("Shows how the page will look without colour. The colours stay in the project")).changed() {
+                    super::widgets::tick(ui, &mut self.guides, tr("Guides"));
+                    super::widgets::tick(ui, &mut self.snap, tr("Snapping (Alt turns it off for a moment)"));
+                    if super::widgets::tick(ui, &mut self.grey, format!("{}   G", tr("Shades of grey"))).on_hover_text(tr("Shows how the page will look without colour. The colours stay in the project")).changed() {
                         self.drawn = None;
                     }
                     if ui.add(super::widgets::item(tr("Whole page   F"))).clicked() {
                         self.view.fit = true;
                     }
                 });
+                if ui.button(tr("Find…")).on_hover_text(tr("Ctrl + K. One field that finds every command")).clicked() {
+                    self.palette = Some(Default::default());
+                }
                 if ui.button(tr("Help")).clicked() {
                     self.show_help = !self.show_help;
                 }
@@ -140,10 +155,10 @@ impl App {
                 }
                 ui.separator();
                 ui.add(egui::TextEdit::singleline(&mut self.project.name).desired_width(180.0).background_color(Color32::TRANSPARENT)).on_hover_text(tr("Project name"));
-                ui.label(RichText::new(if self.path.is_none() { tr("Not saved to a file yet") } else if self.dirty { tr("Unsaved changes") } else { tr("Saved.") }).size(12.0).color(MUTED));
+                ui.label(RichText::new(if self.path.is_none() { tr("Not saved to a file yet") } else if self.dirty { tr("Unsaved changes") } else { tr("Saved.") }).size(12.0).color(theme::muted()));
                 ui.visuals_mut().widgets.inactive = frame;
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let b = egui::Button::new(RichText::new(tr("Export")).color(Color32::WHITE).strong()).fill(ACCENT);
+                    let b = egui::Button::new(RichText::new(tr("Export")).color(theme::on_accent()).strong()).fill(theme::accent());
                     if ui.add(b).clicked() {
                         self.open_export();
                     }
@@ -163,7 +178,7 @@ impl App {
                     self.go_to(self.page - 1);
                 }
                 let mut to = self.page;
-                egui::ComboBox::from_id_salt("pages").width(150.0).selected_text(format!("{} ({}/{n})", self.page().name, self.page + 1)).show_ui(ui, |ui| {
+                theme::combo("pages").width(74.0).selected_text(format!("{}/{n}", self.page + 1)).show_ui(ui, |ui| {
                     for (i, p) in self.project.pages.iter().enumerate() {
                         ui.selectable_value(&mut to, i, format!("{}. {}", i + 1, p.name));
                     }
@@ -173,6 +188,11 @@ impl App {
                 }
                 if ui.add_enabled(self.page + 1 < n, egui::Button::new("›")).on_hover_text(tr("Next page")).clicked() {
                     self.go_to(self.page + 1);
+                }
+                let on = self.page_open && self.object.is_none() && self.panels.is_empty() && !self.roomy;
+                let name: String = self.page().name.chars().take(24).collect();
+                if super::widgets::chip(ui, on, if name.trim().is_empty() { tr("Page settings").to_string() } else { name }).on_hover_text(tr("Page settings: format, colour, numbers")).clicked() {
+                    if on { self.page_open = false } else { self.show_page() }
                 }
                 if ui.button(tr("+ Page")).clicked() {
                     self.add_page();
@@ -198,7 +218,7 @@ impl App {
                 }
                 let (s, left, bad) = &self.status;
                 if *left > 0.0 {
-                    let t = RichText::new(s).color(if *bad { ACCENT } else { INK });
+                    let t = RichText::new(s).color(if *bad { theme::accent() } else { theme::ink() });
                     if let Some(p) = self.export.saved.clone().filter(|_| !*bad && s.starts_with(tr("Saved")))
                         && ui.button(tr("Show in folder")).clicked()
                     {
@@ -225,6 +245,14 @@ impl App {
         });
     }
 
+    /// Opens the settings of the page in the right panel.
+    pub fn show_page(&mut self) {
+        self.select_object(None);
+        self.panels.clear();
+        self.page_open = true;
+        self.roomy = false;
+    }
+
     fn set_language(&mut self, l: Lang) {
         i18n::set(l);
         // The pictures of ready pages and sound effects have words on them.
@@ -238,6 +266,8 @@ impl App {
         // A strip is usually saved as Webtoon files, a page in other ways.
         let web = self.page().kind == PageKind::Webtoon;
         self.export.go = false;
+        self.export.done = None;
+        self.export.look = self.page;
         if web != (self.export.format == 2) {
             self.export.format = if web { 2 } else { 3 };
         }
@@ -252,11 +282,11 @@ impl App {
         }
         use crate::starters::{STARTERS, Sort};
         let mut pick = None;
-        // It hangs from the top, so that switching the ready pages does not move it.
+        let (mut open, mut gone) = (None, None);
         let id = egui::Id::unique("start");
-        let modal = egui::Modal::new(id).area(egui::Modal::default_area(id).anchor(egui::Align2::CENTER_TOP, vec2(0.0, 40.0))).show(ctx, |ui| {
+        let modal = egui::Modal::new(id).show(ctx, |ui| {
             ui.set_width(816.0);
-            ui.heading(tr("How shall we start?"));
+            super::widgets::heading(ui, "How shall we start?");
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 for (i, n) in [tr("Empty A4 page"), tr("Empty Webtoon strip"), tr("Sample comic"), tr("Open a file…")].into_iter().enumerate() {
@@ -273,6 +303,26 @@ impl App {
                     }
                 }
             });
+            let recent = self.recent.get_or_insert_with(|| storage::read_recent().into_iter().filter(|p| p.is_file()).take(5).collect()).clone();
+            if !recent.is_empty() {
+                super::widgets::section(ui, "Recent projects");
+                ui.horizontal(|ui| {
+                    for f in &recent {
+                        let t = self.recent_thumb(ui.ctx(), f);
+                        let name = f.file_stem().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+                        let r = super::widgets::card(ui, vec2(150.0, 150.0), t.as_ref(), &name, false).on_hover_text(f.display().to_string()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                        if r.clicked() {
+                            open = Some(f.clone());
+                        }
+                        r.context_menu(|ui| {
+                            if ui.button(tr("Take off this list")).on_hover_text(tr("The file stays where it is")).clicked() {
+                                gone = Some(f.clone());
+                                ui.close();
+                            }
+                        });
+                    }
+                });
+            }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.label(tr("Or take a ready page:"));
@@ -282,7 +332,7 @@ impl App {
                     }
                 }
             });
-            let tall = (ctx.content_rect().height() - 226.0).max(200.0);
+            let tall = (ctx.content_rect().height() - if recent.is_empty() { 260.0 } else { 460.0 }).clamp(160.0, 620.0);
             egui::ScrollArea::vertical().min_scrolled_height(tall).max_height(tall).show(ui, |ui| egui::Grid::new("starters").spacing(vec2(10.0, 10.0)).show(ui, |ui| {
                 let sort = self.ready;
                 for (n, (i, s)) in STARTERS.iter().enumerate().filter(|(_, s)| s.sort() == sort).enumerate() {
@@ -296,6 +346,14 @@ impl App {
                 }
             }));
         });
+        if let Some(f) = gone {
+            let _ = storage::forget_recent(&f);
+            self.recent = None;
+        }
+        if let Some(f) = open {
+            self.start = false;
+            return self.leave(AfterSave::OpenPath(f));
+        }
         if modal.should_close() {
             pick = pick.or(Some(99));
         }
@@ -336,7 +394,7 @@ impl App {
     }
 
     /// A copy of the page in which the balloons wait for words.
-    fn worksheet(&mut self) {
+    pub(super) fn worksheet(&mut self) {
         self.duplicate_page();
         let p = self.page_mut();
         p.name = p.name.replace(tr("(copy)"), tr("(worksheet)"));
@@ -377,7 +435,7 @@ impl App {
         self.go_to(self.page + 1);
     }
 
-    fn add_spread(&mut self) {
+    pub(super) fn add_spread(&mut self) {
         let like = Some(self.page()).filter(|p| p.kind == PageKind::Print).cloned().unwrap_or_else(|| Page::print("", 210.0, 297.0));
         self.project.pages.insert(self.page + 1, crate::spread::blank(&like, tr("Spread")));
         self.go_to(self.page + 1);
@@ -446,7 +504,7 @@ impl App {
         }
     }
 
-    fn save_licenses(&mut self) {
+    pub(super) fn save_licenses(&mut self) {
         if let Some(p) = ask(|| rfd::FileDialog::new().set_file_name(tr("licences.txt")).save_file()) {
             match std::fs::write(&p, export::license_report(&self.project, &self.store)) {
                 Ok(()) => self.say(tf("Saved {}", &[&p.display()])),
@@ -458,6 +516,7 @@ impl App {
     pub fn dialogs(&mut self, ctx: &Context) {
         self.start_window(ctx);
         self.export_window(ctx);
+        self.palette_window(ctx);
         self.webtoon_window(ctx);
         self.phone_window(ctx);
         self.issues_window(ctx);
@@ -519,9 +578,11 @@ impl App {
             self.export.job = None;
             match r {
                 Ok((s, p)) => {
-                    self.export.open = false;
                     self.export.saved = Some(p);
                     let left = std::mem::take(&mut self.export.left);
+                    if self.export.open {
+                        self.export.done = Some(format!("{s}{left}"));
+                    }
                     self.say(s + &left);
                     // A confirmation with a button stays longer than an ordinary message.
                     self.status.1 = 30.0;
@@ -535,8 +596,50 @@ impl App {
         let mut look = false;
         let mut copy = false;
         let mut problem = None;
-        egui::Window::new(tr("Export")).open(&mut open).collapsible(false).resizable(false).default_width(400.0).anchor(Align2::CENTER_TOP, [0.0, 90.0]).show(ctx, |ui| {
+        if !open {
+            return;
+        }
+        let picture = self.export_picture(ctx);
+        let mut shut = false;
+        let modal = egui::Modal::new(egui::Id::unique("export")).show(ctx, |ui| {
+            ui.set_width(720.0);
+            ui.horizontal(|ui| {
+                super::widgets::heading(ui, "Export");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    shut = super::widgets::glyph_button(ui, Glyph::Close, tr("Close")).clicked();
+                });
+            });
+            ui.add_space(4.0);
+            ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(290.0);
+                self.export_look(ui, picture.as_ref());
+            });
+            ui.add_space(12.0);
+            ui.vertical(|ui| {
             ui.set_width(400.0);
+            ui.set_min_height(430.0);
+            if let Some(s) = self.export.done.clone() {
+                ui.add_space(120.0);
+                ui.vertical_centered(|ui| {
+                    let (r, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
+                    ui.painter().circle_filled(r.center(), 22.0, theme::accent());
+                    let c = r.center();
+                    ui.painter().add(egui::Shape::line(vec![c + vec2(-9.0, 0.0), c + vec2(-3.0, 7.0), c + vec2(10.0, -7.0)], egui::Stroke::new(3.5, theme::on_accent())));
+                    ui.add_space(8.0);
+                    ui.add(egui::Label::new(s).wrap());
+                    ui.add_space(8.0);
+                    if ui.add(super::widgets::main_button("Show in folder")).clicked()
+                        && let Some(p) = &self.export.saved
+                    {
+                        reveal(p);
+                    }
+                    if ui.button(tr("Export something else")).clicked() {
+                        self.export.done = None;
+                    }
+                });
+                return;
+            }
             let wide = self.project.pages.iter().any(|p| p.spread);
             let count = crate::spread::before(&self.project.pages, self.project.pages.len());
             let pixels = {
@@ -545,20 +648,24 @@ impl App {
             };
             let first = (self.page().w, self.page().h);
             let e = &mut self.export;
-            ui.horizontal(|ui| {
-                for (i, n) in [(3, tr("JPG image")), (0, tr("PDF for print")), (1, tr("PNG images")), (2, tr("Webtoon files"))] {
-                    if super::widgets::chip(ui, e.format == i, n).clicked() {
+            // Four purposes, each with the kind of file it makes.
+            egui::Grid::new("purposes").spacing(vec2(8.0, 8.0)).show(ui, |ui| {
+                for (n, (i, name, about)) in [(3, tr("To send"), tr("JPG image")), (0, tr("To print"), "PDF"), (1, tr("Pictures"), "PNG"), (2, "Webtoon", tr("files for the site"))].into_iter().enumerate() {
+                    if purpose(ui, name, about, e.format == i).clicked() {
                         e.format = i;
+                    }
+                    if n % 2 == 1 {
+                        ui.end_row();
                     }
                 }
             });
-            ui.separator();
+            ui.add_space(8.0);
             match e.format {
                 3 => {
                     ui.label(tf("A JPG ready to send or post: {} pixels, no bleed.", &[&pixels]));
                 }
                 2 => {
-                    egui::ComboBox::from_id_salt("platform").width(300.0).selected_text(tr(export::PLATFORMS[e.platform].0)).show_ui(ui, |ui| {
+                    theme::combo("platform").width(300.0).selected_text(tr(export::PLATFORMS[e.platform].0)).show_ui(ui, |ui| {
                         for (i, p) in export::PLATFORMS.iter().enumerate() {
                             ui.selectable_value(&mut e.platform, i, tr(p.0));
                         }
@@ -567,7 +674,7 @@ impl App {
                         super::widgets::choice(ui, &mut e.jpeg, true, "JPG");
                         super::widgets::choice(ui, &mut e.jpeg, false, "PNG");
                     });
-                    ui.label(RichText::new(tr("The strip is cut in the gaps between panels. A panel is cut only when it is taller than the limit.")).size(12.0).color(MUTED));
+                    ui.label(RichText::new(tr("The strip is cut in the gaps between panels. A panel is cut only when it is taller than the limit.")).size(12.0).color(theme::muted()));
                 }
                 f => {
                     if f == 0 {
@@ -588,11 +695,11 @@ impl App {
                             let papers = crate::booklet::papers(count);
                             ui.label(tf("A4 sheets: {papers}, comic pages: {count}{}.", &[&papers, &count, &(if blank > 0 { tf(", blank at the end: {blank}", &[&blank]) } else { String::new() })]));
                             for (i, s) in [tr("Print on both sides and flip along the short edge."), tr("Fold all the sheets together in half."), tr("Staple along the fold.")].into_iter().enumerate() {
-                                ui.label(RichText::new(format!("{}. {s}", i + 1)).size(12.0).color(MUTED));
+                                ui.label(RichText::new(format!("{}. {s}", i + 1)).size(12.0).color(theme::muted()));
                             }
                         }
                         if !e.cmyk {
-                            ui.checkbox(&mut e.gray, tr("Shades of grey")).on_hover_text(tr("Saves colour ink and shows how a photocopy will look"));
+                            super::widgets::tick(ui, &mut e.gray, tr("Shades of grey")).on_hover_text(tr("Saves colour ink and shows how a photocopy will look"));
                         }
                     }
                     let web = self.project.pages.iter().all(|p| (p.w - export::WEB_W).abs() < 0.01 && p.bleed == 0.0);
@@ -619,14 +726,14 @@ impl App {
                             }
                         });
                         if e.ink == export::Ink::Mono {
-                            ui.label(RichText::new(tr("No grey edges, for manga with screentones. Colour pictures will turn into blots.")).size(12.0).color(MUTED));
+                            ui.label(RichText::new(tr("No grey edges, for manga with screentones. Colour pictures will turn into blots.")).size(12.0).color(theme::muted()));
                         }
                     }
                     if (f == 1 && !web) || e.bleed || e.cmyk {
-                        ui.checkbox(&mut e.bleed, tr("Include bleed, the margin that gets trimmed")).on_hover_text(tr("Only a print shop needs it"));
+                        super::widgets::tick(ui, &mut e.bleed, tr("Include bleed, the margin that gets trimmed")).on_hover_text(tr("Only a print shop needs it"));
                     }
                     if wide && !e.booklet {
-                        ui.checkbox(&mut e.split, tr("Spreads as two pages")).on_hover_text(tr("Print shops want it this way. Untick it for reading on screen"));
+                        super::widgets::tick(ui, &mut e.split, tr("Spreads as two pages")).on_hover_text(tr("Print shops want it this way. Untick it for reading on screen"));
                     }
                     if f == 0 && (e.bleed || e.cmyk) {
                         ui.horizontal(|ui| {
@@ -641,8 +748,8 @@ impl App {
                         } else {
                             tr("Good for digital printing and reading on screen. Ask the print shop whether it accepts RGB.")
                         };
-                        ui.label(RichText::new(about).size(12.0).color(MUTED));
-                        ui.label(RichText::new(tr("Letters and outlines stay sharp at any zoom. The file carries the trim lines for the print shop (TrimBox, BleedBox).")).size(12.0).color(MUTED));
+                        ui.label(RichText::new(about).size(12.0).color(theme::muted()));
+                        ui.label(RichText::new(tr("Letters and outlines stay sharp at any zoom. The file carries the trim lines for the print shop (TrimBox, BleedBox).")).size(12.0).color(theme::muted()));
                     }
                 }
             }
@@ -652,7 +759,7 @@ impl App {
                     super::widgets::choice(ui, &mut e.all, false, tr("Current page only"));
                 });
                 if e.all && matches!(e.format, 1 | 3) && self.project.pages.len() > 1 {
-                    ui.label(RichText::new(tf("One file for each page: {}", &[&self.project.pages.len()])).size(12.0).color(MUTED));
+                    ui.label(RichText::new(tf("One file for each page: {}", &[&self.project.pages.len()])).size(12.0).color(theme::muted()));
                 }
             }
             ui.add_space(8.0);
@@ -671,7 +778,7 @@ impl App {
                 let ready = !(e.format == 0 && e.cmyk) || e.profiles.as_ref().is_some_and(|p| !p.is_empty());
                 if e.notes > 0 {
                     ui.horizontal(|ui| {
-                        ui.colored_label(ACCENT, tf("To fix before publishing: {}", &[&e.notes]));
+                        ui.colored_label(theme::accent_text(), tf("To fix before publishing: {}", &[&e.notes]));
                         look = ui.button(tr("Show")).clicked();
                     });
                 }
@@ -680,7 +787,10 @@ impl App {
                     copy = matches!(e.format, 1 | 3) && ui.button(tr("Copy picture")).on_hover_text("Ctrl+Shift+C").clicked();
                 });
             }
+            });
+            });
         });
+        open = !(shut || modal.should_close());
         self.export.open = open;
         if look {
             self.export.open = false;
@@ -699,6 +809,72 @@ impl App {
         if self.export.job.is_some() {
             ctx.request_repaint_after_secs(0.1);
         }
+    }
+
+    /// A small picture of the page that is going to be saved, in the chosen shades.
+    fn export_picture(&mut self, ctx: &Context) -> Option<egui::TextureHandle> {
+        let e = &self.export;
+        let i = if e.all { e.look.min(self.project.pages.len() - 1) } else { self.page };
+        let ink = match e.format {
+            1 => e.ink,
+            0 if e.gray && !e.cmyk => export::Ink::Gray,
+            _ => export::Ink::Color,
+        };
+        let page = crate::numbers::shown(&self.project, i);
+        if let Some((p, k, t)) = &e.picture
+            && *k == ink && *p == page
+        {
+            return Some(t.clone());
+        }
+        let r = page.trim();
+        let r = crate::model::Rect::new(r.x0, r.y0, r.x1, r.y1.min(r.x0 + r.w() * 2.0));
+        let pm = self.store.render(&page, r, 760.0 / r.w().max(r.h()), true).ok()?;
+        let mut data = pm.data().to_vec();
+        if ink != export::Ink::Color {
+            for c in data.as_chunks_mut::<4>().0 {
+                let g = ((c[0] as u32 * 299 + c[1] as u32 * 587 + c[2] as u32 * 114 + 500) / 1000) as u8;
+                let g = if ink == export::Ink::Gray { g } else if g >= 128 { 255 } else { 0 };
+                *c = [g, g, g, 255];
+            }
+        }
+        let img = egui::ColorImage::from_rgba_premultiplied([pm.width() as usize, pm.height() as usize], &data);
+        let t = ctx.load_texture("export", img, Default::default());
+        self.export.picture = Some((page, ink, t.clone()));
+        Some(t)
+    }
+
+    /// The left side of the window: the page, its size and arrows to the other pages.
+    fn export_look(&mut self, ui: &mut Ui, t: Option<&egui::TextureHandle>) {
+        let n = self.project.pages.len();
+        let i = if self.export.all { self.export.look.min(n - 1) } else { self.page };
+        let (r, _) = ui.allocate_exact_size(vec2(290.0, 390.0), Sense::hover());
+        ui.painter().rect_filled(r, 8, theme::desk());
+        if let Some(t) = t {
+            let s = t.resolution_vec2();
+            let k = ((r.width() - 24.0) / s.x).min((r.height() - 24.0) / s.y);
+            let at = egui::Rect::from_center_size(r.center(), s * k);
+            ui.painter().rect_filled(at.expand(1.0), 1, Color32::from_black_alpha(60));
+            ui.painter().image(t.id(), at, egui::Rect::from_min_max(egui::Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
+        }
+        let p = &self.project.pages[i];
+        let size = match self.export.format {
+            0 => format!("{} × {} mm", super::widgets::number(p.w as f64, 0..=1), super::widgets::number(p.h as f64, 0..=1)),
+            1 => { let k = self.export.dpi / 25.4; format!("{:.0} × {:.0} px", p.w * k, p.h * k) }
+            2 => { let w = export::PLATFORMS[self.export.platform].1 as f32; format!("{w:.0} px") }
+            _ => { let k = export::share_scale(p); format!("{:.0} × {:.0} px", p.w * k, p.h * k) }
+        };
+        ui.horizontal(|ui| {
+            if self.export.all && n > 1 {
+                if ui.add_enabled(i > 0, egui::Button::new("‹")).on_hover_text(tr("Previous page")).clicked() {
+                    self.export.look = i - 1;
+                }
+                ui.label(format!("{}/{n}", i + 1));
+                if ui.add_enabled(i + 1 < n, egui::Button::new("›")).on_hover_text(tr("Next page")).clicked() {
+                    self.export.look = i + 1;
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(size).size(12.0).color(theme::muted())));
+        });
     }
 
     /// Saves the pages; `again` means the same place as before, without a question.
@@ -831,7 +1007,7 @@ impl App {
                     go = Some(false);
                 }
             });
-            ui.label(RichText::new(tr("The strip becomes a new page. The originals stay unchanged.")).size(12.0).color(MUTED));
+            ui.label(RichText::new(tr("The strip becomes a new page. The originals stay unchanged.")).size(12.0).color(theme::muted()));
         });
         self.show_webtoon = open;
         if let Some(all) = go {
@@ -855,19 +1031,19 @@ impl App {
         egui::Window::new(tr("Phone preview")).open(&mut open).collapsible(false).resizable(false).pivot(Align2::RIGHT_TOP).default_pos(pos2(ctx.content_rect().right() - 4.0, 50.0)).show(ctx, |ui| {
             let dev = PHONES[self.phone.device];
             ui.horizontal(|ui| {
-                egui::ComboBox::from_id_salt("phone").width(160.0).selected_text(tr(dev.0)).show_ui(ui, |ui| {
+                theme::combo("phone").width(160.0).selected_text(tr(dev.0)).show_ui(ui, |ui| {
                     for (i, p) in PHONES.iter().enumerate() {
                         ui.selectable_value(&mut self.phone.device, i, tr(p.0));
                     }
                 });
-                ui.checkbox(&mut self.phone.real_size, tr("Real size"));
+                super::widgets::tick(ui, &mut self.phone.real_size, tr("Real size"));
             });
             // Screen points per millimetre of the phone.
             let real = self.phone.ppi / 25.4 / ppp;
             let room = ctx.content_rect().height() - 210.0;
             let k = if self.phone.real_size { real } else { (room / dev.2).min(4.2) };
             if self.phone.real_size {
-                ui.checkbox(&mut self.phone.calibrate, tr("Calibrate the monitor"));
+                super::widgets::tick(ui, &mut self.phone.calibrate, tr("Calibrate the monitor"));
                 if self.phone.calibrate {
                     ui.label(RichText::new(tr("Hold a bank card to the screen and match the width of the bar.")).size(12.0));
                     ui.add(egui::Slider::new(&mut self.phone.ppi, 60.0..=400.0).show_value(false));
@@ -913,7 +1089,7 @@ impl App {
                 let h = (seen / page.h * screen.y).max(24.0);
                 let y = s.min.y + (screen.y - h) * top / max;
                 p.rect_filled(egui::Rect::from_min_size(pos2(s.max.x - 5.0, y), vec2(3.0, h)), 2, Color32::from_black_alpha(110));
-                ui.label(RichText::new(tr("Scroll with the wheel or drag with the cursor.")).size(12.0).color(MUTED));
+                ui.label(RichText::new(tr("Scroll with the wheel or drag with the cursor.")).size(12.0).color(theme::muted()));
             }
         });
         self.phone.open = open;
@@ -1012,7 +1188,7 @@ impl App {
             w = w.current_pos(pos2(if left { l } else { r }.clamp(v.rect.min.x - 200.0, v.rect.max.x + 100.0), y.clamp(v.rect.min.y + 6.0, (v.rect.max.y - 560.0).max(v.rect.min.y + 6.0))));
         }
         w.show(ctx, |ui| {
-            ui.label(RichText::new(tr("Arrows change the face, with Shift the pose. Enter closes.")).size(12.0).color(MUTED));
+            ui.label(RichText::new(tr("Arrows change the face, with Shift the pose. Enter closes.")).size(12.0).color(theme::muted()));
             let key = egui::Id::unique("look-tab");
             let mut face = ui.data(|d| d.get_temp(key)).unwrap_or(true);
             super::widgets::chips(ui, &[(true, tr("Face")), (false, tr("Pose"))], &mut face);
@@ -1048,6 +1224,7 @@ impl App {
                     (tr("Shift + click or a rectangle"), tr("select several objects")),
                     ("Ctrl+A, Ctrl+G", tr("select all, group or ungroup")),
                     ("F", tr("whole page in the window")),
+                    ("Ctrl + K", tr("find any command")),
                     ("P", tr("hide and show the side panels")),
                     (tr("Ctrl + plus, minus, 0"), tr("zoom the page, whole page")),
                     ("Ctrl + N, Ctrl + F", tr("new project, search")),
@@ -1057,6 +1234,8 @@ impl App {
                     (tr("Esc while dragging"), tr("the thing goes back to its place")),
                     ("N", tr("knife for cutting panels")),
                     (tr("Panels, Points"), tr("bend an edge; the plus splits it in half")),
+                    (tr("Double-click an edge"), tr("add a corner; right-click removes it")),
+                    (tr("Shift while dragging an edge"), tr("the neighbours stay in place")),
                     (tr("Alt on a blue dot"), tr("bends only one side of the point")),
                     ("Tab, Shift + Tab", tr("next or previous object, while writing the next text")),
                     ("Enter", tr("write in a balloon, choose the face of a character")),
@@ -1091,15 +1270,30 @@ impl App {
                 }
             });
             ui.add_space(6.0);
-            ui.label(RichText::new(format!("Kadrino {}, © 2026 szegi. {}", env!("CARGO_PKG_VERSION"), tr("Code: Apache License 2.0"))).font(FontId::proportional(12.0)).color(MUTED));
-            ui.label(RichText::new(tr("Built-in pictures: all rights reserved. You may publish and sell the comics you make with them.")).size(12.0).color(MUTED));
-            ui.label(RichText::new(tr("Window letters: Inter, SIL Open Font License 1.1. The fonts for comics and the one-colour emoji are under the same licence.")).size(12.0).color(MUTED));
+            ui.label(RichText::new(format!("Kadrino {}, © 2026 szegi. {}", env!("CARGO_PKG_VERSION"), tr("Code: Apache License 2.0"))).font(FontId::proportional(12.0)).color(theme::muted()));
+            ui.label(RichText::new(tr("Built-in pictures: all rights reserved. You may publish and sell the comics you make with them.")).size(12.0).color(theme::muted()));
+            ui.label(RichText::new(tr("Window letters: Inter, SIL Open Font License 1.1. The fonts for comics and the one-colour emoji are under the same licence.")).size(12.0).color(theme::muted()));
             if ui.button(tr("Save the full licence texts…")).clicked() {
                 self.save_own_licences();
             }
         });
         self.show_help = open;
     }
+}
+
+/// A big button for a purpose of the export.
+fn purpose(ui: &mut Ui, name: &str, about: &str, on: bool) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(vec2(196.0, 52.0), Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, format!("{name}, {about}")));
+    let p = ui.painter();
+    p.rect_filled(r, 8, if on { theme::accent_soft() } else if resp.hovered() { theme::hover() } else { theme::card() });
+    if on || resp.has_focus() {
+        p.rect_stroke(r, 8, egui::Stroke::new(2.0, if resp.has_focus() { theme::focus() } else { theme::accent() }), egui::StrokeKind::Inside);
+    }
+    p.text(pos2(r.min.x + 14.0, r.min.y + 18.0), Align2::LEFT_CENTER, name, FontId::proportional(14.0), if on { theme::accent_text() } else { theme::ink() });
+    p.text(pos2(r.min.x + 14.0, r.min.y + 36.0), Align2::LEFT_CENTER, about, FontId::proportional(12.0), theme::muted());
+    resp
 }
 
 fn numbered_has(p: &Project, kind: PageKind) -> bool {
@@ -1113,7 +1307,7 @@ fn press_choice(ui: &mut egui::Ui, e: &mut ExportState, problem: &mut Option<Str
     if list.is_empty() {
         ui.label(tr("No CMYK profile found on this computer. Get one from your print shop and choose the .icc file."));
     } else {
-        egui::ComboBox::from_id_salt("profile").width(300.0).selected_text(&list[e.profile].0).show_ui(ui, |ui| {
+        theme::combo("profile").width(300.0).selected_text(&list[e.profile].0).show_ui(ui, |ui| {
             for (i, p) in list.iter().enumerate() {
                 ui.selectable_value(&mut e.profile, i, &p.0);
             }

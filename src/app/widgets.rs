@@ -69,14 +69,21 @@ pub fn card(ui: &mut Ui, size: Vec2, tex: Option<&TextureHandle>, label: &str, o
     let (r, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
     let hover = resp.hovered() || resp.dragged();
     let p = ui.painter();
-    p.rect_filled(r, 8, CARD);
-    let edge = if on { Stroke::new(2.0, ACCENT) } else if hover { Stroke::new(1.5, MUTED) } else { Stroke::new(1.0, super::LINE) };
-    p.rect_stroke(r, 8, edge, StrokeKind::Inside);
-    if resp.has_focus() {
-        p.rect_stroke(r.expand(1.0), 9, Stroke::new(2.0, INK), StrokeKind::Outside);
+    let text_h = if label.is_empty() { 0.0 } else { 24.0 };
+    let tile = egui::Rect::from_min_max(r.min, r.max - vec2(0.0, text_h));
+    let up = ui.ctx().animate_bool_with_time(resp.id.with("up"), hover, motion(ui.ctx(), 0.12));
+    if up > 0.0 {
+        p.add(egui::Shadow { offset: [0, 3], blur: 10, spread: 0, color: Color32::from_black_alpha((up * 60.0) as u8) }.as_shape(tile, 8));
     }
-    let text_h = if label.is_empty() { 0.0 } else { 20.0 };
-    let area = egui::Rect::from_min_max(r.min + vec2(6.0, 6.0), r.max - vec2(6.0, 4.0 + text_h));
+    p.rect_filled(tile, 8, PAPER);
+    if on {
+        p.rect_stroke(tile, 8, Stroke::new(2.0, theme::accent()), StrokeKind::Inside);
+    }
+    if resp.has_focus() {
+        p.rect_stroke(tile, 8, Stroke::new(2.0, theme::focus()), StrokeKind::Outside);
+    }
+    let area = tile.shrink(6.0);
+    let area = egui::Rect::from_center_size(area.center(), area.size() * (1.0 + up * 0.02));
     match tex {
         Some(t) => {
             let s = t.resolution_vec2();
@@ -85,7 +92,7 @@ pub fn card(ui: &mut Ui, size: Vec2, tex: Option<&TextureHandle>, label: &str, o
             p.image(t.id(), egui::Rect::from_center_size(area.center(), s * k), uv, Color32::WHITE);
         }
         None => {
-            p.text(area.center(), egui::Align2::CENTER_CENTER, "…", egui::FontId::proportional(16.0), MUTED);
+            p.text(area.center(), egui::Align2::CENTER_CENTER, "…", egui::FontId::proportional(16.0), INK);
         }
     }
     if !label.is_empty() {
@@ -94,17 +101,58 @@ pub fn card(ui: &mut Ui, size: Vec2, tex: Option<&TextureHandle>, label: &str, o
     resp.on_hover_cursor(egui::CursorIcon::Grab)
 }
 
+/// A grey card in the place of a picture that is still on its way.
+pub fn ghost(ui: &mut Ui, size: Vec2) {
+    let (r, resp) = ui.allocate_exact_size(size, Sense::hover());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, tr("Loading…")));
+    let still = motion(ui.ctx(), 1.0) == 0.0;
+    let wave = if still { 0.0 } else { (ui.input(|i| i.time) * 3.0 - r.min.x as f64 * 0.01).sin() as f32 * 0.5 + 0.5 };
+    let col = theme::card().lerp_to_gamma(theme::hover(), wave);
+    ui.painter().rect_filled(egui::Rect::from_min_max(r.min, r.max - vec2(0.0, 44.0)), 8, col);
+    for (y, w) in [(36.0, 0.7), (16.0, 0.45)] {
+        ui.painter().rect_filled(egui::Rect::from_min_size(pos2(r.min.x, r.max.y - y), vec2(r.width() * w, 8.0)), 4, col);
+    }
+    if !still {
+        ui.ctx().request_repaint_after_secs(0.05);
+    }
+}
+
 pub fn elided(ui: &Ui, at: Pos2, label: &str, width: f32) {
+    elided_in(ui, at, label, width, 12.0, theme::ink());
+}
+
+pub fn elided_in(ui: &Ui, at: Pos2, label: &str, width: f32, size: f32, col: Color32) {
     let label = tr(label);
     // A name that is too long first shrinks and wraps to a second line, and only then gets an ellipsis.
-    let mut g = ui.painter().layout_no_wrap(label.into(), egui::FontId::proportional(12.0), INK);
+    let mut g = ui.painter().layout_no_wrap(label.into(), egui::FontId::proportional(size), col);
     if g.size().x > width {
-        let mut job = egui::text::LayoutJob::single_section(label.into(), egui::TextFormat { line_height: Some(11.5), ..egui::TextFormat::simple(egui::FontId::proportional(10.5), INK) });
+        let mut job = egui::text::LayoutJob::single_section(label.into(), egui::TextFormat { line_height: Some(11.5), ..egui::TextFormat::simple(egui::FontId::proportional(10.5), col) });
         job.wrap = egui::text::TextWrapping { max_width: width, max_rows: 2, ..Default::default() };
         job.halign = egui::Align::Center;
         g = ui.painter().layout_job(job);
     }
-    ui.painter().galley(at - g.rect.center().to_vec2(), g, INK);
+    ui.painter().galley(at - g.rect.center().to_vec2(), g, col);
+}
+
+/// Seconds of a movement, or nothing when the system asks for less of it.
+pub fn motion(ctx: &egui::Context, time: f32) -> f32 {
+    if ctx.style_of(ctx.theme()).animation_time == 0.0 { 0.0 } else { time }
+}
+
+/// A tick box: an outline when empty, filled with the accent when ticked.
+pub fn tick(ui: &mut Ui, v: &mut bool, text: impl Into<egui::WidgetText>) -> Response {
+    let on = *v;
+    ui.scope(|ui| {
+        let w = &mut ui.visuals_mut().widgets;
+        for (s, edge) in [(&mut w.inactive, theme::edge()), (&mut w.hovered, theme::ink()), (&mut w.active, theme::focus())] {
+            let (fill, line) = if on { (theme::accent(), theme::accent()) } else { (theme::panel(), edge) };
+            (s.bg_fill, s.bg_stroke, s.fg_stroke) = (fill, Stroke::new(1.5, line), Stroke::new(2.0, theme::on_accent()));
+        }
+        w.active.bg_stroke = Stroke::new(2.0, theme::focus());
+        let text: egui::WidgetText = text.into();
+        ui.checkbox(v, text)
+    })
+    .inner
 }
 
 /// A colour field with a few quick samples.
@@ -113,7 +161,7 @@ pub fn elided(ui: &Ui, at: Pos2, label: &str, width: f32) {
 /// A place for the small picture of an object in a list.
 pub fn small_picture(ui: &mut Ui, t: Option<&egui::TextureHandle>) {
     let (r, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
-    ui.painter().rect_filled(r, 4, CARD);
+    ui.painter().rect_filled(r, 4, PAPER);
     if let Some(t) = t {
         let s = t.resolution_vec2();
         let fit = egui::Rect::from_center_size(r.center(), s * (24.0 / s.x.max(s.y).max(1.0)));
@@ -151,7 +199,7 @@ pub fn palette(ui: &mut Ui, c: &mut Rgb) -> bool {
     let mut ch = false;
     let button = |ui: &mut Ui, c: Rgb, size: Vec2, on: bool| {
         let (r, resp) = ui.allocate_exact_size(size, Sense::click());
-        let line = if on || resp.hovered() { Stroke::new(2.0, ACCENT) } else { Stroke::new(1.0, Color32::from_gray(150)) };
+        let line = if on || resp.hovered() { Stroke::new(2.0, theme::accent()) } else { Stroke::new(1.0, Color32::from_gray(150)) };
         ui.painter().rect(r.shrink(1.0), 4, of(c), line, StrokeKind::Inside);
         resp
     };
@@ -174,7 +222,7 @@ pub fn palette(ui: &mut Ui, c: &mut Rgb) -> bool {
         for (name, key) in [("In this comic", egui::Id::unique("comic-colours")), ("Recently used", recent)] {
             let list: Vec<Rgb> = ui.data(|d| d.get_temp(key)).unwrap_or_default();
             if !list.is_empty() {
-                ui.label(egui::RichText::new(tr(name)).size(12.0).color(MUTED));
+                ui.label(egui::RichText::new(tr(name)).size(12.0).color(theme::muted()));
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     for one in list {
@@ -187,7 +235,7 @@ pub fn palette(ui: &mut Ui, c: &mut Rgb) -> bool {
                 });
             }
         }
-        ui.label(egui::RichText::new(tr("Ready colours")).size(12.0).color(MUTED));
+        ui.label(egui::RichText::new(tr("Ready colours")).size(12.0).color(theme::muted()));
         let hues: [Rgb; 8] = [[226, 50, 40], [245, 130, 30], [255, 205, 40], [70, 175, 75], [40, 175, 190], [40, 105, 215], [130, 75, 200], [235, 90, 150]];
         let greys: [Rgb; 8] = [[0, 0, 0], [70, 70, 74], [140, 140, 146], [205, 205, 210], [255, 255, 255], [120, 74, 40], [200, 145, 95], [250, 215, 180]];
         let mix = |c: Rgb, to: f32, k: f32| c.map(|v| (v as f32 + (to - v as f32) * k).round() as u8);
@@ -243,38 +291,105 @@ pub fn color(ui: &mut Ui, label: &str, c: &mut Rgb) -> bool {
     ch
 }
 
+/// Which descriptions are known, unfolded by hand and on the screen, with the time.
+#[derive(Clone)]
+struct Hints {
+    seen: std::collections::HashSet<String>,
+    open: std::collections::HashSet<String>,
+    last: std::collections::HashMap<String, f64>,
+}
+
+impl Hints {
+    fn with<R>(ui: &Ui, f: impl FnOnce(&mut Hints) -> R) -> R {
+        ui.data_mut(|d| f(d.get_temp_mut_or_insert_with(egui::Id::unique("hints"), || Hints { seen: storage::read_hints(), open: Default::default(), last: Default::default() })))
+    }
+}
+
+/// Whether a description shows now. By itself it does so only the first time.
+fn hint_shown(ui: &Ui, key: &str) -> bool {
+    let now = ui.input(|i| i.time);
+    Hints::with(ui, |h| {
+        if h.open.contains(key) || h.seen.contains(key) {
+            return h.open.contains(key);
+        }
+        match h.last.insert(key.into(), now) {
+            None => storage::note_hint(key),
+            Some(t) if now - t > 1.0 => {
+                h.seen.insert(key.into());
+                return false;
+            }
+            _ => {}
+        }
+        true
+    })
+}
+
+/// True only the first time ever this is asked about.
+pub fn first_time(ui: &Ui, key: &str) -> bool {
+    let new = Hints::with(ui, |h| h.seen.insert(key.into()));
+    if new {
+        storage::note_hint(key);
+    }
+    new
+}
+
+/// The name of a tab or a window and its description, folded under "?" after the first time.
 pub fn title(ui: &mut Ui, text: &str, hint: &str) {
-    ui.add_space(2.0);
-    bold(ui, tr(text), 18.0);
-    if !hint.is_empty() {
-        ui.label(egui::RichText::new(tr(hint)).size(12.5).color(MUTED));
+    if !ui.layout().is_horizontal() {
+        ui.add_space(8.0);
+    }
+    let mut shown = false;
+    ui.horizontal(|ui| {
+        bold(ui, tr(text), 18.0, theme::ink());
+        if hint.is_empty() {
+            return;
+        }
+        shown = hint_shown(ui, text);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(4.0);
+            if glyph_button(ui, Glyph::Help, tr("What is this tab for?")).clicked() {
+                shown = !shown;
+                Hints::with(ui, |h| {
+                    h.seen.insert(text.into());
+                    if shown { h.open.insert(text.into()) } else { h.open.remove(text) }
+                });
+            }
+        });
+    });
+    if shown {
+        ui.label(egui::RichText::new(tr(hint)).size(12.5).color(theme::muted()));
     }
     ui.add_space(4.0);
 }
 
+/// The name of a big window.
+pub fn heading(ui: &mut Ui, text: &str) {
+    bold(ui, tr(text), 22.0, theme::ink());
+}
+
 pub fn section(ui: &mut Ui, text: &str) {
-    ui.add_space(8.0);
-    bold(ui, tr(text), 14.0);
+    ui.add_space(16.0);
+    bold(ui, tr(text), 13.0, theme::muted());
 }
 
 /// A part of a panel that folds away. The choice stays until the program closes.
 pub fn fold<R>(ui: &mut Ui, text: &str, open: bool, add: impl FnOnce(&mut Ui) -> R) {
-    ui.add_space(6.0);
+    ui.add_space(12.0);
     let real = ui.data(|d| d.get_temp::<bool>(egui::Id::unique("real-bold")).unwrap_or(false));
     let family = if real { egui::FontFamily::Name("bold".into()) } else { egui::FontFamily::Proportional };
-    let head = egui::RichText::new(tr(text)).font(egui::FontId::new(14.0, family)).color(super::INK);
+    let head = egui::RichText::new(tr(text)).font(egui::FontId::new(13.0, family)).color(theme::muted());
     egui::CollapsingHeader::new(head).id_salt((text, open)).default_open(open).show_unindented(ui, add);
 }
 
 /// Bold letters. Where the window has no bold face, the letters are drawn a second time beside.
-fn bold(ui: &mut Ui, text: &str, size: f32) {
+fn bold(ui: &mut Ui, text: &str, size: f32, col: Color32) {
     if ui.data(|d| d.get_temp::<bool>(egui::Id::unique("real-bold")).unwrap_or(false)) {
-        ui.label(egui::RichText::new(text).font(egui::FontId::new(size, egui::FontFamily::Name("bold".into()))).color(super::INK));
+        ui.label(egui::RichText::new(text).font(egui::FontId::new(size, egui::FontFamily::Name("bold".into()))).color(col));
         return;
     }
-    let r = ui.label(egui::RichText::new(text).size(size).color(super::INK));
-    let g = ui.painter().layout(text.into(), egui::FontId::proportional(size), super::INK, r.rect.width() + 1.0);
-    ui.painter().galley(r.rect.min + egui::vec2(size * 0.035, 0.0), g, super::INK);
+    let r = ui.label(egui::RichText::new(text).size(size).color(col));
+    let g = ui.painter().layout(text.into(), egui::FontId::proportional(size), col, r.rect.width() + 1.0);
+    ui.painter().galley(r.rect.min + egui::vec2(size * 0.035, 0.0), g, col);
 }
 
 /// A menu item. The key is written after three spaces and stands at the right edge.
@@ -305,11 +420,7 @@ pub fn field(ui: &mut Ui, label: &str) {
 
 /// A toggle with a visible background also when it is not selected.
 pub fn chip(ui: &mut Ui, on: bool, text: impl Into<egui::WidgetText>) -> Response {
-    let mut b = egui::Button::selectable(on, text.into()).frame_when_inactive(true);
-    if on {
-        b = b.stroke(Stroke::new(1.5, ACCENT));
-    }
-    ui.add(b)
+    ui.add(theme::chip(on, text.into()))
 }
 
 /// A `chip` that writes the chosen value at once.
@@ -353,7 +464,7 @@ pub fn word_font(ui: &mut Ui, id: egui::Id, text: &mut String) -> bool {
     // The list stays open, so that the size can be changed a few times in a row.
     let stay = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
     let pop = egui::containers::menu::MenuButton::new(tr("Font of the word")).config(stay).ui(ui, |ui| {
-        ui.label(egui::RichText::new(tr("For the selected words, or the word at the cursor")).size(12.0).color(MUTED));
+        ui.label(egui::RichText::new(tr("For the selected words, or the word at the cursor")).size(12.0).color(theme::muted()));
         ui.horizontal(|ui| {
             for (name, k) in [("A−", 1.0 / 1.2), ("A+", 1.2)] {
                 if ui.add_sized([38.0, 26.0], egui::Button::new(egui::RichText::new(name).strong())).on_hover_text(tr("Smaller or larger letters")).clicked() {
@@ -401,13 +512,13 @@ pub fn word_tools(ui: &mut Ui, id: egui::Id, t: &mut crate::model::TextStyle) ->
 /// Switching on and adjusting the hand-drawn look; `panel` adds the choice between the border and everything.
 pub fn sketch_box(ui: &mut Ui, s: &mut Option<crate::model::Sketch>, panel: bool) {
     let mut on = s.is_some();
-    ui.checkbox(&mut on, tr("Drawn by hand")).on_hover_text(tr("As if sketched with a pencil and marker. Photos stay as they are"));
+    tick(ui, &mut on, tr("Drawn by hand")).on_hover_text(tr("As if sketched with a pencil and marker. Photos stay as they are"));
     if on != s.is_some() {
         *s = on.then(|| crate::model::Sketch { seed: crate::model::new_id() as u32 % 10_000, ..Default::default() });
     }
     let Some(k) = s else { return };
     if panel {
-        ui.checkbox(&mut k.inside, tr("Also what is inside the panel"));
+        tick(ui, &mut k.inside, tr("Also what is inside the panel"));
     }
     slider(ui, "trembling", &mut k.rough, 0.2..=2.0, "");
     pick(ui, "sketch-fill", tr("Colours"), &crate::model::Hatch::ALL, &mut k.fill);
@@ -421,7 +532,7 @@ pub fn sketch_box(ui: &mut Ui, s: &mut Option<crate::model::Sketch>, panel: bool
 
 /// The most important button of a window.
 pub fn main_button(text: &str) -> egui::Button<'static> {
-    egui::Button::new(egui::RichText::new(tr(text)).color(Color32::WHITE).strong()).fill(ACCENT).min_size(vec2(0.0, 30.0))
+    egui::Button::new(egui::RichText::new(tr(text)).color(theme::on_accent()).strong()).fill(theme::accent()).min_size(vec2(0.0, 32.0))
 }
 
 /// A row of toggled labels; returns true when the choice changed.
@@ -439,13 +550,42 @@ pub fn chips<T: PartialEq + Copy>(ui: &mut Ui, all: &[(T, &str)], cur: &mut T) -
     ch
 }
 
+/// Whether a name on a list holds the searched letters.
+pub fn found(name: &str, find: &str) -> bool {
+    find.is_empty() || crate::i18n::plain(name).contains(&crate::i18n::plain(find.trim()))
+}
+
+/// An open list with a search field above it when it is long. A chosen row calls `ui.close()`.
+pub fn combo_list(ui: &mut Ui, list: egui::ComboBox<'_>, n: usize, rows: impl FnOnce(&mut Ui, &str)) {
+    list.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show_ui(ui, |ui| {
+        let key = ui.scope_id().with("find");
+        let mut find: String = ui.data(|d| d.get_temp(key)).unwrap_or_default();
+        if n >= 10 {
+            let fresh = !ui.ctx().memory(|m| m.focused().is_some_and(|f| f == key));
+            let e = ui.add(egui::TextEdit::singleline(&mut find).id(key).hint_text(tr("Find")).desired_width(f32::INFINITY));
+            if fresh && find.is_empty() {
+                e.request_focus();
+            }
+        }
+        rows(ui, &find);
+        if ui.should_close() || ui.input(|i| i.pointer.any_pressed()) && !ui.ui_contains_pointer() {
+            find.clear();
+        }
+        ui.data_mut(|d| d.insert_temp(key, find));
+    });
+}
+
 pub fn pick<T: PartialEq + Copy>(ui: &mut Ui, id: &str, label: &str, all: &[(T, &str)], cur: &mut T) -> bool {
     let mut ch = false;
     ui.horizontal(|ui| {
         field(ui, label);
-        egui::ComboBox::from_id_salt(id).width(150.0).height(340.0).selected_text(all.iter().find(|a| a.0 == *cur).map_or("?", |a| tr(a.1))).show_ui(ui, |ui| {
-            for (v, n) in all {
-                ch |= ui.selectable_value(cur, *v, tr(n)).changed();
+        let now = all.iter().find(|a| a.0 == *cur).map_or("?", |a| tr(a.1));
+        combo_list(ui, theme::combo(id).width(150.0).height(340.0).selected_text(now), all.len(), |ui, find| {
+            for (v, n) in all.iter().filter(|a| found(tr(a.1), find)) {
+                if ui.selectable_value(cur, *v, tr(n)).clicked() {
+                    ch = true;
+                    ui.close();
+                }
             }
         });
     });
@@ -460,12 +600,21 @@ pub fn slider(ui: &mut Ui, label: &str, v: &mut f32, range: std::ops::RangeInclu
         let mut x = *v;
         ui.scope(|ui| {
             ui.spacing_mut().slider_width = wide;
-            ui.visuals_mut().selection.bg_fill = ACCENT;
+            ui.spacing_mut().interact_size.y = 20.0;
+            ui.visuals_mut().selection.bg_fill = theme::ink();
             let w = &mut ui.visuals_mut().widgets;
-            for (s, edge) in [(&mut w.inactive, super::EDGE), (&mut w.hovered, MUTED), (&mut w.active, ACCENT)] {
-                s.fg_stroke = Stroke::new(1.5, edge);
+            for (s, edge) in [(&mut w.inactive, theme::ink()), (&mut w.hovered, theme::accent()), (&mut w.active, theme::accent())] {
+                (s.fg_stroke, s.bg_stroke) = (Stroke::new(2.0, edge), Stroke::NONE);
             }
-            ui.add(egui::Slider::new(&mut x, range.clone()).show_value(false).trailing_fill(true).clamping(egui::SliderClamping::Edits));
+            let r = ui.add(egui::Slider::new(&mut x, range.clone()).show_value(false).trailing_fill(true).clamping(egui::SliderClamping::Edits));
+            // The value from when the thing was selected waits for a double click.
+            let what: Option<u64> = ui.data(|d| d.get_temp(egui::Id::unique("subject")));
+            let key = r.id.with(("first", what));
+            let first = ui.data_mut(|d| *d.get_temp_mut_or_insert_with(key, || *v));
+            if r.double_clicked() {
+                x = first;
+            }
+            r.on_hover_text(tr("Double-click brings the value back"));
         });
         let span = (range.end() - range.start()).abs();
         ui.add_sized(vec2(66.0, ui.spacing().interact_size.y), egui::DragValue::new(&mut x).range(range).clamp_existing_to_range(false).speed(span / 200.0).suffix(unit).max_decimals(2).custom_formatter(number));
@@ -482,13 +631,18 @@ pub fn font_pick(ui: &mut Ui, cur: &mut String) -> bool {
     let mut ch = false;
     ui.horizontal(|ui| {
         field(ui, "Font");
-        egui::ComboBox::from_id_salt("font").width(170.0).height(360.0).selected_text(cur.as_str()).show_ui(ui, |ui| {
-            for f in crate::text::font_names() {
+        let all = crate::text::font_names();
+        let now = cur.clone();
+        combo_list(ui, theme::combo("font").width(170.0).height(360.0).selected_text(now), all.len(), |ui, find| {
+            for f in all.into_iter().filter(|f| found(f, find)) {
                 // Each typeface shows itself, as long as the window has it.
                 let own = egui::FontFamily::Name(f.as_str().into());
                 let known = ui.data(|d| d.get_temp::<bool>(egui::Id::unique("real-bold")).unwrap_or(false)) && crate::text::BUNDLED.iter().any(|(n, _)| *n == f);
                 let label = egui::RichText::new(&f).size(16.0);
-                ch |= ui.selectable_value(cur, f.clone(), if known { label.family(own) } else { label }).changed();
+                if ui.selectable_value(cur, f.clone(), if known { label.family(own) } else { label }).clicked() {
+                    ch = true;
+                    ui.close();
+                }
             }
         });
     });
@@ -505,21 +659,73 @@ pub enum Glyph {
     Down,
     Undo,
     Redo,
+    Help,
+    Close,
+    Layout,
+    Points,
+    Knife,
+    Add,
+    Around,
+    Apart,
+}
+
+/// Signs of the tools for panels.
+pub fn mode_icon(p: &egui::Painter, c: Pos2, g: Glyph, col: Color32) {
+    let s = Stroke::new(1.7, col);
+    let at = |x: f32, y: f32| c + vec2(x, y);
+    let line = |v: &[(f32, f32)]| {
+        p.add(egui::Shape::line(v.iter().map(|q| at(q.0, q.1)).collect(), s));
+    };
+    let rect = |x0: f32, y0: f32, x1: f32, y1: f32| {
+        p.rect_stroke(egui::Rect::from_min_max(at(x0, y0), at(x1, y1)), 1, s, StrokeKind::Middle);
+    };
+    match g {
+        Glyph::Layout => {
+            rect(-9.0, -9.0, 9.0, -1.5);
+            rect(-9.0, 1.5, -1.0, 9.0);
+            rect(2.0, 1.5, 9.0, 9.0);
+        }
+        Glyph::Points => {
+            line(&[(-8.0, 7.0), (-6.5, 0.0), (-2.0, -5.0), (4.0, -7.0), (8.0, -7.0)]);
+            for q in [(-8.0, 7.0), (8.0, -7.0)] {
+                p.circle_filled(at(q.0, q.1), 3.0, col);
+            }
+        }
+        Glyph::Knife => {
+            line(&[(-9.0, 9.0), (-1.0, 1.0)]);
+            line(&[(-1.0, 1.0), (7.0, -9.0), (9.0, -7.0), (2.0, 4.0), (-1.0, 1.0)]);
+        }
+        Glyph::Add => {
+            rect(-9.0, -9.0, 9.0, 9.0);
+            line(&[(-4.0, 0.0), (4.0, 0.0)]);
+            line(&[(0.0, -4.0), (0.0, 4.0)]);
+        }
+        _ => {
+            rect(-3.0, -9.0, 3.0, 9.0);
+            line(&[(-5.5, 0.0), (-10.0, 0.0)]);
+            line(&[(-8.0, -2.5), (-10.5, 0.0), (-8.0, 2.5)]);
+            line(&[(5.5, 0.0), (10.0, 0.0)]);
+            line(&[(8.0, -2.5), (10.5, 0.0), (8.0, 2.5)]);
+            if g == Glyph::Apart {
+                line(&[(-9.0, 9.0), (9.0, -9.0)]);
+            }
+        }
+    }
 }
 
 /// A small button with a drawn sign; the window font has no such symbols.
 pub fn glyph_button(ui: &mut Ui, g: Glyph, hint: &str) -> Response {
-    let (r, resp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
+    let (r, resp) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hint);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, hint));
     let p = ui.painter();
     if resp.hovered() {
-        p.rect_filled(r, 5, CARD);
+        p.rect_filled(r, 8, theme::hover());
     }
     if resp.has_focus() {
-        p.rect_stroke(r, 5, Stroke::new(2.0, ACCENT), StrokeKind::Inside);
+        p.rect_stroke(r, 8, Stroke::new(2.0, theme::focus()), StrokeKind::Inside);
     }
-    let col = if matches!(g, Glyph::EyeOff | Glyph::Locked) { ACCENT } else { INK };
+    let col = if matches!(g, Glyph::EyeOff | Glyph::Locked) { theme::accent() } else { theme::ink() };
     let s = Stroke::new(1.4, col);
     let c = r.center();
     let line = |v: &[(f32, f32)]| {
@@ -544,6 +750,15 @@ pub fn glyph_button(ui: &mut Ui, g: Glyph, hint: &str) -> Response {
             turn(&[(-2.5, -7.0), (-6.5, -3.0), (-2.5, 1.0)]);
             turn(&[(-6.5, -3.0), (2.0, -3.0), (4.6, -1.9), (6.0, 0.8), (5.4, 3.8), (3.2, 5.6), (0.0, 6.0), (-2.5, 6.0)]);
         }
+        Glyph::Help => {
+            p.circle_stroke(c, 8.5, s);
+            p.text(c, egui::Align2::CENTER_CENTER, "?", egui::FontId::proportional(12.0), col);
+        }
+        Glyph::Close => {
+            line(&[(-4.5, -4.5), (4.5, 4.5)]);
+            line(&[(4.5, -4.5), (-4.5, 4.5)]);
+        }
+        Glyph::Layout | Glyph::Points | Glyph::Knife | Glyph::Add | Glyph::Around | Glyph::Apart => mode_icon(p, c, g, col),
         Glyph::Up => line(&[(-4.0, 2.0), (0.0, -2.5), (4.0, 2.0)]),
         Glyph::Down => line(&[(-4.0, -2.0), (0.0, 2.5), (4.0, -2.0)]),
     }

@@ -7,10 +7,12 @@ mod inspector;
 mod monkey;
 #[cfg(feature = "ui-test")]
 mod robot;
+mod palette;
 mod points;
 mod side;
 mod strip;
 mod texts;
+pub mod theme;
 mod widgets;
 
 use crate::assets::{self, CharSpec};
@@ -29,20 +31,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-pub const ACCENT: Color32 = Color32::from_rgb(198, 61, 36);
-/// The accent as text on a light ground.
-pub const ACCENT_DARK: Color32 = Color32::from_rgb(173, 50, 28);
-pub const ACCENT_SOFT: Color32 = Color32::from_rgb(251, 230, 224);
-pub const INK: Color32 = Color32::from_rgb(35, 31, 32);
-pub const MUTED: Color32 = Color32::from_rgb(98, 91, 88);
-pub const DESK: Color32 = Color32::from_rgb(218, 214, 211);
-/// Fields, cards and buttons at rest.
-pub const CARD: Color32 = Color32::from_rgb(241, 238, 236);
-pub const HOVER: Color32 = Color32::from_rgb(226, 220, 216);
-pub const LINE: Color32 = Color32::from_rgb(226, 221, 217);
-/// An outline that carries a meaning, 3.4:1 on a panel.
-pub const EDGE: Color32 = Color32::from_rgb(142, 135, 129);
-pub const GUIDE: Color32 = Color32::from_rgb(0, 140, 170);
+pub use theme::{GUIDE, INK, Look, PANEL_FILL, PAPER, SELECT};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
@@ -73,6 +62,15 @@ impl Tab {
             Tab::Script => Key::S,
             Tab::Layers => Key::L,
         }
+    }
+
+    /// Tabs for making things stand at the top of the rail, views of the project at the bottom.
+    pub const TOP: [Tab; 7] = [Tab::Panels, Tab::Bubbles, Tab::Text, Tab::People, Tab::Elements, Tab::Tones, Tab::Draw];
+    pub const BOTTOM: [Tab; 2] = [Tab::Layers, Tab::Script];
+
+    /// Pictures from the program, from the internet and one's own share a button.
+    pub fn button(self) -> Tab {
+        if self == Tab::Online { Tab::Elements } else { self }
     }
 
     pub const ALL: [(Tab, &'static str); 10] = [
@@ -144,6 +142,8 @@ pub struct View {
     pub fit: bool,
     /// Where the canvas stands in the window.
     pub rect: egui::Rect,
+    /// The same with the place that the right panel takes when something is selected.
+    pub full: egui::Rect,
     /// The whole page was shown and nobody has moved the view since.
     pub fitted: bool,
 }
@@ -202,6 +202,11 @@ pub struct ExportState {
     pub gray: bool,
     /// A note for the confirmation: what is missing from the saved files.
     pub left: String,
+    /// The page shown in the window and its picture with what it was made from.
+    pub look: usize,
+    pub picture: Option<(Page, crate::export::Ink, TextureHandle)>,
+    /// What was just saved, shown in the window until it closes.
+    pub done: Option<String>,
     /// How many important notes the check has when the window opens.
     pub notes: usize,
     /// Print profiles: from the system and picked by the person.
@@ -304,6 +309,8 @@ pub struct App {
     pub back_tab: Tab,
     /// "Clear outlines" from the View menu.
     pub edges: bool,
+    /// The light or the dark window.
+    pub look: Look,
     /// Writing on the page starts with all letters selected.
     pub fresh_text: bool,
     /// What was just deleted, until when to say it and the length of the history then.
@@ -346,6 +353,9 @@ pub struct App {
     pub how_many: usize,
     /// The word that letter-shaped panels are made from.
     pub word: String,
+    /// The field for that word is open and waits for the cursor.
+    pub letters: bool,
+    pub word_find: bool,
     pub grid: (usize, usize),
     pub person: CharSpec,
     pub person_name: String,
@@ -353,6 +363,8 @@ pub struct App {
     pub placed_name: String,
     /// The window with ready pages.
     pub start: bool,
+    /// Projects opened lately that still exist; read when the start window opens.
+    pub recent: Option<Vec<PathBuf>>,
     pub cat: usize,
     pub script_edit: bool,
     pub pacing: crate::convert::Pacing,
@@ -372,6 +384,17 @@ pub struct App {
     pub show_webtoon: bool,
     /// Panels are hidden so that the canvas gets the whole window.
     pub roomy: bool,
+    /// Only the left panel is folded; a click on its tab brings it back.
+    pub folded: bool,
+    /// The settings of the page show when nothing is selected.
+    pub page_open: bool,
+    /// The tool from the previous frame and a sentence about a new one, with the time it ends.
+    was_tool: PanelTool,
+    /// What was selected when the canvas last made room for it.
+    was_picked: Option<u64>,
+    /// The words typed in the window with all commands.
+    pub palette: Option<palette::Palette>,
+    tip: Option<(&'static str, f64)>,
     /// Number of panels per episode when splitting a strip.
     pub per_episode: usize,
     /// The interface size saved last.
@@ -386,7 +409,8 @@ pub struct App {
 impl App {
     pub fn new(ctx: &Context, open: Option<PathBuf>) -> Self {
         let edges = storage::data_dir().is_some_and(|d| d.join("outlines.txt").exists());
-        style(ctx, edges);
+        let look = storage::read_look();
+        theme::set(ctx, look, edges);
         letters_of_window(ctx);
         let ui_size = storage::data_dir().and_then(|d| std::fs::read_to_string(d.join("ui-scale.txt")).ok()).and_then(|s| s.trim().parse().ok()).filter(|z| (0.7..=2.0).contains(z)).unwrap_or(1.0);
         ctx.set_zoom_factor(ui_size);
@@ -421,7 +445,7 @@ impl App {
             follow: storage::read_follow(),
             cut: geom::Cut::Straight,
             new_shape: geom::SHAPES[0],
-            view: View { center: [105.0, 148.0], zoom: 2.0, fit: true, rect: egui::Rect::ZERO, fitted: true },
+            view: View { center: [105.0, 148.0], zoom: 2.0, fit: true, rect: egui::Rect::ZERO, full: egui::Rect::ZERO, fitted: true },
             panels: vec![],
             object: None,
             layer: L_INK.into(),
@@ -444,6 +468,7 @@ impl App {
             focus_text: false,
             back_tab: Tab::Elements,
             edges,
+            look,
             fresh_text: false,
             toast: None,
             settle: None,
@@ -471,11 +496,14 @@ impl App {
             mood: None,
             how_many: 0,
             word: String::new(),
+            letters: false,
+            word_find: false,
             grid: (3, 2),
             person: assets::cast()[0].1.clone(),
             person_name: String::new(),
             placed_name: String::new(),
             start: open.is_none(),
+            recent: None,
             cat: 0,
             script_edit: true,
             pacing: Default::default(),
@@ -495,7 +523,7 @@ impl App {
                 off: storage::read_sources_off(),
                 filter: String::new(),
             },
-            export: ExportState { open: false, go: false, last: None, format: 3, ink: crate::export::Ink::Color, dpi: 300.0, notes: 0, left: String::new(), bleed: false, split: true, all: true, platform: 0, jpeg: true, job: None, track: Default::default(), saved: None, cmyk: false, booklet: false, gray: false, profiles: None, profile: 0 },
+            export: ExportState { look: 0, picture: None, done: None, open: false, go: false, last: None, format: 3, ink: crate::export::Ink::Color, dpi: 300.0, notes: 0, left: String::new(), bleed: false, split: true, all: true, platform: 0, jpeg: true, job: None, track: Default::default(), saved: None, cmyk: false, booklet: false, gray: false, profiles: None, profile: 0 },
             phone: Phone {
                 open: false,
                 scroll: 0.0,
@@ -514,6 +542,12 @@ impl App {
             tone_pen: false,
             layout_name: String::new(),
             roomy: false,
+            folded: false,
+            page_open: false,
+            was_tool: PanelTool::Edit,
+            was_picked: None,
+            palette: None,
+            tip: None,
             per_episode: 20,
             ui_size,
             strip: strip::Strip::new(Worker::new(store.clone(), wake(ctx.clone()))),
@@ -594,6 +628,7 @@ impl App {
                 self.drop_autosave();
                 let lost = q.used_assets().iter().filter(|id| self.store.get(id).is_none()).count();
                 self.say(tf("Opened {}", &[&p.display()]));
+                self.note_recent(&p, &q);
                 self.reset(q, Some(p));
                 if lost > 0 {
                     self.fail(tf("Images missing from the project: {lost}. Everything else is intact", &[&lost]));
@@ -601,6 +636,31 @@ impl App {
             }
             Err(e) => self.fail(tf("Could not open the project: {e:#}", &[&format!("{:#}", e)])),
         }
+    }
+
+    /// Puts a project on the list in the start window, with a small picture of its first page.
+    fn note_recent(&mut self, path: &std::path::Path, p: &Project) {
+        let small = p.pages.first().and_then(|q| {
+            let r = q.trim();
+            let r = crate::model::Rect::new(r.x0, r.y0, r.x1, r.y1.min(r.x0 + r.w() * 1.5));
+            self.store.render(q, r, 360.0 / r.w().max(r.h()), false).ok()
+        });
+        // The list is only a help, so an error on the way must not disturb saving.
+        let _ = storage::note_recent(path, small.as_ref().and_then(|s| s.encode_png().ok()).as_deref());
+        self.recent = None;
+        self.thumbs.retain(|k, _| !k.starts_with("recent "));
+    }
+
+    pub fn recent_thumb(&mut self, ctx: &Context, path: &std::path::Path) -> Option<TextureHandle> {
+        let key = format!("recent {}", path.display());
+        if let Some(t) = self.thumbs.get(&key) {
+            return Some(t.clone());
+        }
+        let im = image::load_from_memory(&std::fs::read(storage::recent_picture(path)?).ok()?).ok()?.to_rgba8();
+        let c = egui::ColorImage::from_rgba_unmultiplied([im.width() as usize, im.height() as usize], &im);
+        let t = ctx.load_texture(&key, c, Default::default());
+        self.thumbs.insert(key, t.clone());
+        Some(t)
     }
 
     /// The interface size stays for the next run.
@@ -622,10 +682,18 @@ impl App {
     /// Outlines around every control, for those who need stronger contrast.
     pub fn set_edges(&mut self, ctx: &Context, on: bool) {
         self.edges = on;
-        style(ctx, on);
+        theme::set(ctx, self.look, on);
         if let Some(d) = storage::data_dir() {
             let f = d.join("outlines.txt");
             let _ = if on { std::fs::create_dir_all(&d).and_then(|_| std::fs::write(f, "on")) } else { std::fs::remove_file(f) };
+        }
+    }
+
+    pub fn set_look(&mut self, ctx: &Context, look: Look) {
+        self.look = look;
+        theme::set(ctx, look, self.edges);
+        if let Err(e) = storage::write_look(look) {
+            self.fail(format!("{e:#}"));
         }
     }
 
@@ -658,6 +726,7 @@ impl App {
         match storage::save(&path, &self.project, &self.store) {
             Ok(()) => {
                 self.say(tf("Saved {}", &[&path.display()]));
+                self.note_recent(&path, &self.project.clone());
                 self.path = Some(path);
                 self.dirty = false;
                 self.drop_autosave();
@@ -1674,6 +1743,14 @@ impl App {
                 self.open_export();
             }
         }
+        if cmd && !shift && hit(Key::K) {
+            self.palette = if self.palette.is_some() { None } else { Some(Default::default()) };
+            return;
+        }
+        // The window with commands takes every other key.
+        if self.palette.is_some() {
+            return;
+        }
         if cmd && hit(Key::N) {
             self.start = true;
         }
@@ -1692,6 +1769,7 @@ impl App {
                 self.open_tab(Tab::Elements);
             }
             self.roomy = false;
+            self.folded = false;
             self.find = true;
             return;
         }
@@ -1724,6 +1802,9 @@ impl App {
             }
             // With nothing to interrupt, Escape clears the selection.
             if self.editing.is_none() && self.drag.is_none() && self.tool == PanelTool::Edit && !self.bubble_pen && !self.tone_pen {
+                if self.object.is_none() && self.panels.is_empty() {
+                    self.page_open = false;
+                }
                 self.select_object(None);
                 self.panels.clear();
             }
@@ -1929,9 +2010,9 @@ impl App {
             }
         }
         self.tab = t;
-        if self.roomy {
-            self.roomy = false;
-            self.view.fit = true;
+        if self.roomy || self.folded {
+            (self.roomy, self.folded) = (false, false);
+            self.view.fit |= self.view.fitted;
         }
         self.editing = None;
     }
@@ -2297,7 +2378,7 @@ impl App {
         let (k, size) = make();
         let mut p = Page::print("", size[0], size[1]);
         p.bleed = 0.0;
-        p.bg = [CARD.r(), CARD.g(), CARD.b()];
+        p.bg = [PAPER.r(), PAPER.g(), PAPER.b()];
         p.panels = vec![k];
         // A much bigger picture would look ragged in a list.
         let scale = if key.starts_with("mini") { 60.0 } else { 190.0 } / size[0].max(size[1]);
@@ -2441,60 +2522,6 @@ fn letters_of_window(ctx: &Context) {
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique("real-bold"), true));
 }
 
-fn style(ctx: &Context, edges: bool) {
-    ctx.options_mut(|o| o.zoom_with_keyboard = false);
-    ctx.set_theme(egui::Theme::Light);
-    ctx.style_mut_of(egui::Theme::Light, |s| {
-        let fresh = egui::Style::default();
-        let v = &mut s.visuals;
-        v.panel_fill = Color32::from_rgb(251, 250, 249);
-        v.window_fill = Color32::WHITE;
-        v.override_text_color = Some(INK);
-        v.window_corner_radius = 12.into();
-        v.menu_corner_radius = 8.into();
-        v.window_stroke = egui::Stroke::new(1.0, LINE);
-        // Shadows fall straight down.
-        v.window_shadow = egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(33) };
-        v.popup_shadow = egui::Shadow { offset: [0, 4], blur: 16, spread: 0, color: Color32::from_black_alpha(40) };
-        // This is also the bar with the title of a window.
-        v.widgets.open.weak_bg_fill = CARD;
-        v.widgets.open.bg_fill = HOVER;
-        v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, LINE);
-        s.spacing.window_margin = 16.into();
-        s.spacing.menu_margin = 8.into();
-        v.selection.bg_fill = ACCENT_SOFT;
-        v.selection.stroke = egui::Stroke::new(1.0, ACCENT_DARK);
-        v.hyperlink_color = ACCENT_DARK;
-        v.handle_shape = egui::style::HandleShape::Circle;
-        for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open, &mut v.widgets.noninteractive] {
-            w.corner_radius = 6.into();
-        }
-        v.text_edit_bg_color = Some(if edges { Color32::WHITE } else { CARD });
-        // Nothing has a frame at rest, unless the person asked for clear outlines.
-        v.widgets.inactive.bg_stroke = if edges { egui::Stroke::new(1.0, EDGE) } else { egui::Stroke::NONE };
-        v.widgets.inactive.weak_bg_fill = CARD;
-        // Tick boxes and slider tracks.
-        v.widgets.inactive.bg_fill = Color32::from_rgb(214, 207, 202);
-        v.widgets.hovered.weak_bg_fill = HOVER;
-        v.widgets.hovered.bg_fill = Color32::from_rgb(196, 188, 182);
-        v.widgets.hovered.fg_stroke = egui::Stroke::new(1.5, MUTED);
-        v.widgets.hovered.bg_stroke = if edges { egui::Stroke::new(1.0, MUTED) } else { egui::Stroke::NONE };
-        v.widgets.hovered.expansion = 0.0;
-        v.widgets.active.weak_bg_fill = ACCENT_SOFT;
-        // The focus of the keyboard has this ring.
-        v.widgets.active.bg_stroke = egui::Stroke::new(2.0, ACCENT);
-        v.widgets.active.expansion = 0.0;
-        s.spacing.item_spacing = egui::vec2(8.0, 7.0);
-        s.spacing.button_padding = egui::vec2(8.0, 5.0);
-        s.spacing.interact_size.y = 26.0;
-        s.spacing.slider_width = 130.0;
-        s.text_styles = fresh.text_styles;
-        for f in s.text_styles.values_mut() {
-            f.size *= 1.04;
-        }
-    });
-}
-
 impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &Context, raw: &mut egui::RawInput) {
         #[cfg(feature = "ui-test")]
@@ -2506,8 +2533,10 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        theme::follow(&ctx);
+        canvas::note_touch(&ctx);
         // At 125% scale a one-pixel gap stays between panels. The background must not be black there.
-        ui.painter().rect_filled(ui.max_rect(), 0, DESK);
+        ui.painter().rect_filled(ui.max_rect(), 0, theme::desk());
         self.thumb_budget = 4;
         self.poll_network(&ctx);
         self.shortcuts(&ctx);
@@ -2523,15 +2552,15 @@ impl eframe::App for App {
         if ctx.input(|i| i.viewport().title.as_deref() != Some(&title)) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
         }
+        let subject = self.object.or(self.panels.first().copied()).unwrap_or(self.page().id);
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("subject"), subject));
         self.sync_fills();
         self.top_bar(ui);
         self.bottom_bar(ui);
         self.page_strip(ui);
         self.rail(ui);
-        if !self.roomy {
-            self.side_panel(ui);
-            self.inspector_panel(ui);
-        }
+        self.side_panel(ui);
+        self.inspector_panel(ui);
         self.keep_ui_size(&ctx);
         self.canvas(ui);
         self.dialogs(&ctx);

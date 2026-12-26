@@ -159,7 +159,7 @@ impl App {
             }
         }
         ui.collapsing(tr("Translation into another language"), |ui| {
-            ui.label(RichText::new(tr("Save the sheet, type the translations in the last column and load it back. This makes a separate project and leaves this one unchanged.")).size(12.0).color(MUTED));
+            ui.label(RichText::new(tr("Save the sheet, type the translations in the last column and load it back. This makes a separate project and leaves this one unchanged.")).size(12.0).color(theme::muted()));
             ui.horizontal(|ui| {
                 if ui.button(tr("Save sheet…")).clicked() {
                     self.save_sheet();
@@ -193,7 +193,7 @@ impl App {
             }
         }
         if !any {
-            ui.label(RichText::new(if find.is_empty() { tr("There is no text on the pages yet.") } else { tr("No text contains what you are looking for.") }).color(MUTED));
+            ui.label(RichText::new(if find.is_empty() { tr("There is no text on the pages yet.") } else { tr("No text contains what you are looking for.") }).color(theme::muted()));
         }
         // The canvas shows the text being corrected.
         if let Some((page, id)) = go {
