@@ -1,3 +1,5 @@
+<p align="center"><img src="package/icon.png" width="128" alt="Kadrino icon"></p>
+
 # Kadrino
 
 A native editor for putting comics together from ready elements, written in Rust. It runs on Windows and Linux; the code compiles for macOS but has not been run there yet.
