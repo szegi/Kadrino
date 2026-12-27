@@ -1,0 +1,28 @@
+wait 40
+key ctrl N
+wait 60
+click 611 196
+wait 90
+film target/film/12-try-on
+wait 15
+click 870 260
+wait 45
+move 1130 190
+wait 35
+move 1208 190
+wait 35
+move 1286 190
+wait 35
+move 1130 360
+wait 35
+move 1208 360
+wait 35
+click 1130 360
+wait 30
+click 1130 190
+wait 25
+click 975 365
+wait 60
+cut
+wait 30
+quit

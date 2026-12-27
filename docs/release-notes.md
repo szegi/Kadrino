@@ -1,18 +1,16 @@
 Kadrino is a native comic editor for Windows, macOS and Linux, in English and Polish.
 
-New in 0.3.0:
+New in 0.4.0:
 
-- A new look: calmer colours, bigger targets, and a light or a dark window (View menu)
-- More room for the page: the settings on the right appear only when something is selected, and the page stays in place
-- Tools for panels stand right beside the page: Layout, Points, Knife, New panel, Neighbours
-- Seven tabs instead of ten; the Internet is now a source in Pictures
-- Ctrl+K opens one field that finds every command
-- The export window shows the page and asks what it is for; after saving, one button shows the file in its folder
-- The start window lists the projects opened lately
-- An empty panel offers a background, a character and a balloon
-- An automatic copy is again made every 15 seconds while you work, so a crash no longer takes your changes
-- Export again never writes over the files of another project or another kind of file
-- One undo takes back a whole new balloon, and locked or hidden layers stay untouched
+- Faces and poses stand as pictures in the panel on the right; point at one and the page shows it before you click
+- Layers are readable: every panel and object has its picture and name, and rows can be dragged to change the order
+- Pictures: one row for the search and the source, categories in one scrolling row, your own files as the first card
+- With nothing selected the panel on the right shows the page settings; close it and the program remembers
+- Ctrl+K starts with commands for the selected thing and the ones used lately
+- New panel shows only the shapes to draw with
+- The bar with actions of a panel keeps away from faces and balloons
+- The dark window has calmer cards that light up under the mouse
+- One look for all switches, a colour of its own for deleting, and fewer text sizes
 
 What the program has:
 

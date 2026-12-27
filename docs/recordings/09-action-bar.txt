@@ -15,7 +15,7 @@ key H
 wait 25
 key Delete
 wait 35
-click 940 786
+click 768 786
 wait 40
 wait 60
 cut

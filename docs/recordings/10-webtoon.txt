@@ -7,7 +7,7 @@ film target/film/10-webtoon
 wait 10
 key ctrl K
 wait 15
-text strip
+text strip from
 wait 20
 key Enter
 wait 40

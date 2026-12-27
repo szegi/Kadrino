@@ -76,6 +76,24 @@ Ctrl+K opens one field that finds every command. The export window shows the pag
 
 ![Find any command, light or dark](docs/gif/11-find.gif)
 
+### Try a face before you choose it
+
+Point at a face or a pose and the page shows it at once. A click keeps it.
+
+![Try a face before you choose it](docs/gif/12-try-on.gif)
+
+### Layers you can read
+
+Every panel and object has its picture and name. Hide or lock a layer, or drag a row to change the order.
+
+![Layers you can read](docs/gif/13-layers.gif)
+
+### Pictures in one place
+
+Built-in pictures, the internet and your own files behind one search field. A new background takes the place of the old one.
+
+![Pictures in one place](docs/gif/14-pictures.gif)
+
 ## Running
 
 - From source: `cargo run --release`
@@ -89,10 +107,10 @@ The program opens with a window that offers an empty page, a sample comic and se
 | Area | Features |
 |---|---|
 | Panels | edges that split in half and bend into Bézier curves together with the neighbouring panel; a knife with steady gaps that leaves the background in place and cuts straight, as a bolt, a wave or a tear; 26 borders and 17 shapes shown as pictures; shared edges; neighbours that take the room left by a new shape and keep the gutter, with a switch to turn this off; a list of the effects in a panel; panels shaped like the letters of a typed word; 88 layouts by mood and number of panels, two-page spreads with a fold, your own layouts, irregular shapes, pages without panels, bleed and safe margin |
-| Objects | panel mask, stepping out of the frame as a whole or with a chosen part (a fist, a head), smart cropping and rotation of photos inside a panel, separate layers in every panel, selecting many objects, aligning and groups |
-| Work | one field that finds every command (Ctrl+K), a light and a dark window, settings on the right only when something is selected, buttons in an empty panel for a background, a character and a balloon, a bar with the most used actions beside the selected object, "Deleted" with an Undo button, scaling and lining up many objects, one key for every tab, Tab and Enter walk over objects and texts, repeating the last export with Ctrl+Shift+E, searching with or without Polish marks, clear outlines for stronger contrast; all keys are in Help |
+| Objects | panel mask, stepping out of the frame as a whole or with a chosen part (a fist, a head), smart cropping and rotation of photos inside a panel, separate layers in every panel with pictures and rows to drag, selecting many objects, aligning and groups |
+| Work | one field that finds every command (Ctrl+K), a light and a dark window, settings of the selected thing on the right, or of the page when nothing is selected (they can be closed), recent commands and those for the selected thing first in that field, buttons in an empty panel for a background, a character and a balloon, a bar with the most used actions beside the selected object, "Deleted" with an Undo button, scaling and lining up many objects, one key for every tab, Tab and Enter walk over objects and texts, repeating the last export with Ctrl+Shift+E, searching with or without Polish marks, clear outlines for stronger contrast; all keys are in Help |
 | Text | emphasis on single words (Ctrl+B or `*word*`), several fonts and sizes in one balloon (`{Bangers 150%: boom}`), text on an arc, letter spacing, 20 balloon shapes, 14 colour sets and a hand-drawn one, tails attached to characters and with bends, 5 kinds of lines, joined balloons (also all of one character with one click), line breaking and fitting, sound effects, one-colour emoji in every font, meme text that chooses its own size, labels for people and things, a script turned into balloons, all texts in one list with find and replace, translating a whole comic through a CSV sheet |
-| Pictures | a builder for your own characters (from the front, turned aside, in profile or from behind, 21 poses and 18 faces, a white rim for dark scenes, big manga eyes, blush, sweat, line thickness; close-up, waist up or whole with one click), pasting a picture from the clipboard, 15 animals with faces, 8 poses and their own fur, markings, ears, tails and collars, animal heads on human bodies with clothes, all of them also as black outlines to colour in, a hand-drawn look (trembling lines, marker strokes) for any object or panel, faces and poses chosen from pictures, backgrounds (tall panels get upright ones), colours taken from the page, effects, props, 14 special effects (focus lines, glow, explosion, whirl, rain…), vector screentones on a whole panel or an outlined part, photos turned into comic style (colours, dots, greys, ink) and removing a plain background |
+| Pictures | a builder for your own characters (from the front, turned aside, in profile or from behind, 21 poses and 18 faces, a white rim for dark scenes, big manga eyes, blush, sweat, line thickness; close-up, waist up or whole with one click), pasting a picture from the clipboard, 15 animals with faces, 8 poses and their own fur, markings, ears, tails and collars, animal heads on human bodies with clothes, all of them also as black outlines to colour in, a hand-drawn look (trembling lines, marker strokes) for any object or panel, faces and poses chosen from pictures and shown on the page before the click, backgrounds (tall panels get upright ones), colours taken from the page, effects, props, 14 special effects (focus lines, glow, explosion, whirl, rain…), vector screentones on a whole panel or an outlined part, photos turned into comic style (colours, dots, greys, ink) and removing a plain background |
 | Online assets | Wikimedia Commons (CC0), Cleveland Museum of Art (CC0), Openclipart (CC0), PublicDomainVectors (CC0), SVG Repo (only CC0, public domain and MIT files), Open Doodles and Humaaans (CC0), Tabler and Phosphor (MIT), Lucide (ISC), Noto Emoji (Apache 2.0), OpenMoji and Mulberry Symbols (CC BY-SA 4.0), Fontsource (OFL); a list of sources with their licences, each with its own switch |
 | Webtoon | A4 pages to a strip and back, a new panel with one click, adjustable gaps, visible cut places, phone preview, episode summary, splitting a long strip into episodes |
 | Export | a preview of the page in the export window and four goals to choose from: to send, to print, pictures, Webtoon; vector PDF with bleed, a booklet to fold and staple (two pages on an A4 sheet), greyscale, JPG to send, PNG up to 1200 DPI (colour, grey, black and white), the page copied to the clipboard as a picture, post and story formats in pixels, a preview in shades of grey, JPG/PNG for Webtoon, page numbers, manga reading direction in PDF, a check before publishing (covered faces, text under the buttons of a phone app, tails far from the speaker and more), a list of licences, progress and stopping; a worksheet with empty balloons and room for a student's name |

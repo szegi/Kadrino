@@ -7,9 +7,9 @@ film target/film/07-by-hand
 wait 10
 click 640 650
 wait 40
-click 1097 418
+click 1097 554
 wait 30
-click 1034 578
+click 1034 634
 wait 50
 wait 60
 cut

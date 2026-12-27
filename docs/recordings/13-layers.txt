@@ -1,0 +1,25 @@
+wait 40
+key ctrl N
+wait 60
+click 611 196
+wait 90
+film target/film/13-layers
+wait 15
+click 38 720
+wait 40
+click 150 223
+wait 40
+click 190 441
+wait 40
+move 323 441
+wait 10
+click 323 441
+wait 30
+click 323 441
+wait 30
+click 150 285
+wait 30
+wait 60
+cut
+wait 30
+quit
