@@ -183,6 +183,7 @@ pub struct ExportState {
     pub go: bool,
     /// The place saved to last, for doing it again with one key.
     pub last: Option<PathBuf>,
+    pub last_format: usize,
     pub format: usize,
     pub dpi: f32,
     pub bleed: bool,
@@ -250,6 +251,10 @@ pub struct App {
     autosaved: f64,
     autosave_due: bool,
     recovery: Option<PathBuf>,
+    /// A file given at the start that waits for the answer about the recovery copy.
+    waiting: Option<PathBuf>,
+    /// The copy being written right now.
+    copying: Option<std::thread::JoinHandle<()>>,
     ask_save: Option<AfterSave>,
     quitting: bool,
 
@@ -313,6 +318,11 @@ pub struct App {
     pub look: Look,
     /// Writing on the page starts with all letters selected.
     pub fresh_text: bool,
+    /// The text just added; until its writing ends it is one step of the history.
+    new_text: Option<u64>,
+    /// What the field on the page held when it opened.
+    text_before: String,
+    typed: f64,
     /// What was just deleted, until when to say it and the length of the history then.
     pub toast: Option<(String, f64, usize)>,
     /// A balloon that chose its place by itself and waits for the end of typing.
@@ -431,7 +441,9 @@ impl App {
             dirty: false,
             autosaved: 0.0,
             autosave_due: false,
-            recovery: storage::autosave_path().filter(|p| p.exists() && open.is_none()),
+            recovery: storage::autosave_path().filter(|p| p.exists()),
+            waiting: None,
+            copying: None,
             ask_save: None,
             quitting: false,
             page: 0,
@@ -471,6 +483,9 @@ impl App {
             edges,
             look,
             fresh_text: false,
+            new_text: None,
+            text_before: String::new(),
+            typed: 0.0,
             toast: None,
             settle: None,
             minis: HashMap::new(),
@@ -524,7 +539,7 @@ impl App {
                 off: storage::read_sources_off(),
                 filter: String::new(),
             },
-            export: ExportState { look: 0, picture: None, done: None, open: false, go: false, last: None, format: 3, ink: crate::export::Ink::Color, dpi: 300.0, notes: 0, left: String::new(), bleed: false, split: true, all: true, platform: 0, jpeg: true, job: None, track: Default::default(), saved: None, cmyk: false, booklet: false, gray: false, profiles: None, profile: 0 },
+            export: ExportState { look: 0, picture: None, done: None, open: false, go: false, last: None, last_format: 3, format: 3, ink: crate::export::Ink::Color, dpi: 300.0, notes: 0, left: String::new(), bleed: false, split: true, all: true, platform: 0, jpeg: true, job: None, track: Default::default(), saved: None, cmyk: false, booklet: false, gray: false, profiles: None, profile: 0 },
             phone: Phone {
                 open: false,
                 scroll: 0.0,
@@ -565,8 +580,11 @@ impl App {
         if a.robot.is_some() {
             a.start = false;
         }
-        if let Some(p) = open {
-            a.open_path(p);
+        match open {
+            // Opening a file would throw away the copy left by a crash, so the question about it comes first.
+            Some(p) if a.recovery.is_some() => a.waiting = Some(p),
+            Some(p) => a.open_path(p),
+            None => {}
         }
         a
     }
@@ -615,6 +633,8 @@ impl App {
         self.path = path;
         self.undo.clear();
         self.redo.clear();
+        // The next project must not be exported over the files of this one.
+        self.export.last = None;
         self.dirty = false;
         self.script_edit = self.project.script.trim().is_empty();
         self.issues = None;
@@ -636,7 +656,10 @@ impl App {
                     self.fail(tf("Images missing from the project: {lost}. Everything else is intact", &[&lost]));
                 }
             }
-            Err(e) => self.fail(tf("Could not open the project: {e:#}", &[&format!("{:#}", e)])),
+            Err(e) => {
+                self.recent = None;
+                self.fail(tf("Could not open the project: {e:#}", &[&format!("{:#}", e)]));
+            }
         }
     }
 
@@ -738,15 +761,24 @@ impl App {
                 }
             }
         };
-        // A project that nobody has named takes the name of its file.
-        if ["My comic", "My webtoon"].iter().any(|n| crate::i18n::is(&self.project.name, n))
+        // A project that nobody has named takes the name of its file, also a new file later.
+        let old = self.project.name.clone();
+        if (["My comic", "My webtoon"].iter().any(|n| crate::i18n::is(&old, n)) || self.path.as_ref().and_then(|p| p.file_stem()).is_some_and(|n| n.to_string_lossy() == old))
             && let Some(name) = path.file_stem().map(|n| n.to_string_lossy().into_owned())
         {
             let clean = self.project == self.committed;
+            // Undo must not bring the old name back.
+            for p in self.undo.iter_mut().chain(&mut self.redo).filter(|p| p.name == old) {
+                p.name = name.clone();
+            }
             self.project.name = name;
             if clean {
                 self.committed.name = self.project.name.clone();
             }
+        }
+        // What was typed a moment ago is saved too, so it is a finished step.
+        if self.project != self.committed {
+            self.commit();
         }
         match storage::save(&path, &self.project, &self.store) {
             Ok(()) => {
@@ -766,14 +798,23 @@ impl App {
 
     fn drop_autosave(&mut self) {
         self.autosave_due = false;
+        // A copy still being written would come back after deleting it.
+        if let Some(t) = self.copying.take() {
+            let _ = t.join();
+        }
         if let Some(p) = storage::autosave_path() {
             let _ = std::fs::remove_file(p);
         }
     }
 
+    /// Also a change so fresh that it is not a step of the history yet.
+    pub fn unsaved(&self) -> bool {
+        self.dirty || self.project != self.committed
+    }
+
     /// Does the action, but asks first when there are unsaved changes.
     pub fn leave(&mut self, then: AfterSave) {
-        if self.dirty {
+        if self.unsaved() {
             self.ask_save = Some(then);
         } else {
             self.finish_leave(then);
@@ -790,6 +831,7 @@ impl App {
             AfterSave::Quit => {
                 self.drop_autosave();
                 self.dirty = false;
+                self.committed = self.project.clone();
                 self.quitting = true;
             }
         }
@@ -805,12 +847,26 @@ impl App {
             return;
         }
         let busy = ctx.input(|i| i.pointer.any_down()) || self.drag.is_some();
-        // Typing is merged into one undo step.
-        let typing = (ctx.egui_wants_keyboard_input() && now - self.last_change < 1.2) || now - self.nudged < 0.6;
+        if self.editing.is_some() && self.editing == self.new_text {
+            // Adding a text and writing it is one step, however long the writing takes.
+            (self.dirty, self.autosave_due) = (true, true);
+            return;
+        }
+        // Typing is merged into one undo step, until a longer rest.
+        if ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Text(_) | egui::Event::Key { pressed: true, .. }))) {
+            self.typed = now;
+        }
+        let typing = (ctx.egui_wants_keyboard_input() && now - self.last_change.max(self.typed) < 1.2) || now - self.nudged < 0.6;
         if busy || typing {
             ctx.request_repaint_after_secs(0.3);
             return;
         }
+        self.commit();
+        self.last_change = now;
+    }
+
+    /// Closes the changes made so far into one step of the history.
+    fn commit(&mut self) {
         let old = std::mem::replace(&mut self.committed, self.project.clone());
         self.undo.push(old);
         if std::mem::replace(&mut self.status_old, true) {
@@ -822,7 +878,6 @@ impl App {
         self.redo.clear();
         self.dirty = true;
         self.autosave_due = true;
-        self.last_change = now;
     }
 
     pub fn step_history(&mut self, back: bool) {
@@ -835,6 +890,7 @@ impl App {
             self.undo.push(std::mem::replace(&mut self.committed, self.project.clone()));
             self.redo.clear();
         }
+        let was = (self.page().id, self.page().w, self.page().h);
         let (from, to) = if back { (&mut self.undo, &mut self.redo) } else { (&mut self.redo, &mut self.undo) };
         let Some(p) = from.pop() else { return };
         // A change on another page: go there so that it can be seen.
@@ -857,9 +913,16 @@ impl App {
             self.go_to(i);
             self.say(tf("{} a change on page {}", &[&(if back { tr("Undid") } else { tr("Redid") }), &(self.page + 1)]));
         }
+        self.view.fit |= was != (self.page().id, self.page().w, self.page().h);
         // What came back is selected, so that it can be moved or deleted again at once.
         let page = &self.project.pages[self.page];
         let old = if back { self.redo.last() } else { self.undo.last() }.and_then(|p| p.pages.iter().find(|p| p.id == page.id));
+        let panels: Vec<u64> = old.map_or(vec![], |old| page.panels.iter().map(|k| k.id).filter(|id| old.panel(*id).is_none()).collect());
+        if !panels.is_empty() && old.is_some_and(|old| page.panels.len() > old.panels.len()) {
+            self.select_object(None);
+            self.panels = panels;
+            return;
+        }
         let new: Vec<u64> = old.map_or(vec![], |old| page.all_objects().filter(|o| !o.fills_panel() && old.object(o.id).is_none()).map(|o| o.id).collect());
         if (1..=20).contains(&new.len()) {
             return self.pick_many(new);
@@ -871,16 +934,20 @@ impl App {
 
     fn autosave(&mut self, ctx: &Context) {
         let now = ctx.input(|i| i.time);
-        if self.autosave_due && now - self.last_change > 3.0 && now - self.autosaved > 15.0 {
+        let left = 15.0 - (now - self.autosaved);
+        if self.autosave_due && left > 0.0 {
+            // An idle window is not drawn, so it has to wake up for the copy.
+            ctx.request_repaint_after_secs(left as f32 + 0.1);
+        } else if self.autosave_due && self.drag.is_none() && self.copying.as_ref().is_none_or(|t| t.is_finished()) {
             self.autosaved = now;
             self.autosave_due = false;
             if let Some(p) = storage::autosave_path() {
                 let (project, store) = (self.project.clone(), self.store.clone());
-                std::thread::spawn(move || {
+                self.copying = Some(std::thread::spawn(move || {
                     if let Err(e) = storage::save(&p, &project, &store) {
                         eprintln!("Autosave: {e:#}");
                     }
-                });
+                }));
             }
         }
     }
@@ -1513,6 +1580,7 @@ impl App {
             groups = all.chunks(per).map(|c| c.to_vec()).collect();
         }
         let mut n = 0;
+        let before: Vec<u64> = self.page().all_objects().filter(|o| o.visible && matches!(o.kind, Kind::Bubble(_) | Kind::Text(_))).map(|o| o.id).collect();
         for (g, id_of) in groups.iter().zip(&ids) {
             let b = self.page().panel(*id_of).unwrap().bbox();
             let mut y = b.y0 + 3.0;
@@ -1527,12 +1595,21 @@ impl App {
                 y += h * 0.85 + 2.0;
                 n += 1;
                 let (id, size, me) = (o.id, o.size, o.pos);
-                // A balloon on a face looks for free room nearby.
+                // A balloon on a face or on an older balloon looks for free room nearby.
                 let mut k = self.page().panel(*id_of).unwrap().clone();
                 k.layers.iter_mut().for_each(|l| l.objects.retain(|x| x.id != id));
                 let hides = k.objects().filter(|x| x.visible && aim::speaks(x)).map(aim::mouth).any(|m| (m[0] - me[0]).abs() < size[0] / 2.0 + m[2] && (m[1] - me[1]).abs() < size[1] / 2.0 + m[2]);
-                if hides {
-                    let new = aim::free_spot(&k, size, None);
+                let covers = k.objects().filter(|x| before.contains(&x.id)).map(|x| geom::bbox(&x.corners())).any(|b| b.x0 < me[0] + size[0] / 2.0 && b.x1 > me[0] - size[0] / 2.0 && b.y0 < me[1] + size[1] / 2.0 && b.y1 > me[1] - size[1] / 2.0);
+                // Lines placed in a row may touch, but not cover each other's words.
+                // The rays around a sound count too.
+                let own = self.page().object(id).map_or(b, |o| o.bounds());
+                let heavy = k.objects().filter(|x| x.visible && matches!(x.kind, Kind::Bubble(_) | Kind::Text(_))).map(|x| geom::bbox(&x.corners())).any(|b| {
+                    let (w, t) = (b.x1.min(own.x1) - b.x0.max(own.x0), b.y1.min(own.y1) - b.y0.max(own.y0));
+                    w > 0.0 && t > 0.0 && w * t > 0.2 * (b.w() * b.h()).min(own.w() * own.h())
+                });
+                if hides || covers || heavy {
+                    // A sound is too big for the free room among the words; it stands at the bottom.
+                    let new = if matches!(items[line], Item::Sfx(_)) { [b.center()[0], b.y1 - own.h() / 2.0 - 1.0] } else { aim::free_spot(&k, size, None) };
                     if let Some(o) = self.page_mut().object_mut(id) {
                         o.pos = new;
                     }
@@ -1544,6 +1621,13 @@ impl App {
     }
 
     pub fn accept_drop(&mut self, d: Drop, at: Option<P>) {
+        // The text written until now is ready: it finds its place and becomes a step of its own.
+        if self.editing.take().is_some() {
+            self.settle_balloon();
+            if self.project != self.committed {
+                self.commit();
+            }
+        }
         // A background or an effect goes to every selected panel.
         let many = at.is_none() && self.object.is_none() && self.panels.len() > 1;
         if many && (matches!(d, Drop::Tone(_)) || matches!(d, Drop::Elem(i) if assets::catalogue()[i].cat == "Backgrounds")) {
@@ -1699,7 +1783,10 @@ impl App {
             return self.delete_grip();
         }
         if self.object.is_some() {
-            let (shut, free): (Vec<Object>, Vec<Object>) = self.picked_objects().into_iter().partition(|o| o.locked);
+            let (shut, free): (Vec<Object>, Vec<Object>) = self.picked_objects().into_iter().partition(|o| self.page().fixed(o.id));
+            if free.is_empty() && shut.iter().any(|o| !o.locked) {
+                return self.say("The layer is locked or hidden. Change that in Layers to delete the object");
+            }
             if free.is_empty() && !shut.is_empty() {
                 return self.say("The object is locked. Untick “Locked” to delete it");
             }
@@ -1898,7 +1985,7 @@ impl App {
             self.tool = PanelTool::Edit;
         }
         // An open window takes the keys for itself: nothing on the page behind it may change.
-        if self.export.open || self.start || self.show_webtoon || self.phone.open {
+        if self.export.open || self.start || self.show_webtoon || self.show_help {
             if self.export.open && !ctx.egui_wants_keyboard_input() && hit(Key::Enter) {
                 self.export.go = true;
             }
@@ -1917,7 +2004,7 @@ impl App {
         }
         if ctx.text_edit_focused() {
             // Undo right after adding a balloon removes the balloon, not letters.
-            let fresh = self.object.and_then(|id| self.page().object(id)).is_some_and(|o| matches!(&o.kind, Kind::Bubble(BubbleObj { text, .. }) | Kind::Text(TextObj { text, .. }) if i18n::is(&text.text, "Type text")));
+            let fresh = self.object.and_then(|id| self.page().object(id)).is_some_and(|o| matches!(&o.kind, Kind::Bubble(BubbleObj { text, .. }) | Kind::Text(TextObj { text, .. }) if i18n::is(&text.text, "Type text") || (self.editing == Some(o.id) && text.text == self.text_before)));
             if fresh && cmd && !shift && hit(Key::Z) {
                 ctx.memory_mut(|m| if let Some(f) = m.focused() { m.surrender_focus(f) });
                 self.step_history(true);
@@ -2069,6 +2156,7 @@ impl App {
     pub fn write_here(&mut self) {
         self.editing = self.object;
         self.fresh_text = true;
+        self.new_text = self.object;
     }
 
     /// Says what was deleted, with a button that brings it back.
@@ -2617,7 +2705,7 @@ impl eframe::App for App {
         self.poll_network(&ctx);
         self.shortcuts(&ctx);
         let closing = ctx.input(|i| i.viewport().close_requested());
-        if closing && self.dirty && !self.quitting {
+        if closing && self.unsaved() && !self.quitting {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.ask_save = Some(AfterSave::Quit);
         }
@@ -2658,7 +2746,10 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
-        if self.dirty && !self.quitting {
+        if let Some(t) = self.copying.take() {
+            let _ = t.join();
+        }
+        if self.unsaved() && !self.quitting {
             // Closed from outside (such as a logout): the copy is left behind.
             if let Some(p) = storage::autosave_path() {
                 let _ = storage::save(&p, &self.project, &self.store);

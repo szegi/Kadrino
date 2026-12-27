@@ -132,7 +132,7 @@ impl App {
         };
         let Some(rows) = rows else { return self.fail("This is not a CSV sheet saved by this program") };
         // The new project does not overwrite the old one only if the old one is already on disk.
-        if self.path.is_none() || self.dirty {
+        if self.path.is_none() || self.unsaved() {
             return self.fail("Save the project first so this language version is not lost");
         }
         let (n, lost) = translate(&mut self.project, &rows);

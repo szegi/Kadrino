@@ -1213,7 +1213,9 @@ fn spots(ui: &mut Ui, o: &mut Object) {
 }
 
 fn text_box(ui: &mut Ui, t: &mut TextStyle, focus: &mut bool) -> bool {
-    let e = ui.add(egui::TextEdit::multiline(&mut t.text).align(egui::Align2::LEFT_TOP).desired_rows(3).desired_width(f32::INFINITY));
+    // Every object has its own field, so that undo in it never brings the text of another one.
+    let subject: u64 = ui.data(|d| d.get_temp(egui::Id::unique("subject"))).unwrap_or(0);
+    let e = ui.add(egui::TextEdit::multiline(&mut t.text).id_salt(("text-box", subject)).align(egui::Align2::LEFT_TOP).desired_rows(3).desired_width(f32::INFINITY));
     // Asked before the store opens: both take the same lock.
     let on = e.has_focus();
     ui.data_mut(|d| d.insert_temp(egui::Id::unique("writing"), on));
@@ -1408,7 +1410,7 @@ mod tests {
             Object::new("", at, [20.0, 10.0], Kind::Bubble(b))
         };
         // The lower balloon was made first and a stranger's stands between them.
-        let list = [say([50.0, 45.0], who.id), say([20.0, 20.0], 77), say([40.0, 15.0], who.id)];
+        let list = [say([50.0, 45.0], who.id), say([20.0, 20.0], 1_000_000), say([40.0, 15.0], who.id)];
         let (id, speaker) = (list[2].id, who.id);
         p.panels[0].layer_mut(L_TEXT).objects.extend(list);
         p.panels[0].layer_mut(L_COLOR).objects.push(who);

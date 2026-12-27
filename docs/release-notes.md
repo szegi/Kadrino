@@ -10,6 +10,9 @@ New in 0.3.0:
 - The export window shows the page and asks what it is for; after saving, one button shows the file in its folder
 - The start window lists the projects opened lately
 - An empty panel offers a background, a character and a balloon
+- An automatic copy is again made every 15 seconds while you work, so a crash no longer takes your changes
+- Export again never writes over the files of another project or another kind of file
+- One undo takes back a whole new balloon, and locked or hidden layers stay untouched
 
 What the program has:
 

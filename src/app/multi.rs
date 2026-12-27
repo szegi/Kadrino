@@ -37,7 +37,7 @@ impl App {
         let group = self.page().object(id).map_or(0, |o| o.group);
         let mut v = vec![id];
         if group != 0 {
-            v.extend(self.page().all_objects().filter(|o| o.group == group && o.id != id && !o.locked).map(|o| o.id));
+            v.extend(self.page().all_objects().filter(|o| o.group == group && o.id != id && !self.page().fixed(o.id)).map(|o| o.id));
         }
         v
     }
@@ -55,14 +55,14 @@ impl App {
     }
 
     pub fn pick_all(&mut self) {
-        let ids = self.page().all_objects().filter(|o| o.visible && !o.locked && !o.fills_panel()).map(|o| o.id).collect();
+        let ids = self.page().all_objects().filter(|o| o.visible && !self.page().fixed(o.id) && !o.fills_panel()).map(|o| o.id).collect();
         self.pick_many(ids);
     }
 
     /// Objects whose centre lies in the rectangle.
     pub fn pick_in(&mut self, r: crate::model::Rect, keep: bool) {
         let mut ids = if keep { self.picked() } else { vec![] };
-        ids.extend(self.page().all_objects().filter(|o| o.visible && !o.locked && !o.fills_panel()).filter(|o| (r.x0..=r.x1).contains(&o.pos[0]) && (r.y0..=r.y1).contains(&o.pos[1])).map(|o| o.id));
+        ids.extend(self.page().all_objects().filter(|o| o.visible && !self.page().fixed(o.id) && !o.fills_panel()).filter(|o| (r.x0..=r.x1).contains(&o.pos[0]) && (r.y0..=r.y1).contains(&o.pos[1])).map(|o| o.id));
         self.pick_many(ids);
     }
 
@@ -254,12 +254,13 @@ impl App {
     }
 
     pub fn nudge(&mut self, d: P) {
-        for id in self.picked() {
-            if let Some(o) = self.page_mut().object_mut(id).filter(|o| !o.locked) {
+        let free: Vec<u64> = self.picked().into_iter().filter(|id| !self.page().fixed(*id)).collect();
+        for id in &free {
+            if let Some(o) = self.page_mut().object_mut(*id) {
                 o.pos = add(o.pos, d);
             }
         }
-        self.settle(&self.picked());
+        self.settle(&free);
     }
 
     /// Moved things go over to the panel they ended up in and do not vanish behind its frame.

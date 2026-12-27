@@ -40,7 +40,7 @@ impl App {
                     if ui.add(super::widgets::item(tr("Export…   Ctrl+E"))).clicked() {
                         self.open_export();
                     }
-                    if ui.add_enabled(self.export.last.is_some(), super::widgets::item(tr("Export again   Ctrl+Shift+E"))).on_hover_text(tr("The same settings and the same file")).clicked() {
+                    if ui.add_enabled(self.export.last.is_some(), super::widgets::item(tr("Export again   Ctrl+Shift+E"))).on_hover_text(tr("The same settings and the same place")).clicked() {
                         self.run_export(ui.ctx(), true);
                     }
                     if ui.add(super::widgets::item(tr("Copy the page as a picture   Ctrl+Shift+C"))).on_hover_text(tr("To paste into a chat or a post")).clicked() {
@@ -147,7 +147,9 @@ impl App {
                 }
                 ui.separator();
                 ui.add(egui::TextEdit::singleline(&mut self.project.name).desired_width(180.0).background_color(Color32::TRANSPARENT)).on_hover_text(tr("Project name"));
-                ui.label(RichText::new(if self.path.is_none() { tr("Not saved to a file yet") } else if self.dirty { tr("Unsaved changes") } else { tr("Saved.") }).size(12.0).color(theme::muted()));
+                // In a small window the buttons on the right matter more.
+                let room = ui.available_width() > 360.0;
+                ui.label(RichText::new(if !room { "" } else if self.path.is_none() { tr("Not saved to a file yet") } else if self.dirty { tr("Unsaved changes") } else { tr("Saved.") }).size(12.0).color(theme::muted()));
                 ui.visuals_mut().widgets.inactive = frame;
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let b = egui::Button::new(RichText::new(tr("Export")).color(theme::on_accent()).strong()).fill(theme::accent());
@@ -530,6 +532,7 @@ impl App {
                 ui.horizontal(|ui| {
                     if ui.add(super::widgets::main_button("Recover")).clicked() {
                         self.recovery = None;
+                        self.waiting = None;
                         match storage::load(&p, &self.store) {
                             Ok(q) => {
                                 self.reset(q, None);
@@ -542,6 +545,9 @@ impl App {
                     if ui.button(tr("Delete the copy")).clicked() {
                         self.recovery = None;
                         self.drop_autosave();
+                        if let Some(p) = self.waiting.take() {
+                            self.open_path(p);
+                        }
                     }
                 });
             });
@@ -757,8 +763,11 @@ impl App {
                     super::widgets::choice(ui, &mut e.all, true, tr("All pages"));
                     super::widgets::choice(ui, &mut e.all, false, tr("Current page only"));
                 });
-                if e.all && matches!(e.format, 1 | 3) && self.project.pages.len() > 1 {
-                    ui.label(RichText::new(tf("One file for each page: {}", &[&self.project.pages.len()])).size(12.0).color(theme::muted()));
+                // PNG leaves the strips out when there are ordinary pages.
+                let prints = self.project.pages.iter().filter(|p| p.kind == PageKind::Print).count();
+                let files = if e.format == 1 && prints > 0 { prints } else { self.project.pages.len() };
+                if e.all && matches!(e.format, 1 | 3) && files > 1 {
+                    ui.label(RichText::new(tf("One file for each page: {}", &[&files])).size(12.0).color(theme::muted()));
                 }
             }
             ui.add_space(8.0);
@@ -864,9 +873,11 @@ impl App {
             }
         }
         let p = &self.project.pages[i];
+        // The file is larger than the page by its bleed.
+        let full = export::area(p, self.export.bleed);
         let size = match self.export.format {
-            0 => format!("{} × {} mm", super::widgets::number(p.w as f64, 0..=1), super::widgets::number(p.h as f64, 0..=1)),
-            1 => { let k = self.export.dpi / 25.4; format!("{:.0} × {:.0} px", p.w * k, p.h * k) }
+            0 => format!("{} × {} mm", super::widgets::number(full.w() as f64, 0..=1), super::widgets::number(full.h() as f64, 0..=1)),
+            1 => { let k = self.export.dpi / 25.4; format!("{:.0} × {:.0} px", full.w() * k, full.h() * k) }
             2 => { let w = export::PLATFORMS[self.export.platform].1 as f32; format!("{w:.0} × {:.0} px", w * p.h / p.w) }
             _ => { let k = export::share_scale(p); format!("{:.0} × {:.0} px", p.w * k, p.h * k) }
         };
@@ -889,6 +900,10 @@ impl App {
         if self.export.job.is_some() {
             return;
         }
+        if again {
+            // The kind of file belongs to its place: a picture must not land in a PDF.
+            self.export.format = self.export.last_format;
+        }
         let numbered = crate::numbers::all(&self.project);
         let whole = numbered.len();
         let want = if self.export.format == 2 { PageKind::Webtoon } else { PageKind::Print };
@@ -905,6 +920,10 @@ impl App {
             } else if !self.export.all && pages[0].kind == PageKind::Print {
                 pages = vec![crate::convert::to_webtoon(&pages, self.pacing, self.project.rtl)];
             }
+        }
+        // A project with strips alone still makes a PDF, just as the current page does.
+        if pages.is_empty() && self.export.format == 0 {
+            pages = crate::numbers::all(&self.project);
         }
         // Saving should say what is missing from the files.
         let left = if self.export.all && self.export.format != 3 && pages.len() < whole && numbered_has(&self.project, want) { whole - pages.len() } else { 0 };
@@ -931,6 +950,7 @@ impl App {
             return self.open_export();
         }
         self.export.last = Some(target.clone());
+        self.export.last_format = self.export.format;
         let _ = storage::write_export(&self.export);
         let (store, c) = (self.store.clone(), ctx.clone());
         let (format, dpi, bleed, jpeg, plat) = (self.export.format, self.export.dpi, self.export.bleed, self.export.jpeg, export::PLATFORMS[self.export.platform]);

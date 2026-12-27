@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 
 enum Step {
     Wait(u32),
+    Size(egui::Vec2),
     Move(Pos2),
     /// A piece of a smooth move in a recording.
     Glide(Pos2),
@@ -93,6 +94,7 @@ impl Robot {
                     steps.push_back(Step::Key(k, mods));
                 }
                 "shot" => steps.push_back(Step::Shot(rest.into())),
+                "size" => steps.push_back(Step::Size(egui::vec2(num[0], num[1]))),
                 "film" => steps.push_back(Step::Film(Some(rest.into()))),
                 "cut" => steps.push_back(Step::Film(None)),
                 "quit" => steps.push_back(Step::Quit),
@@ -122,6 +124,7 @@ impl Robot {
         }
         match self.steps.pop_front() {
             Some(Step::Wait(n)) => self.wait = n,
+            Some(Step::Size(s)) => ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(s)),
             // A recording shows the way of the pointer and the typing, a test jumps.
             Some(Step::Move(p)) if self.film.is_some() && self.at.distance(p) > 1.0 => {
                 let n = if self.down { 5.0 } else { (self.at.distance(p) / 22.0).clamp(4.0, 30.0) };

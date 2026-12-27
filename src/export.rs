@@ -304,7 +304,12 @@ pub fn episode(files: &[PathBuf], canvas: bool) -> String {
         return crate::i18n::tf("Files saved: {n}, {mb:.1} MB in total", &[&n, &mb]);
     }
     let s = crate::i18n::tf("Saved {n} of 100 allowed files, {mb:.1} of 20 MB", &[&n, &mb]);
-    if n > 100 || mb > 20.0 { crate::i18n::tf("Too much for one episode, split it. {s}", &[&s]) } else { s }
+    if too_much(files) { crate::i18n::tf("Too much for one episode, split it. {s}", &[&s]) } else { s }
+}
+
+/// More than WEBTOON CANVAS takes in one episode.
+fn too_much(files: &[PathBuf]) -> bool {
+    files.len() > 100 || files.iter().filter_map(|f| std::fs::metadata(f).ok()).map(|m| m.len()).sum::<u64>() > 20_000_000
 }
 
 /// Summary of several episodes at once; platform limits apply to each of them.
@@ -312,7 +317,7 @@ pub fn all_episodes(parts: &[Vec<PathBuf>], canvas: bool) -> String {
     if let [one] = parts {
         return episode(one, canvas);
     }
-    let over: Vec<String> = parts.iter().enumerate().filter(|(_, f)| canvas && episode(f, true).starts_with("Too much")).map(|(i, _)| (i + 1).to_string()).collect();
+    let over: Vec<String> = parts.iter().enumerate().filter(|(_, f)| canvas && too_much(f)).map(|(i, _)| (i + 1).to_string()).collect();
     let s = crate::i18n::tf("Episodes saved: {}, files in total {}", &[&parts.len(), &parts.iter().map(Vec::len).sum::<usize>()]);
     if over.is_empty() { s } else { crate::i18n::tf("{s}. Too big for WEBTOON: {}", &[&s, &over.join(", ")]) }
 }

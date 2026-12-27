@@ -957,7 +957,7 @@ impl App {
     fn script_tab(&mut self, ui: &mut Ui) {
         use crate::script::Item;
         title(ui, "Script", tr("Paste your text, then drag the lines onto panels. They turn into balloons by themselves."));
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             for (texts, edit, name) in [(false, true, tr("Text")), (false, false, tr("Lines")), (true, false, tr("All texts"))] {
                 let on = self.texts.open == texts && (texts || self.script_edit == edit);
                 if super::widgets::chip(ui, on, name).clicked() {

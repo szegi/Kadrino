@@ -215,6 +215,11 @@ impl Page {
     pub fn object_mut(&mut self, id: u64) -> Option<&mut Object> {
         self.all_objects_mut().find(|o| o.id == id)
     }
+    /// Whether the object must stay as it is: locked itself, or on a locked or hidden layer.
+    pub fn fixed(&self, id: u64) -> bool {
+        self.object(id).is_some_and(|o| o.locked)
+            || self.panels.iter().flat_map(|k| &k.layers).any(|l| (l.locked || !l.visible) && l.objects.iter().any(|o| o.id == id))
+    }
     /// The panel the object belongs to.
     pub fn owner(&self, id: u64) -> Option<u64> {
         self.panels

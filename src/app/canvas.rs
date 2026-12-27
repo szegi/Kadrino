@@ -128,6 +128,14 @@ impl App {
         if now == self.was_picked || self.drag.is_some() {
             return;
         }
+        // With nothing selected a page moved aside comes back to the middle, once the panel is gone.
+        if now.is_none() && !self.page_open {
+            if self.view.full.max.x - rect.max.x < 1.0 {
+                self.was_picked = None;
+                self.view.fit |= self.view.fitted;
+            }
+            return;
+        }
         // The panel has to stand still first.
         if now.is_some() && (rect.max.x - (self.view.full.max.x - super::inspector::WIDTH)).abs() > 1.0 && !self.roomy {
             return;
@@ -322,6 +330,8 @@ impl App {
             // The page stands where neither the tools nor the right panel will cover it, the same in every tab.
             let left = rect.min.x + MODES;
             let right = if self.roomy { rect.max.x } else { self.view.full.max.x - super::inspector::WIDTH };
+            // In a small window that would leave a tiny page: it takes the whole place and moves when needed.
+            let right = if right - left < 420.0 { rect.max.x } else { right };
             let kx = ((right - left).max(200.0) - 40.0) / b.w();
             let ky = (rect.height() - 40.0) / b.h();
             if webtoon && ky < kx * 0.6 {
@@ -455,7 +465,7 @@ impl App {
         // A locked character hides what is below it. A locked background lets clicks through.
         // First what is really visible under the cursor, only then empty corners of boxes.
         let hit = self.hit_by(p, true, &|o| o.hit(p) && self.store.solid(o, p)).or_else(|| self.hit_with(p, true));
-        hit.filter(|id| self.page().object(*id).is_some_and(|o| !o.locked))
+        hit.filter(|id| self.page().object(*id).is_some() && !self.page().fixed(*id))
     }
 
     fn hit_with(&self, p: P, shut: bool) -> Option<u64> {
@@ -610,7 +620,7 @@ impl App {
             return if matches!(self.drag, Some(Drag::Marquee { .. })) { CursorIcon::Default } else { CursorIcon::Grabbing };
         }
         let near = |p: P| m.s(p).distance(s) < reach();
-        if let Some(o) = self.object.and_then(|id| self.page().object(id)).filter(|o| !o.locked && !o.fills_panel() && self.more.is_empty()) {
+        if let Some(o) = self.object.and_then(|id| self.page().object(id)).filter(|o| !self.page().fixed(o.id) && !o.fills_panel() && self.more.is_empty()) {
             if near(rot_handle(o, m.zoom)) {
                 return CursorIcon::Alias;
             }
@@ -755,7 +765,7 @@ impl App {
             return Some(Drag::RayCenter { id });
         }
         // Handles of the selected object come first.
-        if let Some(o) = self.object.and_then(|id| self.page().object(id)).filter(|o| !o.locked).cloned()
+        if let Some(o) = self.object.and_then(|id| self.page().object(id)).filter(|o| !self.page().fixed(o.id)).cloned()
             && !o.fills_panel() && self.more.is_empty() {
                 if let Kind::Bubble(b) = &o.kind
                     && b.shape.has_tail() {
@@ -791,7 +801,7 @@ impl App {
             return Some(Drag::ResizeMany { orig: self.picked_objects(), frame, corner });
         }
         // What is visible under the cursor moves. An object picked in the layer list may lie lower.
-        let free = |id: &u64| self.page().object(*id).is_some_and(|o| o.hit(p) && !o.locked);
+        let free = |id: &u64| self.page().object(*id).is_some_and(|o| o.hit(p)) && !self.page().fixed(*id);
         let top = self.hit_object(p);
         let id = self.object.filter(|id| self.held == Some(*id) && free(id)).or(top).or(self.object.filter(free));
         // With Shift, on an empty place or an unselected background, dragging selects with a rectangle.
@@ -827,7 +837,7 @@ impl App {
                 return Some(Drag::Focus { id, start: p, from, half, size: [r.w() * if o.flip { -1.0 } else { 1.0 }, r.h()] });
             }
         }
-        let rest = self.picked_objects().iter().filter(|x| x.id != id && !x.locked && !x.fills_panel()).map(|x| (x.id, x.pos)).collect();
+        let rest = self.picked_objects().iter().filter(|x| x.id != id && !self.page().fixed(x.id) && !x.fills_panel()).map(|x| (x.id, x.pos)).collect();
         (!o.fills_panel()).then_some(Drag::Move { orig: o, rest, start: p })
     }
 
@@ -1111,7 +1121,7 @@ impl App {
     /// The selected ray effect and its centre on the page.
     fn ray_center(&self) -> Option<(u64, P)> {
         let id = self.object.filter(|_| self.more.is_empty())?;
-        let o = self.page().object(id).filter(|o| !o.locked)?;
+        let o = self.page().object(id).filter(|o| !self.page().fixed(o.id))?;
         let Kind::Tone(t) = &o.kind else { return None };
         let r = self.tone_rect(id).filter(|_| t.kind == ToneKind::Focus)?;
         Some((id, [r.x0 + r.w() * t.center[0], r.y0 + r.h() * t.center[1]]))
@@ -1332,7 +1342,7 @@ impl App {
                 p.circle_filled(m.s(c), 7.0, GUIDE);
                 p.circle_stroke(m.s(c), 7.0, Stroke::new(2.0, Color32::WHITE));
             }
-            if !o.fills_panel() && !o.locked && self.tab != Tab::Draw && self.more.is_empty() {
+            if !o.fills_panel() && !self.page().fixed(o.id) && self.tab != Tab::Draw && self.more.is_empty() {
                 if let Kind::Bubble(b) = &o.kind {
                     for t in b.tails.iter().filter(|_| b.shape.has_tail()) {
                         for q in &t.mids {
@@ -1441,7 +1451,7 @@ impl App {
     /// The frame around several selected objects, when all of them may be scaled.
     fn common_frame(&self) -> Option<R> {
         let all = self.picked_objects();
-        if all.len() < 2 || self.tab == Tab::Draw || self.layout_mode() || all.iter().any(|o| o.locked || o.fills_panel()) {
+        if all.len() < 2 || self.tab == Tab::Draw || self.layout_mode() || all.iter().any(|o| self.page().fixed(o.id) || o.fills_panel()) {
             return None;
         }
         all.iter().map(|o| geom::bbox(&o.corners())).reduce(|a, b| a.union(&b))
@@ -1495,9 +1505,9 @@ impl App {
                     let bare = &mut ui.visuals_mut().widgets.inactive;
                     (bare.weak_bg_fill, bare.bg_stroke) = (Color32::TRANSPARENT, Stroke::NONE);
                     ui.spacing_mut().interact_size.y = 28.0;
-                    let free = all.iter().any(|o| !o.locked);
+                    let free = all.iter().any(|o| !self.page().fixed(o.id));
                     if let Some(o) = &one {
-                        self.quick_one(ui, o);
+                        self.quick_one(ui, o, inside.width() < 345.0);
                     } else {
                         ui.menu_button(tr("Align"), |ui| ui.horizontal(|ui| self.align_buttons(ui)));
                         let grouped = all[0].group != 0 && all.iter().all(|o| o.group == all[0].group);
@@ -1548,13 +1558,13 @@ impl App {
         });
     }
 
-    fn quick_one(&mut self, ui: &mut Ui, o: &Object) {
+    fn quick_one(&mut self, ui: &mut Ui, o: &Object, tight: bool) {
         match &o.kind {
             Kind::Bubble(_) | Kind::Text(_) => {
                 if ui.button(tr("Edit text")).on_hover_text("Enter").clicked() {
                     self.editing = Some(o.id);
                 }
-                for (n, k) in [("A−", 1.0 / 1.15), ("A+", 1.15)] {
+                for (n, k) in [("A−", 1.0 / 1.15), ("A+", 1.15)].into_iter().filter(|_| !tight) {
                     if ui.button(n).on_hover_text(tr("Smaller or larger letters")).clicked() {
                         let mut o = o.clone();
                         if let Kind::Bubble(BubbleObj { text, .. }) | Kind::Text(TextObj { text, .. }) = &mut o.kind {
@@ -1585,7 +1595,7 @@ impl App {
             }
             _ => {}
         }
-        if matches!(o.kind, Kind::Character(_) | Kind::Image(_)) && ui.button(tr("Mirror")).on_hover_text("H").clicked() {
+        if !tight && matches!(o.kind, Kind::Character(_) | Kind::Image(_)) && ui.button(tr("Mirror")).on_hover_text("H").clicked() {
             self.mirror();
         }
     }
@@ -1644,9 +1654,15 @@ impl App {
         let mut done = false;
         area.show(ui.ctx(), |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
-                let e = ui.add(egui::TextEdit::multiline(&mut text.text).align(Align2::LEFT_TOP).desired_width(w).desired_rows(2).font(FontId::proportional(16.0)));
+                let e = ui.add(egui::TextEdit::multiline(&mut text.text).id_salt(("edit-on-page", id)).align(Align2::LEFT_TOP).desired_width(w).desired_rows(2).font(FontId::proportional(16.0)));
                 if !e.has_focus() && !e.lost_focus() {
                     e.request_focus();
+                    // Undo in the field goes back only over what is typed now.
+                    if let Some(mut s) = egui::TextEdit::load_state(ui.ctx(), e.id) {
+                        s.clear_undoer();
+                        s.store(ui.ctx(), e.id);
+                    }
+                    self.text_before = text.text.clone();
                     if std::mem::take(&mut self.fresh_text) || i18n::is(&text.text, "Type text") {
                         select_all(ui.ctx(), e.id, &text.text);
                     }
