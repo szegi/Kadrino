@@ -11,7 +11,7 @@ pub const STEPS: usize = 24;
 pub const MANY: usize = 40;
 
 /// A point of the outline and the handles of the edge that leaves it. Without handles the edge is straight.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Node {
     pub p: P,
     pub out: Option<[P; 2]>,

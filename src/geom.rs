@@ -538,6 +538,21 @@ pub fn move_edges(orig: &[Panel], group: &[(EdgeRef, bool)], d: f32) -> Option<V
 
 /// Changes gutter widths on the whole page, keeping the layout.
 pub fn set_gutters(page: &mut Page, gx: f32, gy: f32) {
+    if page.kind != crate::model::PageKind::Webtoon && crate::fit::shaped(&page.panels) {
+        // The places in the layout move, and the outlines are worked out from them.
+        let mut plain = page.clone();
+        plain.panels = crate::fit::homes(&page.panels);
+        set_gutters(&mut plain, gx, gy);
+        (page.gutter_x, page.gutter_y) = (plain.gutter_x, plain.gutter_y);
+        let edits: Vec<_> = plain.panels.iter().map(|k| (k.id, crate::fit::Edit::Home(k.nodes()))).collect();
+        for (id, v, cell) in crate::fit::resolve(page, &edits) {
+            if let Some(k) = page.panel_mut(id) {
+                k.set_nodes(&v);
+                k.cell = cell;
+            }
+        }
+        return;
+    }
     let mut gy = gy;
     if page.kind == crate::model::PageKind::Webtoon {
         // On a strip the panels keep their height and move down.

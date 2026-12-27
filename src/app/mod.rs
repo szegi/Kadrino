@@ -17,6 +17,7 @@ mod widgets;
 
 use crate::assets::{self, CharSpec};
 use crate::bubble;
+use crate::fit;
 use crate::geom::{self, add, sub};
 use crate::aim::{self, tail_down};
 use crate::i18n::{self, Lang, tf, tr};
@@ -271,7 +272,6 @@ pub struct App {
     /// The page before trying layouts and right after the last one.
     tried: Option<(Page, Page)>,
     /// Outlines of the panels before the first of the shapes tried in a row, and after the last one.
-    shape_tried: Option<[Vec<(u64, Vec<crate::curve::Node>)>; 2]>,
     /// Neighbouring panels adapt when one changes.
     pub follow: bool,
     /// The shape of the knife and of a new panel.
@@ -461,7 +461,6 @@ impl App {
             stack_bg: false,
             nudged: -9.0,
             tried: None,
-            shape_tried: None,
             follow: storage::read_follow(),
             cut: geom::Cut::Straight,
             new_shape: geom::SHAPES[0],
@@ -1501,36 +1500,60 @@ impl App {
 
     /// A ready shape for the panels; the neighbours take the room that is left.
     pub fn give_shape(&mut self, ids: &[u64], name: &str) {
-        // The next shape is tried on the outlines from before the first one, so the neighbours come back.
-        let lines = |p: &Page| p.panels.iter().map(|k| (k.id, k.nodes())).collect::<Vec<_>>();
-        let now = lines(self.page());
-        let base = match self.shape_tried.take() {
-            Some([base, last]) if last == now => base,
-            _ => now.clone(),
-        };
-        let follow = self.follow;
-        let page = self.page_mut();
-        for (k, ((_, v), (_, old))) in page.panels.iter_mut().zip(now.iter().zip(&base)) {
-            if v != old {
-                *k = canvas::reflow(k, old);
-            }
+        // The shape is measured by the place in the layout, so trying many of them changes nothing around.
+        let page = self.page();
+        let new = |id: &u64| page.panel(*id).map(|k| crate::geom::shape(name, crate::geom::bbox(&crate::curve::flat(&k.home()).0))).map(|v| (*id, fit::Edit::Own(crate::curve::plain(&v))));
+        let edits: Vec<_> = ids.iter().filter_map(new).collect();
+        let orig = page.panels.clone();
+        if self.follow {
+            return self.refit(&orig, &edits, true);
         }
-        for id in ids {
-            let Some(was) = page.panel(*id).map(|k| k.bbox()) else { continue };
-            let new = crate::geom::shape(name, was);
-            let near = if follow { crate::fit::around(page, *id, was, &new, ids) } else { vec![] };
-            if let Some(k) = page.panel_mut(*id) {
-                k.set_shape(new);
+        for (id, e) in edits {
+            if let (Some(k), fit::Edit::Own(v)) = (self.page_mut().panel_mut(id), e) {
+                k.set_nodes(&v);
+                k.cell = None;
                 aim::pull_in(k);
             }
-            for (q, v) in near {
-                if let Some(k) = page.panel_mut(q) {
-                    *k = canvas::reflow(k, &v);
-                    aim::pull_in(k);
-                }
+        }
+    }
+
+    /// Changes panels counted from the starting ones, together with all that lie around.
+    fn refit(&mut self, orig: &[Panel], edits: &[(u64, fit::Edit)], pull: bool) {
+        self.page_mut().panels = orig.to_vec();
+        for (id, v, cell) in fit::resolve(self.page(), edits) {
+            let Some(k) = self.page_mut().panel_mut(id) else { continue };
+            // The chosen shape is cut out of the panel; around it the contents go with the panel.
+            if pull && edits.iter().any(|e| e.0 == id) {
+                k.set_nodes(&v);
+            } else {
+                *k = canvas::reflow(k, &v);
+            }
+            k.cell = cell;
+            if pull {
+                aim::pull_in(k);
             }
         }
-        self.shape_tried = Some([base, lines(self.page())]);
+    }
+
+    /// A panel gets a new frame: `d` is the way of its corner. Lines shared with other panels move along.
+    fn stretch_panel(&mut self, orig: &[Panel], id: u64, corner: usize, d: P) {
+        let mut plain = self.page().clone();
+        plain.panels = fit::homes(orig);
+        let Some(i) = plain.panels.iter().position(|k| k.id == id) else { return };
+        if !plain.panels[i].is_box() {
+            return;
+        }
+        for (axis, sign) in [(0, if corner == 1 || corner == 2 { 1.0 } else { -1.0 }), (1, if corner >= 2 { 1.0 } else { -1.0 })] {
+            let c = plain.panels[i].corners();
+            let Some(e) = (0..c.len()).find(|&e| crate::geom::edge_normal(&c, e)[axis] * sign > 0.9) else { continue };
+            let group = crate::geom::linked_edges(&plain, (i, e));
+            let from = plain.panels.clone();
+            for (j, v) in canvas::push_edges(&from, &group, d[axis] * sign) {
+                plain.panels[j].set_corners(v);
+            }
+        }
+        let edits: Vec<_> = plain.panels.iter().map(|k| (k.id, fit::Edit::Home(k.nodes()))).collect();
+        self.refit(orig, &edits, false);
     }
 
     pub fn add_script(&mut self, i: usize, at: Option<P>) {

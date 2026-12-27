@@ -48,6 +48,10 @@ resvg = { path = "vendor/resvg" }
 [profile.dev.package."*"]
 opt-level = 3
 
+# The geometry tests measure thousands of outlines.
+[profile.test]
+opt-level = 1
+
 [profile.release]
 lto = "thin"
 codegen-units = 4

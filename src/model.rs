@@ -359,6 +359,9 @@ pub struct Panel {
     pub fill: Option<Rgb>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sketch: Option<Sketch>,
+    /// The place in the layout, when the outline differs from it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cell: Option<Box<crate::fit::Cell>>,
     pub layers: Vec<Layer>,
 }
 
@@ -380,6 +383,7 @@ impl Panel {
             border_color: BLACK,
             fill: Some(WHITE),
             sketch: None,
+            cell: None,
             layers: [L_BG, L_COLOR, L_INK, L_SKETCH, L_TEXT]
                 .iter()
                 .map(|n| Layer { export: *n != L_SKETCH, ..Layer::new(n) })

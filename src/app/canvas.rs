@@ -8,12 +8,13 @@ type R = crate::model::Rect;
 
 pub enum Drag {
     Pan,
-    Edge { group: Vec<(EdgeRef, bool)>, orig: Vec<Panel>, start: P, normal: P },
-    Vertex { panel: u64, index: usize, orig: Panel },
+    /// `places` are the panels in their places in the layout, when some have shapes of their own.
+    Edge { group: Vec<(EdgeRef, bool)>, orig: Vec<Panel>, places: Option<Vec<Panel>>, start: P, normal: P },
+    Vertex { panel: u64, index: usize, orig: Vec<Panel> },
     /// The outline in "Points" mode.
     Shape(Box<super::points::Reshape>),
     /// Stretching a panel by a corner of the frame around it.
-    Size { orig: Panel, corner: usize },
+    Size { id: u64, orig: Vec<Panel>, corner: usize },
     MovePanel { ids: Vec<u64>, orig: Vec<Panel>, start: P },
     Knife { start: P },
     NewPanel { start: P },
@@ -84,6 +85,7 @@ impl Map {
 /// A panel with a new shape; the objects keep their relative places.
 pub(super) fn reflow(orig: &Panel, shape: &[Node]) -> Panel {
     let mut k = orig.clone();
+    k.cell = None;
     k.set_nodes(shape);
     let (a, b) = (orig.bbox(), k.bbox());
     for o in k.objects_mut() {
@@ -99,22 +101,36 @@ pub(super) fn reflow(orig: &Panel, shape: &[Node]) -> Panel {
     k
 }
 
-/// A panel with the given width and height; the top left corner stays in place.
-pub(super) fn resized(orig: &Panel, w: f32, h: f32) -> Panel {
-    let b = orig.bbox();
-    stretched(orig, [b.x0, b.y0], [w / b.w(), h / b.h()])
-}
-
 fn stretched(orig: &Panel, fixed: P, k: P) -> Panel {
     let scale = |p: P| [0, 1].map(|i| fixed[i] + (p[i] - fixed[i]) * k[i]);
     let v: Vec<Node> = orig.nodes().iter().map(|n| Node { p: scale(n.p), out: n.out.map(|o| o.map(scale)) }).collect();
-    reflow(orig, &v)
+    let mut q = reflow(orig, &v);
+    q.carry(orig, scale);
+    q
+}
+
+/// Moves a group of edges; when the full way would turn a panel inside out, as far as possible.
+pub(super) fn push_edges(orig: &[Panel], group: &[(EdgeRef, bool)], d: f32) -> Vec<(usize, Vec<P>)> {
+    let moved = geom::move_edges(orig, group, d).or_else(|| {
+        let (mut lo, mut hi) = (0.0, 1.0);
+        let mut best = None;
+        for _ in 0..12 {
+            let mid = (lo + hi) / 2.0;
+            match geom::move_edges(orig, group, d * mid) {
+                Some(v) => (lo, best) = (mid, Some(v)),
+                None => hi = mid,
+            }
+        }
+        best
+    });
+    moved.unwrap_or_default()
 }
 
 fn shift_panel(orig: &Panel, d: P) -> Panel {
     let mut k = orig.clone();
     k.poly.iter_mut().for_each(|p| *p = add(*p, d));
     k.objects_mut().for_each(|o| o.pos = add(o.pos, d));
+    k.carry(orig, |p| add(p, d));
     k
 }
 
@@ -463,6 +479,62 @@ impl App {
         best.1
     }
 
+    /// The edges that move together with this one. When some panels have shapes of their own,
+    /// the lines of the layout move, and the outlines are worked out from them.
+    fn edge_group(&self, e: EdgeRef) -> (Vec<(EdgeRef, bool)>, Option<Vec<Panel>>) {
+        let page = self.page();
+        if !crate::fit::shaped(&page.panels) {
+            return (geom::linked_edges(page, e), None);
+        }
+        let mut plain = page.clone();
+        plain.panels = crate::fit::homes(&page.panels);
+        let (now, home) = (page.panels[e.0].corners(), plain.panels[e.0].corners());
+        let n = geom::edge_normal(&now, e.1);
+        let mid = lerp(now[e.1], now[(e.1 + 1) % now.len()], 0.5);
+        let off = |i: usize| dot(geom::sub(home[i], mid), n).abs();
+        let same = (0..home.len()).filter(|i| geom::movable(&home, *i) && dot(geom::edge_normal(&home, *i), n) > 0.95).min_by(|a, b| off(*a).total_cmp(&off(*b)));
+        match same {
+            Some(i) => (geom::linked_edges(&plain, (e.0, i)), Some(plain.panels)),
+            None => (vec![(e, true)], None),
+        }
+    }
+
+    /// Moves a group of edges by `d` along their normal.
+    fn push_edge(&mut self, orig: &[Panel], places: Option<&[Panel]>, group: &[(EdgeRef, bool)], d: f32, linked: bool) {
+        let v = push_edges(places.unwrap_or(orig), group, d);
+        if let Some(places) = places {
+            let mut next = places.to_vec();
+            v.into_iter().for_each(|(i, to)| next[i].set_corners(to));
+            let edits: Vec<_> = next.iter().map(|k| (k.id, crate::fit::Edit::Home(k.nodes()))).collect();
+            return self.refit(orig, &edits, false);
+        }
+        for (i, to) in v {
+            let new = curve::slide(&orig[i].nodes(), &to);
+            if linked && crate::fit::shaped(orig) {
+                // An edge that only this panel has, such as a slanted side.
+                self.refit(orig, &[(orig[i].id, crate::fit::Edit::Own(new))], false);
+            } else {
+                self.page_mut().panels[i] = reflow(&orig[i], &new);
+            }
+        }
+    }
+
+    /// A panel stretched by a corner of its frame; `d` is the way of that corner.
+    pub(super) fn scale_panel(&mut self, orig: &[Panel], id: u64, corner: usize, d: P) {
+        let Some(i) = orig.iter().position(|k| k.id == id) else { return };
+        if self.follow && crate::fit::homes(&orig[i..=i])[0].is_box() {
+            return self.stretch_panel(orig, id, corner, d);
+        }
+        let b = orig[i].bbox();
+        let c = b.poly();
+        let (from, fixed) = (c[corner], c[(corner + 2) % 4]);
+        let k = stretched(&orig[i], fixed, [0, 1].map(|a| 1.0 + d[a] / (from[a] - fixed[a])));
+        if self.follow {
+            return self.refit(orig, &[(id, crate::fit::Edit::Own(k.nodes()))], false);
+        }
+        self.page_mut().panels[i] = k;
+    }
+
     /// The topmost visible and unlocked object under the cursor.
     pub(super) fn hit_object(&self, p: P) -> Option<u64> {
         // A locked character hides what is below it. A locked background lets clicks through.
@@ -736,16 +808,16 @@ impl App {
             // Delete should remove what is shown as selected.
             self.select_object(None);
             if let Some((id, index)) = self.hit_vertex(m, s) {
-                return Some(Drag::Vertex { panel: id, index, orig: self.page().panel(id)?.clone() });
+                return Some(Drag::Vertex { panel: id, index, orig: self.page().panels.clone() });
             }
             if let Some((orig, corner)) = self.hit_frame(m, s) {
-                return Some(Drag::Size { orig, corner });
+                return Some(Drag::Size { id: orig.id, orig: self.page().panels.clone(), corner });
             }
             if let Some(e) = self.hit_edge(m, s) {
                 let page = self.page();
                 let normal = geom::edge_normal(&page.panels[e.0].corners(), e.1);
-                let group = if shift || !self.follow { vec![(e, true)] } else { geom::linked_edges(page, e) };
-                let d = Drag::Edge { group, orig: page.panels.clone(), start: p, normal };
+                let (group, places) = if shift || !self.follow { (vec![(e, true)], None) } else { self.edge_group(e) };
+                let d = Drag::Edge { group, orig: page.panels.clone(), places, start: p, normal };
                 self.panels = vec![self.page().panels[e.0].id];
                 return Some(d);
             }
@@ -853,46 +925,25 @@ impl App {
                 self.view.center = sub(self.view.center, delta);
                 self.view.fitted = false;
             }
-            Drag::Edge { group, orig, start, normal } => {
+            Drag::Edge { group, orig, places, start, normal } => {
                 let mut d = dot(sub(at, *start), *normal);
                 if snap {
-                    d = self.snap_edge(orig, group[0].0, *normal, d, near);
+                    d = self.snap_edge(places.as_ref().unwrap_or(orig), group[0].0, *normal, d, near);
                 }
-                // When the full move would turn the panel inside out, look for the largest possible one.
-                let moved = geom::move_edges(orig, group, d).or_else(|| {
-                    let (mut lo, mut hi) = (0.0, 1.0);
-                    let mut best = None;
-                    for _ in 0..12 {
-                        let mid = (lo + hi) / 2.0;
-                        match geom::move_edges(orig, group, d * mid) {
-                            Some(v) => (lo, best) = (mid, Some(v)),
-                            None => hi = mid,
-                        }
-                    }
-                    best
-                });
-                if let Some(v) = moved {
-                    for (i, to) in v {
-                        self.page_mut().panels[i] = reflow(&orig[i], &curve::slide(&orig[i].nodes(), &to));
-                    }
-                }
+                self.push_edge(orig, places.as_deref(), group, d, self.follow && !shift);
             }
             Drag::Vertex { panel, index, orig } => {
-                let mut to = orig.corners();
+                let Some(k) = orig.iter().find(|k| k.id == *panel) else { return };
+                let mut to = k.corners();
                 to[*index] = if snap { self.snap_point(at, *panel, &to, near) } else { at };
-                let v = curve::slide(&orig.nodes(), &to);
-                let poly = curve::flat(&v).0;
-                // A corner dragged across the opposite side would twist the panel.
-                if geom::area(&poly) * geom::area(&orig.poly).signum() > 16.0 && (!geom::crossed(&poly) || geom::crossed(&orig.poly)) {
-                    let k = reflow(orig, &v);
-                    if let Some(x) = self.page_mut().panel_mut(*panel) {
-                        *x = k;
-                    }
-                }
+                let old = k.nodes();
+                // A corner dragged across the opposite side would twist the panel; then nothing changes.
+                self.reshape(*panel, orig, &old, &curve::slide(&old, &to), !shift);
             }
             Drag::Shape(r) => self.drag_points(r, at, near, snap, shift, alt),
-            Drag::Size { orig, corner } => {
-                let b = orig.bbox();
+            Drag::Size { id, orig, corner } => {
+                let Some(one) = orig.iter().find(|k| k.id == *id) else { return };
+                let b = one.bbox();
                 let c = b.poly();
                 let (from, fixed) = (c[*corner], c[(*corner + 2) % 4]);
                 let mut k = [0, 1].map(|i| (at[i] - fixed[i]) / (from[i] - fixed[i]));
@@ -900,10 +951,8 @@ impl App {
                     k = [k[0].max(k[1]); 2];
                 }
                 let k = [k[0].max(10.0 / b.w()), k[1].max(10.0 / b.h())];
-                let k = stretched(orig, fixed, k);
-                if let Some(x) = self.page_mut().panel_mut(orig.id) {
-                    *x = k;
-                }
+                let d = [0, 1].map(|i| (k[i] - 1.0) * (from[i] - fixed[i]));
+                self.scale_panel(orig, *id, *corner, d);
             }
             Drag::MovePanel { ids, orig, start } => {
                 let mut d = sub(at, *start);
@@ -1306,8 +1355,11 @@ impl App {
         // Highlights the edges that will move together.
         if self.layout_mode() && self.tool == PanelTool::Edit {
             let group = match (&self.drag, resp.hover_pos()) {
-                (Some(Drag::Edge { group, .. }), _) => group.clone(),
-                (None, Some(s)) if self.hit_vertex(m, s).is_none() => self.hit_edge(m, s).map(|e| if self.follow { geom::linked_edges(self.page(), e) } else { vec![(e, true)] }).unwrap_or_default(),
+                (Some(Drag::Edge { group, places: None, .. }), _) => group.clone(),
+                (None, Some(s)) if self.hit_vertex(m, s).is_none() => self.hit_edge(m, s).map_or(vec![], |e| match self.edge_group(e) {
+                    (group, None) if self.follow => group,
+                    _ => vec![(e, true)],
+                }),
                 _ => vec![],
             };
             for ((pi, ei), _) in group {
@@ -1708,3 +1760,7 @@ pub fn select_all(ctx: &egui::Context, id: egui::Id, text: &str) {
 fn rot_handle(o: &Object, zoom: f32) -> P {
     o.to_page([0.0, -o.size[1] / 2.0 - 24.0 / zoom])
 }
+
+#[cfg(test)]
+#[path = "canvas_adapt.rs"]
+mod adapt;

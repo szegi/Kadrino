@@ -257,7 +257,13 @@ pub fn renew(k: &mut Panel) {
 }
 
 pub fn shift(k: &mut Panel, d: P) {
-    k.poly.iter_mut().for_each(|p| *p = crate::geom::add(*p, d));
+    if k.cell.is_some() {
+        let was = k.clone();
+        k.poly.iter_mut().for_each(|p| *p = crate::geom::add(*p, d));
+        k.carry(&was, |p| crate::geom::add(p, d));
+    } else {
+        k.poly.iter_mut().for_each(|p| *p = crate::geom::add(*p, d));
+    }
     k.objects_mut().for_each(|o| o.pos = crate::geom::add(o.pos, d));
 }
 

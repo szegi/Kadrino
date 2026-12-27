@@ -4,6 +4,7 @@ pub mod app;
 pub mod assets;
 pub mod booklet;
 pub mod bubble;
+pub mod clip;
 pub mod cmyk;
 pub mod convert;
 pub mod curve;

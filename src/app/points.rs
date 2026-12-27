@@ -144,7 +144,7 @@ impl App {
     }
 
     /// Puts in the new outline; neighbours across the gutter bend along with it.
-    fn reshape(&mut self, id: u64, orig: &[Panel], old: &[Node], new: &[Node], linked: bool) -> bool {
+    pub(super) fn reshape(&mut self, id: u64, orig: &[Panel], old: &[Node], new: &[Node], linked: bool) -> bool {
         let Some(i) = orig.iter().position(|k| k.id == id) else { return false };
         let was = geom::area(&orig[i].poly);
         let flat = curve::flat(new).0;
@@ -153,11 +153,23 @@ impl App {
             return false;
         }
         let page = self.page();
-        let mut all = if linked && self.follow { curve::follow(orig, i, old, new, |n| geom::gutter_for(page, n)) } else { vec![] };
+        let linked = linked && self.follow;
+        let own = vec![(id, crate::fit::Edit::Own(new.to_vec()))];
+        if linked && crate::fit::shaped(orig) {
+            self.refit(orig, &own, false);
+            return true;
+        }
+        let mut all = if linked { curve::follow(orig, i, old, new, |n| geom::gutter_for(page, n)) } else { vec![] };
+        let all_alone = all.is_empty();
         all.push((i, new.to_vec()));
         let mut next = orig.to_vec();
         for (j, v) in all {
             next[j] = reflow(&orig[j], &v);
+        }
+        // Where the edges cannot simply bend together, the panels around fill the room that is left.
+        if linked && (all_alone || crate::fit::squeezed(orig, &next, i)) {
+            self.refit(orig, &own, false);
+            return true;
         }
         self.page_mut().panels = next;
         true

@@ -671,8 +671,9 @@ impl App {
                 super::widgets::field(ui, "size");
                 let mut on = drag(ui, &mut w);
                 on |= drag(ui, &mut h);
-                if on && let Some(k) = self.page_mut().panel_mut(first.id) {
-                    *k = super::canvas::resized(&first, w, h);
+                if on {
+                    let orig = self.page().panels.clone();
+                    self.scale_panel(&orig, first.id, 2, [w - b.w(), h - b.h()]);
                 }
             });
         }
@@ -1187,7 +1188,11 @@ fn reshape(p: &mut Page, w: f32, h: f32, bleed: f32, margin: f32) {
     let at = |v: P| [line(v[0], [edge.x0, safe.x0, safe.x1, edge.x1], [out.x0, to.x0, to.x1, out.x1]), line(v[1], [edge.y0, safe.y0, safe.y1, edge.y1], [out.y0, to.y0, to.y1, out.y1])];
     for k in &mut p.panels {
         let a = k.bbox();
+        let was = k.cell.is_some().then(|| k.clone());
         k.poly.iter_mut().for_each(|v| *v = at(*v));
+        if let Some(was) = was {
+            k.carry(&was, at);
+        }
         let b = k.bbox();
         k.objects_mut().for_each(|o| crate::convert::remap(o, a, b));
     }
