@@ -1,5 +1,11 @@
 Kadrino is a native comic editor for Windows, macOS and Linux, in English and Polish.
 
+New in 0.4.1:
+
+- The panels around a changed one adapt every time: after a ready shape, a moved edge or corner, a bend, a new size or other gutters
+- Shapes given to several panels one after another keep the gutter and no longer cover each other
+- Rectangle brings a straight layout back exactly
+
 New in 0.4.0:
 
 - Faces and poses stand as pictures in the panel on the right; point at one and the page shows it before you click
