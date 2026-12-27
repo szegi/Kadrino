@@ -329,6 +329,7 @@ pub struct App {
     pub settle: Option<(u64, P)>,
     /// Small pictures of objects for the list of layers, with the look they were made from.
     minis: HashMap<u64, (Object, TextureHandle)>,
+    panel_minis: HashMap<u64, (Panel, TextureHandle)>,
     /// Panels unfolded in the list of layers.
     opened: std::collections::HashSet<u64>,
     /// Which ready pages the start window shows.
@@ -398,6 +399,12 @@ pub struct App {
     pub folded: bool,
     /// The settings of the page show when nothing is selected.
     pub page_open: bool,
+    /// Asked for now, also in a window too small to show it by itself.
+    pub page_asked: bool,
+    /// A face or a pose under the mouse: what the character wears and what the page shows for a moment.
+    pub try_on: Option<(CharSpec, CharSpec)>,
+    /// Commands chosen lately in the palette, the last one first.
+    pub lately: Vec<&'static str>,
     /// The tool from the previous frame and a sentence about a new one, with the time it ends.
     was_tool: PanelTool,
     /// What was selected when the canvas last made room for it.
@@ -489,6 +496,7 @@ impl App {
             toast: None,
             settle: None,
             minis: HashMap::new(),
+            panel_minis: HashMap::new(),
             opened: Default::default(),
             ready: crate::starters::Sort::Comic,
             find: false,
@@ -559,7 +567,10 @@ impl App {
             layout_name: String::new(),
             roomy: false,
             folded: false,
-            page_open: false,
+            page_open: !storage::read_more().contains(inspector::NO_PAGE_PANEL),
+            page_asked: false,
+            try_on: None,
+            lately: vec![],
             was_tool: PanelTool::Edit,
             was_picked: None,
             palette: None,
@@ -1966,7 +1977,7 @@ impl App {
             // With nothing to interrupt, Escape clears the selection.
             if self.editing.is_none() && self.drag.is_none() && self.tool == PanelTool::Edit && !self.bubble_pen && !self.tone_pen {
                 if self.object.is_none() && self.panels.is_empty() {
-                    self.page_open = false;
+                    self.page_asked = false;
                 }
                 self.select_object(None);
                 self.panels.clear();
@@ -2308,7 +2319,13 @@ impl App {
 
     /// Orders a drawing of the visible part when the page or the view changed.
     fn refresh_preview(&mut self, ctx: &Context, visible: crate::model::Rect, scale: f32) {
-        let page = crate::numbers::shown(&self.project, self.page);
+        let mut page = crate::numbers::shown(&self.project, self.page);
+        if let Some((from, to)) = self.try_on.take()
+            && let Some(o) = self.object.and_then(|id| page.object_mut(id))
+            && matches!(&o.kind, Kind::Character(c) if *c == from)
+        {
+            o.dress(to);
+        }
         if self.drawn.as_ref() != Some(&page) {
             self.drawn = Some(page.clone());
             ctx.data_mut(|d| d.insert_temp(egui::Id::unique("comic-colours"), self.project.colours(8)));
@@ -2554,6 +2571,32 @@ impl App {
     }
 
     /// A small picture of an object for the list of layers.
+    /// A small picture of a whole panel for the list of layers.
+    pub fn panel_mini(&mut self, ctx: &Context, k: &Panel) -> Option<TextureHandle> {
+        let old = self.panel_minis.get(&k.id);
+        if let Some((_, t)) = old.filter(|m| m.0 == *k) {
+            return Some(t.clone());
+        }
+        let old = old.map(|m| m.1.clone());
+        if self.thumb_budget == 0 || self.drag.is_some() {
+            ctx.request_repaint();
+            return old;
+        }
+        let key = format!("panel{}", k.id);
+        self.forget_thumb(&key);
+        let b = k.bbox();
+        let t = self.thumb_panel(ctx, &key, || {
+            let mut k = k.clone();
+            aim::shift(&mut k, [-b.x0, -b.y0]);
+            (k, [b.w().max(1.0), b.h().max(1.0)])
+        })?;
+        if self.panel_minis.len() > 200 {
+            self.panel_minis.clear();
+        }
+        self.panel_minis.insert(k.id, (k.clone(), t.clone()));
+        Some(t)
+    }
+
     pub fn mini(&mut self, ctx: &Context, o: &Object) -> Option<TextureHandle> {
         let mut o = Object { pos: [o.size[0] / 2.0, o.size[1] / 2.0], rot: 0.0, visible: true, locked: false, pop: Pop::None, group: 0, ..o.clone() };
         let old = self.minis.get(&o.id);

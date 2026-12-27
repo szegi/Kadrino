@@ -1,5 +1,5 @@
 //! The left tool rail and the panel with ready elements.
-use super::widgets::{Glyph, glyph_button, card, chips, switch, color, icon, pick, section, slider, title};
+use super::widgets::{Glyph, ListRow, glyph_button, card, chips, switch, color, icon, pick, section, slider, title};
 use super::*;
 use egui::{Align2, FontId, RichText, Sense, Stroke, Ui, pos2, vec2};
 
@@ -92,18 +92,19 @@ impl App {
     }
 
     fn search_field(&mut self, ui: &mut Ui, hint: &str) {
-        let e = ui.add(egui::TextEdit::singleline(&mut self.search).hint_text(hint).desired_width(f32::INFINITY)).on_hover_text("Ctrl+F");
+        let e = ui.add(egui::TextEdit::singleline(&mut self.search).hint_text(hint).desired_width(if ui.layout().is_horizontal() { ui.available_width() - 2.0 } else { f32::INFINITY })).on_hover_text("Ctrl+F");
         if std::mem::take(&mut self.find) {
             e.request_focus();
             super::canvas::select_all(ui.ctx(), e.id, &self.search);
         }
     }
 
-    /// The choice between adding and replacing, always in its place so that the cards do not jump.
+    /// Shown only after "Replace…", so that the cards never jump when something gets selected.
     fn swap_row(&mut self, ui: &mut Ui, on: bool) {
         self.swap &= on;
-        let how = if on { tr("Alt + click on a card also replaces what is selected") } else { tr("Select something of this kind on the page first") };
-        super::widgets::switch_with(ui, &[(false, "Add new"), (true, "Replace selected")], &["", how], |i| on || i == 0, &mut self.swap);
+        if self.swap {
+            super::widgets::switch_with(ui, &[(false, "Add new"), (true, "Replace selected")], &["", tr("Alt + click on a card also replaces what is selected")], &mut self.swap);
+        }
     }
 
     fn offer(&mut self, r: &egui::Response, d: Drop) {
@@ -140,6 +141,10 @@ impl App {
             && let Some(s) = self.shape_cards(ui, self.new_shape, 99)
         {
             self.new_shape = s;
+        }
+        // The layouts change the whole page, so they do not stand under the shapes.
+        if self.tool == PanelTool::Add {
+            return;
         }
 
         if self.page().kind == PageKind::Webtoon {
@@ -478,6 +483,21 @@ impl App {
         *if placed { &mut self.placed_name } else { &mut self.person_name } = text;
     }
 
+    /// The first faces and poses right in the panel, the rest under "More".
+    pub fn quick_looks(&mut self, ui: &mut Ui, c: &mut CharSpec) {
+        for face in [true, false] {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(if face { tr("Face") } else { tr("Pose") }).color(theme::muted()));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let stay = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+                    let title = if face { tr("All faces") } else { tr("All poses") };
+                    egui::containers::menu::MenuButton::new(title).config(stay).ui(ui, |ui| self.look_cards(ui, c, face));
+                });
+            });
+            self.some_looks(ui, c, face, 4);
+        }
+    }
+
     /// Face and pose chosen from pictures instead of a list of names.
     pub fn looks(&mut self, ui: &mut Ui, c: &mut CharSpec) {
         ui.horizontal(|ui| {
@@ -487,15 +507,42 @@ impl App {
                 egui::containers::menu::MenuButton::new(title).config(stay).ui(ui, |ui| self.look_cards(ui, c, face));
             }
         });
+        // These cards dress a new character, not the one on the page.
+        self.try_on = None;
     }
 
     /// Pictures of faces or poses of the same character; true after a click.
     pub fn look_cards(&mut self, ui: &mut Ui, c: &mut CharSpec, face: bool) -> bool {
+        self.some_looks(ui, c, face, usize::MAX)
+    }
+
+    /// At most `few` of them in one row, the one in use always among them; `usize::MAX` shows all.
+    fn some_looks(&mut self, ui: &mut Ui, c: &mut CharSpec, face: bool, few: usize) -> bool {
         let mut hit = false;
         let own = c.pet.as_ref().is_some_and(|p| !p.human);
         let n = if face { assets::Face::ALL.len() } else if own { crate::pets::Stance::ALL.len() } else { assets::Pose::ALL.len() };
-        egui::Grid::new(("look", face)).spacing(vec2(4.0, 4.0)).show(ui, |ui| {
-            for i in 0..n {
+        // The panel can open right under a mouse that stands still; only a mouse that moved points at a card.
+        let mouse = ui.input(|i| i.pointer.latest_pos());
+        let key = egui::Id::unique("mouse before the looks");
+        let pass = ui.ctx().cumulative_pass_nr();
+        // The thing, where the mouse was when its cards came up, and when they were last on the screen.
+        type Since = (Option<u64>, Option<egui::Pos2>, u64);
+        let since = ui.data(|d| d.get_temp::<Since>(key)).filter(|w| w.0 == self.object && pass <= w.2 + 2).map_or(mouse, |w| w.1);
+        ui.data_mut(|d| d.insert_temp::<Since>(key, (self.object, since, pass)));
+        let moved = since != mouse;
+        let now = match c.pet.as_ref().filter(|p| !p.human && !face) {
+            Some(p) => crate::pets::Stance::ALL.iter().position(|x| x.0 == p.stance),
+            None if face => assets::Face::ALL.iter().position(|x| x.0 == c.face),
+            None => assets::Pose::ALL.iter().position(|x| x.0 == c.pose),
+        };
+        let mut show: Vec<usize> = (0..n.min(few)).collect();
+        if let (Some(i), Some(last)) = (now, show.last_mut())
+            && i > *last {
+                *last = i;
+            }
+        let wide = if few == usize::MAX { 74.0 } else { ((ui.available_width() - 14.0) / few as f32).min(74.0) };
+        egui::Grid::new(("look", face, few)).spacing(vec2(4.0, 4.0)).show(ui, |ui| {
+            for i in show {
                 let mut one = c.clone();
                 let (name, on) = if face {
                     one.face = assets::Face::ALL[i].0;
@@ -523,9 +570,13 @@ impl App {
                     }
                     (vec![o], [60.0, 60.0])
                 });
-                if card(ui, if face || own { vec2(74.0, 90.0) } else { vec2(74.0, 122.0) }, t.as_ref(), name, on).clicked() {
+                let r = card(ui, if face || own { vec2(wide, 90.0) } else { vec2(wide, 122.0) }, t.as_ref(), name, on);
+                if r.clicked() {
                     *c = one;
                     hit = true;
+                } else if r.hovered() && !on && moved {
+                    // The page shows it before the click.
+                    self.try_on = Some((c.clone(), one));
                 }
                 if i % 5 == 4 {
                     ui.end_row();
@@ -535,36 +586,40 @@ impl App {
         hit
     }
 
-    /// Where the pictures come from: the program, the internet or one's own files.
-    fn picture_sources(&mut self, ui: &mut Ui) {
-        let mut now = match (self.tab, self.online.shown) {
+    /// The search field and, beside it, where the pictures come from: the program, the internet or one's own files.
+    fn picture_sources(&mut self, ui: &mut Ui, field: impl FnOnce(&mut Self, &mut Ui)) {
+        let was = match (self.tab, self.online.shown) {
             (Tab::Online, OnlineView::Library) => 2,
             (Tab::Online, _) => 1,
             _ => 0,
         };
-        if switch(ui, &[(0, tr("Built in")), (1, tr("Internet")), (2, tr("My files"))], &mut now) {
+        let mut now = was;
+        let names = [tr("Built in"), tr("Internet"), tr("My files")];
+        let row = vec2(ui.available_width(), ui.spacing().interact_size.y);
+        // The list takes its room first; a row wider than the panel would push its edge at every visit.
+        ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            theme::combo("pictures-from").width(116.0).truncate().selected_text(names[was]).show_ui(ui, |ui| {
+                for (i, n) in names.into_iter().enumerate() {
+                    ui.selectable_value(&mut now, i, n);
+                }
+            }).response.on_hover_text(tr("Where the pictures come from"));
+            field(self, ui);
+        });
+        if now != was {
             self.open_tab(if now == 0 { Tab::Elements } else { Tab::Online });
             self.online.shown = if now == 2 { OnlineView::Library } else { OnlineView::Search };
         }
-        ui.add_space(4.0);
     }
 
     fn elements_tab(&mut self, ui: &mut Ui) {
         title(ui, "Pictures", tr("Free to use in your comics, also those you sell, without credits."));
-        self.picture_sources(ui);
-        self.search_field(ui, tr("Search, e.g. city, heart, robot"));
+        self.picture_sources(ui, |s, ui| s.search_field(ui, tr("E.g. city, robot")));
         let one = self.object.and_then(|id| self.page().object(id)).is_some_and(|o| matches!(o.kind, Kind::Image(_)));
         self.swap_row(ui, one);
-        if ui.button(tr("Import your own files…")).on_hover_text(tr("PNG, JPG, WebP, SVG and fonts. You can also drop them on the window")).clicked() {
-            self.pick_files();
-        }
         let q = self.search.trim().to_lowercase();
         if q.is_empty() {
             let cats: Vec<(usize, &str)> = assets::CATS.iter().copied().enumerate().collect();
-            chips(ui, &cats, &mut self.cat);
-            if self.cat == 0 {
-                super::widgets::tick(ui, &mut self.stack_bg, tr("Lay over the current background")).on_hover_text(tr("The new background goes on top at 50% opacity instead of replacing the old one"));
-            }
+            super::widgets::chip_strip(ui, &cats, &mut self.cat);
         }
         let all = assets::catalogue();
         let mut list: Vec<usize> = (0..all.len()).filter(|&i| all[i].cat != assets::TALL).filter(|&i| if q.is_empty() { all[i].cat == assets::CATS[self.cat] } else { [all[i].tags, all[i].name, all[i].cat].iter().any(|t| assets::found(&q, t)) }).collect();
@@ -579,7 +634,10 @@ impl App {
                 self.start_search(&ui.ctx().clone(), 0);
             }
         }
-        self.cards(ui, 120.0, 112.0, list.len(), |s, ui, n, size| {
+        // The first card brings in one's own files.
+        let own = q.is_empty() as usize;
+        self.cards(ui, 120.0, 112.0, list.len() + own, |s, ui, n, size| {
+            let Some(n) = n.checked_sub(own) else { return s.import_card(ui, size) };
             let e = &all[list[n]];
             let store = s.store.clone();
             let t = s.thumb(ui.ctx(), &e.id, || {
@@ -590,8 +648,24 @@ impl App {
                 (img.into_iter().map(|i| Object::new("", [sz[0] / 2.0, sz[1] / 2.0], sz, Kind::Image(i))).collect(), sz)
             });
             let r = card(ui, size, t.as_ref(), e.name, false);
+            if e.cat == assets::CATS[0] {
+                r.context_menu(|ui| {
+                    if ui.button(tr("Lay over the current background")).on_hover_text(tr("The new background goes on top at 50% opacity instead of replacing the old one")).clicked() {
+                        s.stack_bg = true;
+                        s.accept_drop(Drop::Elem(list[n]), None);
+                        s.stack_bg = false;
+                        ui.close();
+                    }
+                });
+            }
             s.offer(&r, Drop::Elem(list[n]));
         });
+    }
+
+    fn import_card(&mut self, ui: &mut Ui, size: egui::Vec2) {
+        if super::widgets::plus_card(ui, size, "Your own files…").on_hover_text(tr("PNG, JPG, WebP, SVG and fonts. You can also drop them on the window")).clicked() {
+            self.pick_files();
+        }
     }
 
     pub fn pick_files(&mut self) {
@@ -651,7 +725,22 @@ impl App {
 
     fn online_tab(&mut self, ui: &mut Ui) {
         title(ui, "Pictures", tr("Finds only files that may be used in a comic. The licence is written under every picture."));
-        self.picture_sources(ui);
+        let mut go = false;
+        let shown = self.online.shown;
+        if shown != OnlineView::Sources {
+            self.picture_sources(ui, |s, ui| {
+                let wide = ui.available_width() - 2.0;
+                if shown == OnlineView::Library {
+                    ui.add(egui::TextEdit::singleline(&mut s.online.filter).hint_text(tr("Filter by name")).desired_width(wide));
+                    return;
+                }
+                let e = ui.add(egui::TextEdit::singleline(&mut s.online.query.text).hint_text(tr("E.g. dragon, city")).desired_width(wide));
+                go = e.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            });
+        }
+        if self.tab != Tab::Online {
+            return;
+        }
         match self.online.shown {
             OnlineView::Search => {}
             OnlineView::Library => return self.library_list(ui),
@@ -679,19 +768,10 @@ impl App {
             self.online.more = false;
         }
         let ctx = ui.ctx().clone();
-        let mut go = false;
-        // The buttons take their room first; a row wider than the panel would push its edge at every visit.
         let row = vec2(ui.available_width(), ui.spacing().interact_size.y);
-        ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            go |= ui.button(tr("Search")).clicked();
-            let e = ui.add(egui::TextEdit::singleline(&mut self.online.query.text).hint_text(tr("E.g. dragon, city, explosion")).desired_width(ui.available_width() - 2.0));
-            go |= e.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-        });
         let mut picked = false;
         ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button(tr("Sources…")).on_hover_text(tr("Turn sources on and off")).clicked() {
-                self.online.shown = OnlineView::Sources;
-            }
+            go |= ui.button(tr("Search")).clicked();
             let list = theme::combo("source").width(ui.available_width() - 2.0).height(360.0).truncate().selected_text(tr(self.online.query.source.about().name));
             super::widgets::combo_list(ui, list, on.len(), |ui, find| {
                 for a in on.iter().filter(|a| super::widgets::found(tr(a.name), find)) {
@@ -699,6 +779,11 @@ impl App {
                         picked = true;
                         ui.close();
                     }
+                }
+                ui.separator();
+                if ui.selectable_label(false, tr("Sources…")).on_hover_text(tr("Turn sources on and off")).clicked() {
+                    self.online.shown = OnlineView::Sources;
+                    ui.close();
                 }
             });
         });
@@ -865,14 +950,14 @@ impl App {
     }
 
     fn library_list(&mut self, ui: &mut Ui) {
-        ui.add(egui::TextEdit::singleline(&mut self.online.filter).hint_text(tr("Filter by name")).desired_width(f32::INFINITY));
         let q = self.online.filter.trim().to_lowercase();
         let list: Vec<Asset> = self.library.items.iter().filter(|a| q.is_empty() || a.name.to_lowercase().contains(&q)).cloned().collect();
         if list.is_empty() {
             ui.label(tr("Everything you download or import lands here. It works without the internet too."));
         }
         let mut gone = None;
-        self.cards(ui, 120.0, 124.0, list.len(), |s, ui, i, size| {
+        self.cards(ui, 120.0, 124.0, list.len() + 1, |s, ui, i, size| {
+            let Some(i) = i.checked_sub(1) else { return s.import_card(ui, size) };
             let a = &list[i];
             let key = format!("lib-{}", a.id);
             if !s.thumbs.contains_key(&key) && s.store.get(&a.id).is_none() {
@@ -1025,41 +1110,46 @@ impl App {
                 minis.insert(o.id, t);
             }
         }
+        for k in self.page().panels.clone() {
+            if let Some(t) = self.panel_mini(ui.ctx(), &k) {
+                minis.insert(k.id, t);
+            }
+        }
+        ui.spacing_mut().item_spacing.y = 2.0;
         let mut opened = std::collections::HashSet::new();
         let page = &mut self.project.pages[self.page];
-        let row = |ui: &mut Ui, o: &mut Object, select: &mut Option<u64>, action: &mut Option<(u64, i32)>| {
-            ui.horizontal(|ui| {
-                ui.add_space(14.0);
-                toggle(ui, true, &mut o.visible, tr("Visible object"), tr("Hidden object"));
-                let mut free = !o.locked;
-                if toggle(ui, false, &mut free, tr("Unlocked object"), tr("Locked")) {
-                    o.locked = !free;
-                }
-                super::widgets::small_picture(ui, minis.get(&o.id));
-                let name: String = match &o.kind {
-                    Kind::Bubble(b) => b.text.text.clone(),
-                    Kind::Text(t) => t.text.text.clone(),
-                    _ => tr(o.title()).into(),
-                };
-                // The selected row also has two arrows.
-                let room = ui.available_width() - 18.0 - if object == Some(o.id) { 86.0 } else { 0.0 };
-                let name = name.replace('\n', " ");
-                let wide = |t: &str| ui.painter().layout_no_wrap(t.into(), egui::TextStyle::Button.resolve(ui.style()), theme::ink()).size().x > room;
-                let mut short: String = name.chars().take(40).collect();
-                while short.chars().count() > 3 && wide(&short) {
-                    // The last sign may be the mark of an earlier cut.
-                    let n = short.chars().count() - if short.ends_with('…') { 2 } else { 1 };
-                    short = short.chars().take(n).chain(['…']).collect();
-                }
-                if ui.selectable_label(object == Some(o.id), short).clicked() {
-                    *select = Some(o.id);
-                }
-                if object == Some(o.id) {
-                    if glyph_button(ui, Glyph::Up, tr("Move up")).clicked() {
-                        *action = Some((o.id, 1));
-                    }
-                    if glyph_button(ui, Glyph::Down, tr("Move down")).clicked() {
-                        *action = Some((o.id, -1));
+        // Where every object stands, with its layer, and the row that is dragged now.
+        let mut places: Vec<(u64, (u64, usize), egui::Rect)> = vec![];
+        let mut held: Option<(u64, bool)> = None;
+        let mut row = |ui: &mut Ui, o: &mut Object, set: (u64, usize)| {
+            let name: String = match &o.kind {
+                Kind::Bubble(b) => b.text.text.clone(),
+                Kind::Text(t) => t.text.text.clone(),
+                _ => tr(o.title()).into(),
+            };
+            let r = ListRow {
+                id: egui::Id::unique(("layer row", o.id)),
+                indent: if set.0 == 0 { 0.0 } else { 26.0 },
+                picture: Some((vec2(28.0, 28.0), minis.get(&o.id))),
+                name: &name,
+                note: String::new(),
+                on: object == Some(o.id),
+                state: Some((&mut o.visible, &mut o.locked, [tr("Visible object"), tr("Hidden object"), tr("Unlocked object"), tr("Locked")])),
+            }
+            .show(ui);
+            places.push((o.id, set, r.rect));
+            if r.clicked() {
+                select = Some(o.id);
+            }
+            if r.dragged() || r.drag_stopped() {
+                held = Some((o.id, r.drag_stopped()));
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            }
+            r.context_menu(|ui| {
+                for (name, d) in [(tr("Move up"), 1), (tr("Move down"), -1)] {
+                    if ui.button(name).clicked() {
+                        action = Some((o.id, d));
+                        ui.close();
                     }
                 }
             });
@@ -1067,32 +1157,82 @@ impl App {
         if !page.objects.is_empty() {
             section(ui, "Above panels");
             for o in page.objects.iter_mut().rev() {
-                row(ui, o, &mut select, &mut action);
+                row(ui, o, (0, 0));
             }
         }
         for (n, i) in order.into_iter().enumerate() {
             let k = &mut page.panels[i];
-            let open = picked == Some(k.id);
-            egui::CollapsingHeader::new(tf("Panel {}", &[&(n + 1)])).id_salt(k.id).icon(theme::fold_icon).open(open.then_some(true)).show(ui, |ui| {
+            let mut fold = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), egui::Id::unique(("layers of", k.id)), false);
+            if picked == Some(k.id) {
+                fold.set_open(true);
+            }
+            let count = k.objects().count();
+            let name = format!("{} · {count}", tf("Panel {}", &[&(n + 1)]));
+            let head = ListRow { id: egui::Id::unique(("layer panel", k.id)), indent: 14.0, picture: Some((vec2(40.0, 28.0), minis.get(&k.id))), name: &name, note: String::new(), on: false, state: None }.show(ui);
+            theme::chevron(ui.painter(), pos2(head.rect.min.x + 10.0, head.rect.center().y), fold.openness(ui.ctx()), theme::muted());
+            if head.clicked() {
+                fold.toggle(ui);
+            }
+            if fold.is_open() {
                 opened.insert(k.id);
-                for l in k.layers.iter_mut().rev() {
-                    ui.horizontal(|ui| {
-                        toggle(ui, true, &mut l.visible, tr("Visible"), tr("Hidden"));
-                        let mut free = !l.locked;
-                        if toggle(ui, false, &mut free, tr("Unlocked"), tr("Locked layer")) {
-                            l.locked = !free;
-                        }
-                        ui.label(RichText::new(tr(&l.name)).strong());
-                        ui.add(egui::DragValue::new(&mut l.opacity).range(0.0..=1.0).speed(0.01).custom_formatter(|v, _| format!("{:.0}%", v * 100.0))).on_hover_text(tr("Layer opacity"));
-                        super::widgets::tick(ui, &mut l.export, "").on_hover_text(tr("Include in export"));
-                    });
+            }
+            let kid = k.id;
+            fold.show_body_unindented(ui, |ui| {
+                for (at, l) in k.layers.iter_mut().enumerate().rev() {
+                    let id = egui::Id::unique(("layer name", kid, at));
+                    let mut more: bool = ui.data(|d| d.get_temp(id.with("more"))).unwrap_or(false);
+                    let mut note = vec![];
+                    if l.opacity < 0.995 {
+                        note.push(format!("{:.0}%", l.opacity * 100.0));
+                    }
+                    if !l.export {
+                        note.push(tr("not exported").to_string());
+                    }
+                    let r = ListRow {
+                        id,
+                        indent: 14.0,
+                        picture: None,
+                        name: tr(&l.name),
+                        note: note.join(" · "),
+                        on: false,
+                        state: Some((&mut l.visible, &mut l.locked, [tr("Visible"), tr("Hidden"), tr("Unlocked"), tr("Locked layer")])),
+                    }
+                    .show(ui)
+                    .on_hover_text(tr("Click for opacity and export"));
+                    if r.clicked() {
+                        more = !more;
+                        ui.data_mut(|d| d.insert_temp(id.with("more"), more));
+                    }
+                    if more {
+                        ui.horizontal(|ui| {
+                            ui.add_space(20.0);
+                            ui.add(egui::DragValue::new(&mut l.opacity).range(0.0..=1.0).speed(0.01).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)).custom_parser(|s| s.trim().trim_end_matches('%').trim().parse::<f64>().ok().map(|v| v / 100.0))).on_hover_text(tr("Layer opacity"));
+                            super::widgets::tick(ui, &mut l.export, tr("Include in export"));
+                        });
+                    }
                     for o in l.objects.iter_mut().rev() {
-                        row(ui, o, &mut select, &mut action);
+                        row(ui, o, (kid, at));
                     }
                 }
             });
         }
         self.opened = opened;
+        // A dragged row lands among the others of its layer; a line shows where.
+        if let Some((id, drop)) = held
+            && let Some(set) = places.iter().find(|p| p.0 == id).map(|p| p.1)
+            && let Some(y) = ui.ctx().pointer_interact_pos().map(|p| p.y)
+        {
+            let rest: Vec<egui::Rect> = places.iter().filter(|p| p.1 == set && p.0 != id).map(|p| p.2).collect();
+            let to = rest.iter().filter(|r| r.center().y < y).count();
+            if let Some(r) = rest.get(to.saturating_sub(1)) {
+                let line = if to == 0 { r.min.y } else { r.max.y };
+                ui.painter().hline(r.x_range(), line, Stroke::new(2.0, theme::accent()));
+                if drop && let Some((v, i)) = self.project.pages[self.page].siblings_mut(id) {
+                    let o = v.remove(i);
+                    v.insert(v.len() - to.min(v.len()), o);
+                }
+            }
+        }
         let page = &mut self.project.pages[self.page];
         if let Some((id, d)) = action
             && let Some((v, i)) = page.siblings_mut(id) {

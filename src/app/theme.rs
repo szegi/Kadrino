@@ -69,6 +69,12 @@ colours! {
     focus 0x2563EB 0x7CA6FF;
 }
 
+/// How bright a card is: in the dark theme it rests a little and lights up under the mouse.
+pub fn tint(up: f32) -> Color32 {
+    let v = if DARK.load(Relaxed) { 196.0 + 59.0 * up } else { 255.0 };
+    Color32::from_gray(v as u8)
+}
+
 /// Reads which theme is on now; the system can change it at any time.
 pub fn follow(ctx: &Context) {
     // Movement stops when the system asks for less of it.

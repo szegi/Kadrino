@@ -12,8 +12,6 @@ type Act = fn(&mut App, &Context);
 
 /// A name in the menu, more words to find it by, the key and what it does.
 const COMMANDS: &[(&str, &str, &str, Act)] = &[
-    ("New project", "start", "Ctrl+N", |a, _| a.start = true),
-    ("Open…", "file", "Ctrl+O", |a, _| a.leave(AfterSave::Open)),
     ("Save", "file", "Ctrl+S", |a, _| {
         a.save(false);
     }),
@@ -24,6 +22,8 @@ const COMMANDS: &[(&str, &str, &str, Act)] = &[
     ("Import images or fonts…", "file picture", "", |a, _| a.pick_files()),
     ("Export…", "pdf jpg png print webtoon save picture", "Ctrl+E", |a, _| a.open_export()),
     ("Copy the page as a picture", "clipboard send", "Ctrl+Shift+C", |a, c| a.copy_page(c)),
+    ("New project", "start", "Ctrl+N", |a, _| a.start = true),
+    ("Open…", "file", "Ctrl+O", |a, _| a.leave(AfterSave::Open)),
     ("Check before publishing", "errors problems", "", |a, _| a.issues = Some(crate::export::check(&a.project, &a.store))),
     ("Phone preview", "mobile webtoon scroll", "", |a, _| a.phone.open = true),
     ("Undo", "back", "Ctrl+Z", |a, _| a.step_history(true)),
@@ -35,25 +35,12 @@ const COMMANDS: &[(&str, &str, &str, Act)] = &[
     ("Move page earlier", "order", "", |a, _| a.shift_page(false)),
     ("Move page later", "order", "", |a, _| a.shift_page(true)),
     ("Delete page", "remove", "", |a, _| a.delete_page()),
-    ("Delete what is selected", "remove object panel", "Delete", |a, _| {
-        if a.object.is_none() && a.panels.is_empty() {
-            return a.say("Nothing is selected");
-        }
-        a.delete_selection();
-    }),
-    ("Duplicate what is selected", "copy object panel", "Ctrl+D", |a, _| {
-        let all = a.picked_objects();
-        if all.is_empty() {
-            return a.say("Nothing is selected");
-        }
-        a.duplicate_all(&all, 5.0);
-    }),
     ("Add spread", "two pages wide", "", |a, _| a.add_spread()),
     ("Duplicate page", "copy", "", |a, _| a.duplicate_page()),
     ("Duplicate as worksheet", "school empty balloons", "", |a, _| a.worksheet()),
     ("Make a strip from these pages…", "webtoon scroll", "", |a, _| a.show_webtoon = true),
     ("Whole page", "fit zoom", "F", |a, _| a.view.fit = true),
-    ("More room", "hide panels full", "P", |a, _| {
+    ("Hide panels", "more room full", "P", |a, _| {
         a.roomy = !a.roomy;
         a.view.fit |= a.view.fitted;
     }),
@@ -113,13 +100,51 @@ const COMMANDS: &[(&str, &str, &str, Act)] = &[
     ("Help", "keys shortcuts", "", |a, _| a.show_help = true),
 ];
 
+fn kind(a: &App, f: fn(&Kind) -> bool) -> bool {
+    a.object.and_then(|id| a.page().object(id)).is_some_and(|o| f(&o.kind))
+}
+fn any(a: &App) -> bool {
+    a.object.is_some()
+}
+fn replace(a: &mut App, t: Tab) {
+    a.open_tab(t);
+    a.swap = true;
+}
+
+type When = fn(&App) -> bool;
+
+/// What can be done with the selected thing; only commands that fit it are on the list.
+const PICKED: &[(&str, &str, &str, When, Act)] = &[
+    ("Edit text", "write words balloon", "Enter", |a| kind(a, |k| matches!(k, Kind::Bubble(_) | Kind::Text(_))), |a, _| a.editing = a.object),
+    ("Face and pose", "look emotion character", "Enter", |a| kind(a, |k| matches!(k, Kind::Character(_))), |a, _| a.look_for = a.object),
+    ("Replace…", "swap change", "", |a| kind(a, |k| matches!(k, Kind::Character(_))), |a, _| replace(a, Tab::People)),
+    ("Replace…", "swap change", "", |a| kind(a, |k| matches!(k, Kind::Image(_))), |a, _| replace(a, Tab::Elements)),
+    ("Duplicate", "copy", "Ctrl+D", any, |a, _| a.duplicate_all(&a.picked_objects(), 5.0)),
+    ("Mirror", "flip turn", "", |a| kind(a, |k| !matches!(k, Kind::Bubble(_) | Kind::Text(_))), |a, _| a.mirror()),
+    ("Delete", "remove", "Delete", any, |a, _| a.delete_selection()),
+    ("Bring to front", "above order", "]", any, |a, _| a.raise(&a.picked(), true)),
+    ("Send to back", "below order", "[", any, |a, _| a.raise(&a.picked(), false)),
+    ("New panel after this one", "add beside", "", |a| !any(a) && a.panels.len() == 1, |a, _| a.insert_panel(a.panels[0], true)),
+    ("New panel before this one", "add beside", "", |a| !any(a) && a.panels.len() == 1, |a, _| a.insert_panel(a.panels[0], false)),
+    ("Delete panel", "remove", "Delete", |a| !any(a) && !a.panels.is_empty(), |a, _| {
+        a.open_tab(Tab::Panels);
+        a.delete_selection();
+    }),
+];
+
 impl App {
     pub fn palette_window(&mut self, ctx: &Context) {
         let Some(mut pal) = self.palette.take() else { return };
         // Tabs and pages first, then the commands, each with words to find it by.
         let mut list: Vec<(String, String, String, usize)> = vec![];
+        let keys = |k: &str| k.replace("Ctrl", if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" });
+        for (i, (name, words, key, when, _)) in PICKED.iter().enumerate() {
+            if when(self) {
+                list.push((tr(name).into(), format!("{name} {words} {}", tr(words)), keys(key), 3000 + i));
+            }
+        }
         for (i, (name, words, key, _)) in COMMANDS.iter().enumerate() {
-            list.push((tr(name).into(), format!("{name} {words} {}", tr(words)), key.replace("Ctrl", if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" }), i));
+            list.push((tr(name).into(), format!("{name} {words} {}", tr(words)), keys(key), i));
         }
         for (i, (t, name)) in Tab::ALL.iter().enumerate() {
             list.push((tf("Tab: {}", &[&tr(name)]), format!("tab {name}"), t.key().name().into(), 1000 + i));
@@ -142,6 +167,27 @@ impl App {
             list.retain(|l| words.iter().all(|w| i18n::plain(&l.0).contains(w) || i18n::plain(&l.1).contains(w)));
             // The name itself matters more than the other words.
             list.sort_by_key(|l| (!i18n::plain(&l.0).starts_with(&q), !i18n::plain(&l.0).contains(&q)));
+            // Before anything is typed: the selected thing, the commands used lately, then all of them.
+            let mut heads: Vec<(usize, &str)> = vec![];
+            if q.is_empty() {
+                let (mut mine, mut rest): (Vec<_>, Vec<_>) = list.drain(..).partition(|l| l.3 >= 3000);
+                mine.truncate(5);
+                let mut used = vec![];
+                for name in &self.lately {
+                    if let Some(i) = rest.iter().position(|l| COMMANDS.get(l.3).is_some_and(|c| c.0 == *name)) {
+                        used.push(rest.remove(i));
+                    }
+                }
+                for (name, part) in [("For the selected thing", mine), ("Used lately", used), ("All commands", rest)] {
+                    if !part.is_empty() {
+                        heads.push((list.len(), name));
+                        list.extend(part);
+                    }
+                }
+                if heads.len() == 1 {
+                    heads.clear();
+                }
+            }
             let n = list.len();
             if n == 0 {
                 ui.label(tr("Nothing like that. Try another word."));
@@ -151,6 +197,13 @@ impl App {
             egui::ScrollArea::vertical().max_height(360.0).min_scrolled_height((n as f32 * 34.0).min(360.0)).auto_shrink([false, true]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for (i, (name, _, key, what)) in list.iter().enumerate() {
+                    if let Some(h) = heads.iter().find(|h| h.0 == i) {
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            ui.add_space(10.0);
+                            ui.label(egui::RichText::new(tr(h.1)).size(12.0).color(theme::muted()));
+                        });
+                    }
                     let r = row(ui, name, key, i == pal.at);
                     if i == pal.at && (up || down) {
                         r.scroll_to_me(None);
@@ -166,9 +219,15 @@ impl App {
             self.close_windows();
         }
         match pick {
+            Some(n @ 3000..) => PICKED[n - 3000].4(self, ctx),
             Some(n @ 2000..) => self.go_to(n - 2000),
             Some(n @ 1000..) => self.open_tab(Tab::ALL[n - 1000].0),
-            Some(n) => COMMANDS[n].3(self, ctx),
+            Some(n) => {
+                self.lately.retain(|c| *c != COMMANDS[n].0);
+                self.lately.insert(0, COMMANDS[n].0);
+                self.lately.truncate(5);
+                COMMANDS[n].3(self, ctx);
+            }
             None if modal.should_close() => {}
             None => self.palette = Some(pal),
         }
@@ -196,7 +255,7 @@ mod tests {
     /// Every command has its name in Polish too, unless it reads the same.
     #[test]
     fn names_are_translated() {
-        for (name, ..) in super::COMMANDS {
+        for name in super::COMMANDS.iter().map(|c| c.0).chain(super::PICKED.iter().map(|c| c.0)) {
             assert!(crate::i18n::polish(name).is_some(), "{name}");
         }
     }

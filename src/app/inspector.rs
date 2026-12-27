@@ -20,13 +20,28 @@ const FORMATS: [(&str, f32, f32); 11] = [
     ("Square", 210.0, 210.0),
 ];
 
+/// The mark of a closed panel of the page among the remembered choices.
+pub const NO_PAGE_PANEL: &str = "page panel closed";
+
 /// Width of the right panel with its edge.
 pub const WIDTH: f32 = 344.0;
 
 impl App {
-    /// The panel is there only when it has something to say.
+    /// With nothing selected the panel is about the page, unless it was closed or the window is small.
+    pub fn page_shown(&self) -> bool {
+        self.page_asked || self.page_open && self.view.full.width() - WIDTH >= 500.0
+    }
+
+    /// The person closes the panel of the page or wants it back; the program remembers it.
+    pub fn keep_page_panel(&mut self, open: bool) {
+        (self.page_open, self.page_asked) = (open, open);
+        self.view.fit |= self.view.fitted;
+        crate::storage::note_more(NO_PAGE_PANEL, !open);
+    }
+
+    /// Beside the selected thing, the page or nothing.
     pub fn inspector_panel(&mut self, ui: &mut Ui) {
-        let any = self.page_open || !self.panels.is_empty() || self.object.is_some_and(|id| self.page().object(id).is_some());
+        let any = self.page_shown() || !self.panels.is_empty() || self.object.is_some_and(|id| self.page().object(id).is_some());
         let mut open = any && !self.roomy;
         egui::Panel::right("properties").exact_size(WIDTH).resizable(false).show_collapsible(ui, &mut open, |ui| {
             let _room = ui.available_width();
@@ -344,7 +359,7 @@ impl App {
                         }
                     }
                 });
-                self.looks(ui, c);
+                self.quick_looks(ui, c);
                 side::person_editor(ui, c, "p");
                 super::widgets::tick(ui, &mut self.alike, tr("Change matching characters too")).on_hover_text(tr("Clothes, hair and colours change in the whole comic. Faces and poses stay"));
                 self.save_person(ui, &spec, true);
@@ -967,8 +982,8 @@ impl App {
         ui.horizontal(|ui| {
             title(ui, "Page settings", "");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if super::widgets::glyph_button(ui, super::widgets::Glyph::Close, tr("Close")).clicked() {
-                    self.page_open = false;
+                if super::widgets::glyph_button(ui, super::widgets::Glyph::Close, tr("Hide until needed. It comes back with Page, Page settings")).clicked() {
+                    self.keep_page_panel(false);
                 }
             });
         });

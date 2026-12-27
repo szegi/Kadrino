@@ -75,7 +75,7 @@ pub fn card(ui: &mut Ui, size: Vec2, tex: Option<&TextureHandle>, label: &str, o
     if up > 0.0 {
         p.add(egui::Shadow { offset: [0, 3], blur: 10, spread: 0, color: Color32::from_black_alpha((up * 60.0) as u8) }.as_shape(tile, 8));
     }
-    p.rect_filled(tile, 8, PAPER);
+    p.rect_filled(tile, 8, PAPER * theme::tint(up));
     if on {
         p.rect_stroke(tile, 8, Stroke::new(2.0, theme::accent()), StrokeKind::Inside);
     }
@@ -89,7 +89,7 @@ pub fn card(ui: &mut Ui, size: Vec2, tex: Option<&TextureHandle>, label: &str, o
             let s = t.resolution_vec2();
             let k = (area.width() / s.x).min(area.height() / s.y);
             let uv = egui::Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
-            p.image(t.id(), egui::Rect::from_center_size(area.center(), s * k), uv, Color32::WHITE);
+            p.image(t.id(), egui::Rect::from_center_size(area.center(), s * k), uv, theme::tint(up));
         }
         None => {
             p.text(area.center(), egui::Align2::CENTER_CENTER, "…", egui::FontId::proportional(16.0), INK);
@@ -99,6 +99,97 @@ pub fn card(ui: &mut Ui, size: Vec2, tex: Option<&TextureHandle>, label: &str, o
         elided(ui, pos2(r.center().x, r.max.y - 12.0), label, r.width() - 10.0);
     }
     resp.on_hover_cursor(egui::CursorIcon::Grab)
+}
+
+/// A card with a plus that opens something instead of adding a picture.
+pub fn plus_card(ui: &mut Ui, size: Vec2, label: &str) -> Response {
+    let (r, resp) = ui.allocate_exact_size(size, Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let tile = egui::Rect::from_min_max(r.min, r.max - vec2(0.0, 24.0));
+    let p = ui.painter();
+    p.rect(tile, 8, if resp.hovered() { theme::card() } else { theme::panel() }, Stroke::new(1.0, theme::edge()), StrokeKind::Inside);
+    if resp.has_focus() {
+        p.rect_stroke(tile, 8, Stroke::new(2.0, theme::focus()), StrokeKind::Outside);
+    }
+    let (c, s) = (tile.center(), Stroke::new(1.8, theme::ink()));
+    p.line_segment([c - vec2(9.0, 0.0), c + vec2(9.0, 0.0)], s);
+    p.line_segment([c - vec2(0.0, 9.0), c + vec2(0.0, 9.0)], s);
+    elided(ui, pos2(r.center().x, r.max.y - 12.0), label, r.width() - 10.0);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr(label)));
+    resp
+}
+
+/// A row of the list of layers. Its picture and name always show; the eye and the padlock only
+/// when the row is in use or when they say something unusual.
+pub struct ListRow<'a> {
+    pub id: egui::Id,
+    pub indent: f32,
+    /// The size of the place for a picture and the picture.
+    pub picture: Option<(Vec2, Option<&'a TextureHandle>)>,
+    pub name: &'a str,
+    pub note: String,
+    pub on: bool,
+    /// Whether it is seen and whether it is locked, with a hint for each state.
+    pub state: Option<(&'a mut bool, &'a mut bool, [&'a str; 4])>,
+}
+
+impl ListRow<'_> {
+    pub fn show(self, ui: &mut Ui) -> Response {
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
+        let resp = ui.interact(r, self.id, Sense::click_and_drag());
+        // The keyboard may stand on one of the buttons inside.
+        let inside: bool = ui.data(|d| d.get_temp(self.id)).unwrap_or(false);
+        let near = self.on || inside || resp.has_focus() || ui.rect_contains_pointer(r);
+        if self.on || near {
+            ui.painter().rect_filled(r, 6, if self.on { theme::accent_soft() } else { theme::card() });
+        }
+        if resp.has_focus() {
+            ui.painter().rect_stroke(r, 6, Stroke::new(2.0, theme::focus()), StrokeKind::Inside);
+        }
+        let (mut x, mut right) = (r.min.x + 6.0 + self.indent, r.max.x - 2.0);
+        if let Some((size, t)) = self.picture {
+            let place = egui::Rect::from_center_size(pos2(x + size.x / 2.0, r.center().y), size);
+            ui.painter().rect_filled(place, 4, PAPER * theme::tint(0.0));
+            if let Some(t) = t {
+                let s = t.resolution_vec2();
+                let fit = egui::Rect::from_center_size(place.center(), s * ((size.x - 2.0) / s.x.max(1.0)).min((size.y - 2.0) / s.y.max(1.0)));
+                ui.painter().image(t.id(), fit, egui::Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), theme::tint(near as u8 as f32));
+            }
+            x += size.x + 8.0;
+        }
+        let mut kept = false;
+        if let Some((seen, locked, hints)) = self.state {
+            for (g, usual, hint, v) in [
+                (if *locked { Glyph::Locked } else { Glyph::Unlocked }, !*locked, hints[2 + *locked as usize], locked),
+                (if *seen { Glyph::Eye } else { Glyph::EyeOff }, *seen, hints[!*seen as usize], seen),
+            ] {
+                let place = egui::Rect::from_center_size(pos2(right - 16.0, r.center().y), vec2(32.0, 32.0));
+                // The place is always counted, so that the rows below keep their names for the program.
+                let mut spot = ui.new_child(egui::UiBuilder::new().id_salt(self.id.with(right as i32)).max_rect(place));
+                if near || !usual {
+                    let b = glyph_button(&mut spot, g, hint);
+                    kept |= b.has_focus();
+                    if b.clicked() {
+                        *v = !*v;
+                    }
+                    right -= 32.0;
+                }
+            }
+        }
+        ui.data_mut(|d| d.insert_temp(self.id, kept));
+        if !near && !self.note.is_empty() {
+            let g = ui.painter().layout_no_wrap(self.note, egui::FontId::proportional(12.0), theme::muted());
+            right -= g.size().x + 6.0;
+            ui.painter().galley(pos2(right, r.center().y - g.size().y / 2.0), g, theme::muted());
+        }
+        let col = if self.on { theme::accent_text() } else { theme::ink() };
+        let mut job = egui::text::LayoutJob::simple_singleline(self.name.replace('\n', " "), egui::TextStyle::Button.resolve(ui.style()), col);
+        job.wrap = egui::text::TextWrapping::truncate_at_width((right - x - 6.0).max(20.0));
+        let g = ui.painter().layout_job(job);
+        ui.painter().galley(pos2(x, r.center().y - g.size().y / 2.0), g, col);
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, self.on, self.name));
+        resp
+    }
 }
 
 /// A grey card in the place of a picture that is still on its way.
@@ -546,13 +637,36 @@ pub fn chips<T: PartialEq + Copy>(ui: &mut Ui, all: &[(T, &str)], cur: &mut T) -
     ch
 }
 
-/// One of a few: joined fields, the chosen one raised. Returns true when the choice changed.
-pub fn switch<T: PartialEq + Copy>(ui: &mut Ui, all: &[(T, &str)], cur: &mut T) -> bool {
-    switch_with(ui, all, &[], |_| true, cur)
+/// The same labels in one row that scrolls sideways, also with the plain wheel; its edge fades where there is more.
+pub fn chip_strip<T: PartialEq + Copy>(ui: &mut Ui, all: &[(T, &str)], cur: &mut T) -> bool {
+    let mut ch = false;
+    ui.style_mut().always_scroll_the_only_direction = true;
+    egui::ScrollArea::horizontal().id_salt("chips").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 5.0;
+            for (v, n) in all {
+                let r = chip(ui, cur == v, tr(n));
+                if r.gained_focus() || r.clicked() {
+                    r.scroll_to_me(None);
+                }
+                if r.clicked() && cur != v {
+                    *cur = *v;
+                    ch = true;
+                }
+            }
+        });
+    });
+    ui.style_mut().always_scroll_the_only_direction = false;
+    ch
 }
 
-/// A `switch` with a hint for each field, where some fields can be off for a while.
-pub fn switch_with<T: PartialEq + Copy>(ui: &mut Ui, all: &[(T, &str)], hints: &[&str], live: impl Fn(usize) -> bool, cur: &mut T) -> bool {
+/// One of a few: joined fields, the chosen one raised. Returns true when the choice changed.
+pub fn switch<T: PartialEq + Copy>(ui: &mut Ui, all: &[(T, &str)], cur: &mut T) -> bool {
+    switch_with(ui, all, &[], cur)
+}
+
+/// A `switch` with a hint for each field.
+pub fn switch_with<T: PartialEq + Copy>(ui: &mut Ui, all: &[(T, &str)], hints: &[&str], cur: &mut T) -> bool {
     const H: f32 = 32.0;
     let font = egui::TextStyle::Button.resolve(ui.style());
     let text: Vec<f32> = all.iter().map(|a| ui.painter().layout_no_wrap(tr(a.1).into(), font.clone(), theme::ink()).size().x).collect();
@@ -578,7 +692,7 @@ pub fn switch_with<T: PartialEq + Copy>(ui: &mut Ui, all: &[(T, &str)], hints: &
         ui.memory_mut(|m| m.set_focus_lock_filter(id(i), egui::EventFilter { horizontal_arrows: true, ..Default::default() }));
         let (left, right) = ui.input_mut(|k| (k.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft), k.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight)));
         let next = if right { i + 1 } else if left && i > 0 { i - 1 } else { i };
-        if next != i && next < all.len() && live(next) {
+        if next != i && next < all.len() {
             to = Some(next);
             ui.memory_mut(|m| m.request_focus(id(next)));
         }
@@ -587,7 +701,7 @@ pub fn switch_with<T: PartialEq + Copy>(ui: &mut Ui, all: &[(T, &str)], hints: &
     for (i, a) in all.iter().enumerate() {
         let cell = egui::Rect::from_min_size(pos2(x, r.min.y + 2.0), vec2(wide[i], H - 4.0));
         x += wide[i];
-        let (on, can) = (at == Some(i), live(i) && ui.is_enabled());
+        let (on, can) = (at == Some(i), ui.is_enabled());
         let sense = if !can { Sense::hover() } else if on || at.is_none() || to == Some(i) { Sense::click() } else { Sense::CLICK };
         let mut resp = ui.interact(cell, id(i), sense);
         if can {
@@ -604,7 +718,6 @@ pub fn switch_with<T: PartialEq + Copy>(ui: &mut Ui, all: &[(T, &str)], hints: &
             ui.painter().rect_stroke(cell, 6, Stroke::new(2.0, theme::focus()), StrokeKind::Inside);
         }
         let col = if on || can && resp.hovered() { theme::ink() } else { theme::muted() };
-        let col = if can || !ui.is_enabled() { col } else { col.gamma_multiply(0.5) };
         ui.painter().text(cell.center(), egui::Align2::CENTER_CENTER, tr(a.1), font.clone(), col);
         if resp.clicked() && !on {
             to = Some(i);
@@ -726,8 +839,6 @@ pub enum Glyph {
     EyeOff,
     Locked,
     Unlocked,
-    Up,
-    Down,
     Undo,
     Redo,
     Help,
@@ -830,8 +941,6 @@ pub fn glyph_button(ui: &mut Ui, g: Glyph, hint: &str) -> Response {
             line(&[(4.5, -4.5), (-4.5, 4.5)]);
         }
         Glyph::Layout | Glyph::Points | Glyph::Knife | Glyph::Add | Glyph::Around | Glyph::Apart => mode_icon(p, c, g, col),
-        Glyph::Up => line(&[(-4.0, 2.0), (0.0, -2.5), (4.0, 2.0)]),
-        Glyph::Down => line(&[(-4.0, -2.0), (0.0, 2.5), (4.0, -2.0)]),
     }
     resp
 }
@@ -841,7 +950,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn arrows_change_a_switch_and_skip_a_field_that_is_off() {
+    fn arrows_change_a_switch_once_the_keyboard_is_there() {
         let ctx = egui::Context::default();
         let mut cur = 0;
         let step = |keys: &[egui::Key], cur: &mut i32| {
@@ -850,7 +959,7 @@ mod tests {
             for events in [events, vec![]] {
                 let raw = egui::RawInput { events, screen_rect, ..Default::default() };
                 let mut out = ctx.run_ui(raw, |ui| {
-                    switch_with(ui, &[(0, "a"), (1, "b"), (2, "c")], &[], |i| i != 2, cur);
+                    switch_with(ui, &[(0, "a"), (1, "b"), (2, "c")], &[], cur);
                 });
                 out.textures_delta.clear();
             }
@@ -862,8 +971,9 @@ mod tests {
         step(&[egui::Key::ArrowRight], &mut cur);
         assert_eq!(cur, 1);
         step(&[egui::Key::ArrowRight], &mut cur);
-        assert_eq!(cur, 1, "the last field is off");
+        step(&[egui::Key::ArrowRight], &mut cur);
+        assert_eq!(cur, 2, "it stops at the end");
         step(&[egui::Key::ArrowLeft], &mut cur);
-        assert_eq!(cur, 0);
+        assert_eq!(cur, 1);
     }
 }

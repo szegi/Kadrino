@@ -129,7 +129,7 @@ impl App {
             return;
         }
         // With nothing selected a page moved aside comes back to the middle, once the panel is gone.
-        if now.is_none() && !self.page_open {
+        if now.is_none() && !self.page_shown() {
             if self.view.full.max.x - rect.max.x < 1.0 {
                 self.was_picked = None;
                 self.view.fit |= self.view.fitted;
@@ -176,7 +176,7 @@ impl App {
                     }
                     let col = if !on { theme::muted() } else if soft { theme::ink() } else { theme::accent_text() };
                     mode_icon(ui.painter(), pos2(r.center().x, r.min.y + 18.0), g, col);
-                    super::widgets::elided_in(ui, pos2(r.center().x, r.max.y - 11.0), name, r.width() - 2.0, 11.0, if on { col } else { theme::ink() });
+                    super::widgets::elided_in(ui, pos2(r.center().x, r.max.y - 11.0), name, r.width() - 2.0, 12.0, if on { col } else { theme::ink() });
                     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, tr(name)));
                     resp
                 };
@@ -329,9 +329,12 @@ impl App {
             let webtoon = self.page().kind == PageKind::Webtoon;
             // The page stands where neither the tools nor the right panel will cover it, the same in every tab.
             let left = rect.min.x + MODES;
-            let right = if self.roomy { rect.max.x } else { self.view.full.max.x - super::inspector::WIDTH };
+            let bare = self.object.is_none() && self.panels.is_empty();
+            // A panel still sliding away counts as gone already.
+            let edge = if self.roomy || bare && !self.page_shown() { self.view.full.max.x } else { rect.max.x };
+            let right = if self.roomy || bare && !self.page_open { edge } else { self.view.full.max.x - super::inspector::WIDTH };
             // In a small window that would leave a tiny page: it takes the whole place and moves when needed.
-            let right = if right - left < 420.0 { rect.max.x } else { right };
+            let right = if right - left < 420.0 { edge } else { right };
             let kx = ((right - left).max(200.0) - 40.0) / b.w();
             let ky = (rect.height() - 40.0) / b.h();
             if webtoon && ky < kx * 0.6 {
@@ -1477,25 +1480,7 @@ impl App {
         let inside = m.rect.shrink(4.0);
         let x = r.center().x.clamp(inside.min.x + size.x / 2.0, (inside.max.x - size.x / 2.0).max(inside.min.x + size.x / 2.0));
         let spots = [r.min.y - 42.0 - size.y, r.max.y + 24.0, inside.min.y, inside.max.y - size.y].map(|y| egui::Rect::from_min_size(pos2(x - size.x / 2.0, y), size));
-        let mut busy = vec![(r.expand(8.0), 0.3)];
-        for o in self.page().all_objects().filter(|o| o.visible && !o.fills_panel() && !all.iter().any(|a| a.id == o.id)) {
-            let b = geom::bbox(&o.corners());
-            if aim::speaks(o) {
-                let f = aim::mouth(o);
-                busy.push((m.rect(R::new(f[0] - f[2], f[1] - f[2] * 1.4, f[0] + f[2], f[1] + f[2] * 0.7)), 1.0));
-                busy.push((m.rect(b), 0.15));
-            } else {
-                busy.push((m.rect(b), if matches!(o.kind, Kind::Bubble(_) | Kind::Text(_)) { 1.0 } else { 0.4 }));
-            }
-        }
-        let cost = |i: usize| {
-            let s = spots[i];
-            let out = if inside.expand(1.0).contains_rect(s) { 0.0 } else { 1e6 };
-            // The usual place wins unless it really covers something.
-            let hid: f32 = busy.iter().map(|(b, w)| { let c = b.intersect(s); if c.is_positive() { c.area() * w } else { 0.0 } }).sum();
-            out + (hid - size.x * size.y * 0.05).max(0.0) + i as f32 * 60.0 + 8.0 * (r.min.y - s.max.y).max(s.min.y - r.max.y).max(0.0)
-        };
-        let best = (0..spots.len()).min_by(|a, b| cost(*a).total_cmp(&cost(*b))).unwrap_or(0);
+        let best = self.clear_spot(m, &spots, r, inside, |id| all.iter().any(|a| a.id == id));
         let area = egui::Area::new(id).order(egui::Order::Middle).fixed_pos(spots[best].min).constrain_to(inside);
         let one = if all.len() == 1 { Some(all[0].clone()) } else { None };
         area.show(ui.ctx(), |ui| {
@@ -1529,6 +1514,29 @@ impl App {
         });
     }
 
+    /// The first of the places for a bar that covers no face, balloon or other thing worth seeing.
+    fn clear_spot(&self, m: &Map, spots: &[egui::Rect], r: egui::Rect, inside: egui::Rect, own: impl Fn(u64) -> bool) -> usize {
+        let mut busy = vec![(r.expand(8.0), 0.3)];
+        for o in self.page().all_objects().filter(|o| o.visible && !o.fills_panel() && !own(o.id)) {
+            let b = geom::bbox(&o.corners());
+            if aim::speaks(o) {
+                let f = aim::mouth(o);
+                busy.push((m.rect(R::new(f[0] - f[2], f[1] - f[2] * 1.4, f[0] + f[2], f[1] + f[2] * 0.7)), 1.0));
+                busy.push((m.rect(b), 0.15));
+            } else {
+                busy.push((m.rect(b), if matches!(o.kind, Kind::Bubble(_) | Kind::Text(_)) { 1.0 } else { 0.4 }));
+            }
+        }
+        let cost = |i: usize| {
+            let s = spots[i];
+            let out = if inside.expand(1.0).contains_rect(s) { 0.0 } else { 1e6 };
+            // The usual place wins unless it really covers something.
+            let hid: f32 = busy.iter().map(|(b, w)| { let c = b.intersect(s); if c.is_positive() { c.area() * w } else { 0.0 } }).sum();
+            out + (hid - s.area() * 0.05).max(0.0) + i as f32 * 60.0 + 8.0 * (r.min.y - s.max.y).max(s.min.y - r.max.y).max(0.0)
+        };
+        (0..spots.len()).min_by(|a, b| cost(*a).total_cmp(&cost(*b))).unwrap_or(0)
+    }
+
     /// The same bar for panels.
     fn panel_bar(&mut self, ui: &Ui, m: &Map) {
         if self.panels.is_empty() || self.tool != PanelTool::Edit && self.layout_mode() {
@@ -1542,10 +1550,11 @@ impl App {
         let id = egui::Id::unique("panel-bar");
         let size = ui.ctx().memory(|k| k.area_rect(id)).map_or(egui::vec2(360.0, 38.0), |r| r.size());
         let inside = m.rect.shrink(4.0);
-        // Above the panel, below it, and at last inside, so that the edges stay free.
-        let y = [r.min.y - size.y - 14.0, r.max.y + 14.0].into_iter().find(|y| *y >= inside.min.y && y + size.y <= inside.max.y).unwrap_or(r.min.y.max(inside.min.y) + 14.0);
         let left = inside.min.x + if self.layout_mode() { MODES + 12.0 } else { 0.0 };
         let x = (r.center().x - size.x / 2.0).min(inside.max.x - size.x).max(left);
+        // Above the panel, below it, at the edges of the window, and at last inside the panel.
+        let spots = [r.min.y - size.y - 14.0, r.max.y + 14.0, inside.min.y, inside.max.y - size.y, r.min.y.max(inside.min.y) + 14.0].map(|y| egui::Rect::from_min_size(pos2(x, y), size));
+        let y = spots[self.clear_spot(m, &spots, r, inside, |_| false)].min.y;
         egui::Area::new(id).order(egui::Order::Middle).fixed_pos(pos2(x, y)).constrain_to(inside).show(ui.ctx(), |ui| {
             egui::Frame::popup(ui.style()).inner_margin(3.0).show(ui, |ui| {
                 ui.horizontal(|ui| {

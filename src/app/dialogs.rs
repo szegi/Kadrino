@@ -177,11 +177,6 @@ impl App {
                 if ui.add_enabled(self.page + 1 < n, egui::Button::new("›")).on_hover_text(tr("Next page")).clicked() {
                     self.go_to(self.page + 1);
                 }
-                let on = self.page_open && self.object.is_none() && self.panels.is_empty() && !self.roomy;
-                let name: String = self.page().name.chars().take(24).collect();
-                if super::widgets::chip(ui, on, if name.trim().is_empty() { tr("Page settings").to_string() } else { name }).on_hover_text(tr("Page settings: format, colour, numbers")).clicked() {
-                    if on { self.page_open = false } else { self.show_page() }
-                }
                 if ui.button(tr("+ Page")).clicked() {
                     self.add_page();
                 }
@@ -189,7 +184,7 @@ impl App {
                     self.strip.open = !self.strip.open;
                     self.view.fit = true;
                 }
-                if super::widgets::chip(ui, self.roomy, tr("More room")).on_hover_text(tr("Key P. Hides both side panels; click a tab to bring them back")).clicked() {
+                if super::widgets::chip(ui, self.roomy, tr("Hide panels")).on_hover_text(tr("Key P. More room for the page; click a tab to bring the panels back")).clicked() {
                     self.roomy = !self.roomy;
                     self.view.fit = true;
                 }
@@ -237,8 +232,8 @@ impl App {
     pub fn show_page(&mut self) {
         self.select_object(None);
         self.panels.clear();
-        self.page_open = true;
         self.roomy = false;
+        self.keep_page_panel(true);
     }
 
     pub fn set_language(&mut self, l: Lang) {
@@ -672,7 +667,7 @@ impl App {
                     if f == 0 {
                         let mut on = if e.booklet { 1 } else if e.bleed || e.cmyk { 2 } else { 0 };
                         let hints = [tr("The page has exactly the size of the sheet"), tr("Two pages on each A4 sheet, to fold in half and staple"), tr("With bleed for trimming and a choice of colours")];
-                        if super::widgets::switch_with(ui, &[(0, "Home printer"), (1, "Booklet to fold"), (2, "Print shop")], &hints, |_| true, &mut on) {
+                        if super::widgets::switch_with(ui, &[(0, "Home printer"), (1, "Booklet to fold"), (2, "Print shop")], &hints, &mut on) {
                             (e.booklet, e.bleed) = (on == 1, on == 2);
                             e.cmyk &= on == 2;
                         }
@@ -1188,6 +1183,10 @@ impl App {
         });
         if new != c {
             self.change_looks(&c, &new);
+        }
+        if self.try_on.is_some() {
+            // This window comes after the page, which shows the try in the next frame.
+            ctx.request_repaint();
         }
         if !open {
             self.look_for = None;
