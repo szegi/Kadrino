@@ -397,7 +397,7 @@ impl App {
                 let x = t.center().x;
                 p.rect_filled(egui::Rect::from_x_y_ranges(x - crate::spread::FOLD * m.zoom..=x + crate::spread::FOLD * m.zoom, t.y_range()), 0, Color32::from_rgba_unmultiplied(0, 140, 170, 14));
                 p.extend(Shape::dashed_line(&[pos2(x, t.min.y - 10.0), pos2(x, t.max.y + 10.0)], Stroke::new(1.2, Color32::from_rgba_unmultiplied(0, 120, 150, 190)), 8.0, 5.0));
-                p.text(pos2(x, t.min.y - 12.0), egui::Align2::CENTER_BOTTOM, "fold", egui::FontId::proportional(11.0), GUIDE);
+                p.text(pos2(x, t.min.y - 12.0), egui::Align2::CENTER_BOTTOM, "fold", egui::FontId::proportional(12.0), GUIDE);
             }
             if page.is_story() {
                 // The name of the account and the field for an answer lie there.
@@ -417,7 +417,7 @@ impl App {
                 let (a, b) = (m.s([0.0, c.1]), m.s([page.w, c.1]));
                 let line = [a - egui::vec2(26.0, 0.0), b + egui::vec2(8.0, 0.0)];
                 p.extend(Shape::dashed_line(&line, Stroke::new(1.0, Color32::from_rgba_unmultiplied(0, 140, 170, 170)), 6.0, 4.0));
-                p.text(line[0] - egui::vec2(4.0, 0.0), egui::Align2::RIGHT_CENTER, tf("file {}", &[&(i + 2)]), egui::FontId::proportional(11.0), GUIDE);
+                p.text(line[0] - egui::vec2(4.0, 0.0), egui::Align2::RIGHT_CENTER, tf("file {}", &[&(i + 2)]), egui::FontId::proportional(12.0), GUIDE);
             }
         }
     }
@@ -1394,7 +1394,7 @@ impl App {
                 p.rect(r, 0, SELECT.gamma_multiply(0.12), Stroke::NONE, StrokeKind::Middle);
                 let ring = geom::shape(self.new_shape, R::new(r.min.x, r.min.y, r.max.x, r.max.y));
                 p.add(Shape::closed_line(ring.iter().map(|q| pos2(q[0], q[1])).collect(), acc));
-                p.text(r.center(), Align2::CENTER_CENTER, format!("{:.0} × {:.0} mm", r.width() / m.zoom, r.height() / m.zoom), FontId::proportional(13.0), INK);
+                p.text(r.center(), Align2::CENTER_CENTER, format!("{:.0} × {:.0} mm", r.width() / m.zoom, r.height() / m.zoom), FontId::proportional(14.0), INK);
             }
             Some(Drag::Draw { pts }) => {
                 let c = self.brush.color;
@@ -1521,7 +1521,7 @@ impl App {
                     }
                     ui.menu_button(tr("More"), |ui| self.menu_items(ui)).response.on_hover_text(tr("The same menu as under the right mouse button"));
                     ui.separator();
-                    if ui.add_enabled(free, egui::Button::new(egui::RichText::new(tr("Delete")).color(theme::accent_text()))).on_hover_text("Delete").clicked() {
+                    if ui.add_enabled(free, super::widgets::delete_button()).on_hover_text("Delete").clicked() {
                         self.delete_selection();
                     }
                 });
@@ -1670,7 +1670,7 @@ impl App {
                 changed = e.changed();
                 ui.horizontal(|ui| {
                     changed |= super::widgets::word_tools(ui, e.id, text);
-                    ui.label(egui::RichText::new(tr("Ctrl+Enter ends, Tab goes to the next text")).size(11.0).color(theme::muted()));
+                    ui.label(egui::RichText::new(tr("Ctrl+Enter ends, Tab goes to the next text")).size(12.0).color(theme::muted()));
                 });
                 // Clicking a button below the field does not end typing.
                 let inside = ui.input(|i| !i.key_pressed(egui::Key::Escape) && i.pointer.latest_pos().is_some_and(|p| ui.min_rect().expand(8.0).contains(p)));

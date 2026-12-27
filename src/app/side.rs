@@ -1,5 +1,5 @@
 //! The left tool rail and the panel with ready elements.
-use super::widgets::{Glyph, glyph_button, card, chips, color, icon, pick, section, slider, title};
+use super::widgets::{Glyph, glyph_button, card, chips, switch, color, icon, pick, section, slider, title};
 use super::*;
 use egui::{Align2, FontId, RichText, Sense, Stroke, Ui, pos2, vec2};
 
@@ -29,7 +29,7 @@ impl App {
                     }
                     let col = if on { theme::accent_text() } else { theme::ink() };
                     icon(ui.painter(), pos2(r.center().x, r.min.y + 21.0), t, col);
-                    ui.painter().text(pos2(r.center().x, r.max.y - 10.0), Align2::CENTER_CENTER, name, FontId::proportional(11.5), col);
+                    ui.painter().text(pos2(r.center().x, r.max.y - 10.0), Align2::CENTER_CENTER, name, FontId::proportional(12.0), col);
                     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, name));
                     if resp.has_focus() {
                         ui.painter().rect_stroke(r.shrink(1.0), 8, Stroke::new(2.0, theme::focus()), egui::StrokeKind::Inside);
@@ -102,7 +102,8 @@ impl App {
     /// The choice between adding and replacing, always in its place so that the cards do not jump.
     fn swap_row(&mut self, ui: &mut Ui, on: bool) {
         self.swap &= on;
-        ui.add_enabled_ui(on, |ui| chips(ui, &[(false, tr("Add new")), (true, tr("Replace selected"))], &mut self.swap)).response.on_hover_text(tr("Alt + click on a card also replaces what is selected"));
+        let how = if on { tr("Alt + click on a card also replaces what is selected") } else { tr("Select something of this kind on the page first") };
+        super::widgets::switch_with(ui, &[(false, "Add new"), (true, "Replace selected")], &["", how], |i| on || i == 0, &mut self.swap);
     }
 
     fn offer(&mut self, r: &egui::Response, d: Drop) {
@@ -123,7 +124,7 @@ impl App {
 
     fn panels_tab(&mut self, ui: &mut Ui) {
         let hint = match self.tool {
-            PanelTool::Edit => tr("Click a panel to choose its shape and border. Drag an edge to resize it. Double-click an edge to add a corner."),
+            PanelTool::Edit => tr("Click a panel to change it, or drag its edge to resize it."),
             PanelTool::Points => tr("Drag an edge to bend it. The plus splits it in half. Double-click a point to smooth a corner, right-click to remove it. The blue dots fine-tune the arc."),
             PanelTool::Knife => tr("Drag a line across a panel. A nearly level or upright cut straightens itself. Alt turns this off."),
             PanelTool::Add => tr("Choose a shape and draw the place for the panel on the page."),
@@ -133,7 +134,7 @@ impl App {
             self.points_box(ui);
         }
         if self.tool == PanelTool::Knife {
-            chips(ui, &geom::Cut::ALL, &mut self.cut);
+            switch(ui, &geom::Cut::ALL, &mut self.cut);
         }
         if self.tool == PanelTool::Add
             && let Some(s) = self.shape_cards(ui, self.new_shape, 99)
@@ -150,7 +151,7 @@ impl App {
         self.search_field(ui, tr("Search layouts, e.g. fight, talk"));
         ui.horizontal(|ui| {
             let w = ((ui.available_width() - 12.0) / 2.0).clamp(90.0, 190.0);
-            let now = tf("Mood: {}", &[&self.mood.map_or(tr("any"), tr)]);
+            let now = tr(self.mood.unwrap_or("Mood"));
             // A long name is cut to its half of the row.
             let half = vec2(w, ui.spacing().interact_size.y);
             ui.allocate_ui(half, |ui| theme::combo("mood").width(w).height(420.0).truncate().selected_text(now).show_ui(ui, |ui| {
@@ -159,8 +160,8 @@ impl App {
                     ui.selectable_value(&mut self.mood, Some(m), tr(m));
                 }
             }));
-            let name = |n: usize| match n { 0 => tr("any").to_string(), 7 => "7+".into(), n => n.to_string() };
-            ui.allocate_ui(half, |ui| theme::combo("how-many").width(w).height(420.0).truncate().selected_text(tf("Panels: {}", &[&name(self.how_many)])).show_ui(ui, |ui| {
+            let name = |n: usize| match n { 7 => "7+".into(), n => n.to_string() };
+            ui.allocate_ui(half, |ui| theme::combo("how-many").width(w).height(420.0).truncate().selected_text(if self.how_many == 0 { tr("Panel count").into() } else { tf("Panels: {}", &[&name(self.how_many)]) }).show_ui(ui, |ui| {
                 for n in 0..=7 {
                     ui.selectable_value(&mut self.how_many, n, if n == 0 { tr("Any number").into() } else { name(n) });
                 }
@@ -367,7 +368,7 @@ impl App {
         // The row is always there, so that the cards do not jump under the cursor.
         let one = self.object.and_then(|id| self.page().object(id)).is_some_and(|o| matches!(o.kind, Kind::Character(_)));
         self.swap_row(ui, one);
-        if chips(ui, &[(false, tr("In colour")), (true, tr("Outlines only"))], &mut self.bare) {
+        if switch(ui, &[(false, tr("In colour")), (true, tr("Outlines only"))], &mut self.bare) {
             self.person.outline = self.bare;
             self.forget_thumb("builder");
         }
@@ -385,7 +386,7 @@ impl App {
             s.offer(&r, Drop::Person(spec.clone()));
         });
         section(ui, "Animals");
-        chips(ui, &[(false, tr("On their own legs")), (true, tr("On a human body"))], &mut self.dressed);
+        switch(ui, &[(false, tr("On their own legs")), (true, tr("On a human body"))], &mut self.dressed);
         let pets = crate::pets::cast();
         let human = self.dressed;
         self.cards(ui, 84.0, if human { 140.0 } else { 112.0 }, pets.len(), |s, ui, i, size| {
@@ -541,7 +542,7 @@ impl App {
             (Tab::Online, _) => 1,
             _ => 0,
         };
-        if chips(ui, &[(0, tr("Built in")), (1, tr("Internet")), (2, tr("My files"))], &mut now) {
+        if switch(ui, &[(0, tr("Built in")), (1, tr("Internet")), (2, tr("My files"))], &mut now) {
             self.open_tab(if now == 0 { Tab::Elements } else { Tab::Online });
             self.online.shown = if now == 2 { OnlineView::Library } else { OnlineView::Search };
         }
@@ -549,7 +550,7 @@ impl App {
     }
 
     fn elements_tab(&mut self, ui: &mut Ui) {
-        title(ui, "Pictures", tr("Artwork built into the program. Use it in your comics, also those you sell, without credits."));
+        title(ui, "Pictures", tr("Free to use in your comics, also those you sell, without credits."));
         self.picture_sources(ui);
         self.search_field(ui, tr("Search, e.g. city, heart, robot"));
         let one = self.object.and_then(|id| self.page().object(id)).is_some_and(|o| matches!(o.kind, Kind::Image(_)));
@@ -789,7 +790,7 @@ impl App {
                             ui.add(egui::Spinner::new().size(12.0));
                         }
                         let label = if h.warning.is_empty() { h.license.clone() } else { tf("Careful! {}", &[&h.license]) };
-                        ui.hyperlink_to(RichText::new(label).size(11.5), &h.page_url);
+                        ui.hyperlink_to(RichText::new(label).size(12.0), &h.page_url);
                     });
                 });
             });
@@ -914,14 +915,8 @@ impl App {
 
     fn draw_tab(&mut self, ui: &mut Ui) {
         title(ui, "Draw", tr("Nothing snaps while you draw. A stroke is clipped to the panel where it started."));
-        chips(ui, &[(false, tr("Brush")), (true, tr("Eraser"))], &mut self.brush.eraser);
-        ui.horizontal(|ui| {
-            for (name, w) in [(tr("Thin"), 0.7), (tr("Medium"), 1.6), (tr("Thick"), 4.0)] {
-                if super::widgets::chip(ui, self.brush.width == w, name).clicked() {
-                    self.brush.width = w;
-                }
-            }
-        });
+        switch(ui, &[(false, tr("Brush")), (true, tr("Eraser"))], &mut self.brush.eraser);
+        switch(ui, &[(0.7, "Thin"), (1.6, "Medium"), (4.0, "Thick")], &mut self.brush.width);
         slider(ui, "Thickness", &mut self.brush.width, 0.1..=12.0, " mm");
         ui.label(RichText::new(tr("Keys: [ and ] thickness, E eraser, Alt + click takes a colour, Esc ends drawing.")).size(12.0).color(theme::muted()));
         color(ui, "Colour", &mut self.brush.color);
@@ -936,10 +931,13 @@ impl App {
         });
         super::widgets::tick(ui, &mut self.brush.taper, tr("Tapered ends, like ink"));
         section(ui, "Layer");
-        for (n, h) in [(L_SKETCH, tr("Sketch (not exported)")), (L_INK, tr("Ink")), (L_COLOR, tr("Colour")), (L_BG, tr("Background"))] {
-            if ui.radio(self.brush.layer == n, h).clicked() {
-                self.brush.layer = n.into();
-            }
+        let all = [(L_SKETCH, "Sketch"), (L_INK, "Ink"), (L_COLOR, "Colour"), (L_BG, "Background")];
+        let mut on = all.iter().map(|a| a.0).find(|n| self.brush.layer == *n).unwrap_or_default();
+        if switch(ui, &all, &mut on) {
+            self.brush.layer = on.into();
+        }
+        if on == L_SKETCH {
+            ui.label(RichText::new(tr("The sketch is not exported.")).size(12.0).color(theme::muted()));
         }
         section(ui, "Perspective");
         super::widgets::tick(ui, &mut self.perspective, tr("Show the perspective grid"));
@@ -957,14 +955,10 @@ impl App {
     fn script_tab(&mut self, ui: &mut Ui) {
         use crate::script::Item;
         title(ui, "Script", tr("Paste your text, then drag the lines onto panels. They turn into balloons by themselves."));
-        ui.horizontal_wrapped(|ui| {
-            for (texts, edit, name) in [(false, true, tr("Text")), (false, false, tr("Lines")), (true, false, tr("All texts"))] {
-                let on = self.texts.open == texts && (texts || self.script_edit == edit);
-                if super::widgets::chip(ui, on, name).clicked() {
-                    (self.texts.open, self.script_edit) = (texts, edit);
-                }
-            }
-        });
+        let mut view = (self.texts.open, self.script_edit && !self.texts.open);
+        if switch(ui, &[((false, true), "Text"), ((false, false), "Lines"), ((true, false), "All texts")], &mut view) {
+            (self.texts.open, self.script_edit) = view;
+        }
         if self.texts.open {
             return self.texts_list(ui);
         }
@@ -992,7 +986,7 @@ impl App {
             match it {
                 Item::Heading(h) => section(ui, h),
                 Item::Note(n) => {
-                    ui.label(RichText::new(n).italics().size(12.5).color(theme::muted()));
+                    ui.label(RichText::new(n).italics().size(12.0).color(theme::muted()));
                 }
                 Item::Line { .. } | Item::Sfx(_) => {
                     let used = self.project.used_lines.contains(&i);
@@ -1003,7 +997,7 @@ impl App {
                     };
                     let f = egui::Frame::new().fill(if used { Color32::TRANSPARENT } else { theme::card() }).stroke(Stroke::new(1.0, theme::line())).corner_radius(8).inner_margin(8).show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.label(RichText::new(format!("{who} · {kind}{}", if used { tr(" · on the page") } else { "" })).size(11.5).color(theme::muted()));
+                        ui.label(RichText::new(format!("{who} · {kind}{}", if used { tr(" · on the page") } else { "" })).size(12.0).color(theme::muted()));
                         ui.add(egui::Label::new(if used { RichText::new(text).color(theme::muted()) } else { RichText::new(text) }).selectable(false));
                     });
                     let r = ui.interact(f.response.rect, egui::Id::unique(("line-item", i)), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::Grab);
@@ -1079,7 +1073,7 @@ impl App {
         for (n, i) in order.into_iter().enumerate() {
             let k = &mut page.panels[i];
             let open = picked == Some(k.id);
-            egui::CollapsingHeader::new(tf("Panel {}", &[&(n + 1)])).id_salt(k.id).open(open.then_some(true)).show(ui, |ui| {
+            egui::CollapsingHeader::new(tf("Panel {}", &[&(n + 1)])).id_salt(k.id).icon(theme::fold_icon).open(open.then_some(true)).show(ui, |ui| {
                 opened.insert(k.id);
                 for l in k.layers.iter_mut().rev() {
                     ui.horizontal(|ui| {

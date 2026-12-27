@@ -109,7 +109,7 @@ impl App {
                     let many = b.tails.len() > 1;
                     for (i, t) in b.tails.iter_mut().enumerate() {
                         let name = if many { tf("Tail {}", &[&(i + 1)]) } else { tr("Tail").to_string() };
-                        ui.push_id(("tail", i), |ui| ui.collapsing(name, |ui| {
+                        ui.push_id(("tail", i), |ui| super::widgets::part(ui, name, |ui| {
                             slider(ui, "width", &mut t.width, 1.0..=20.0, " mm");
                             if t.to != 0 {
                                 ui.horizontal(|ui| {
@@ -149,7 +149,7 @@ impl App {
                     let s = if b.tails.len() % 2 == 0 { 1.0 } else { -1.0 };
                     b.tails.push(Tail { tip: [o.size[0] * 0.3 * s, o.size[1] * 0.5 + 9.0], width: 4.0, bend: 0.1, ..Tail::default() });
                 }
-                ui.collapsing(tr("More balloon settings"), |ui| {
+                super::widgets::part(ui, tr("More balloon settings"), |ui| {
                     if b.shape != BubbleShape::Custom && super::widgets::tick(ui, &mut b.auto_size, tr("Balloon fits its text")).on_hover_text(tr("When off, the text shrinks to fit the balloon")).changed() {
                         fit = true;
                     }
@@ -671,7 +671,7 @@ impl App {
         super::widgets::fold(ui, "Border", true, |ui| {
         self.frame_cards(ui, &mut k);
         slider(ui, "line weight", &mut k.border_w, 0.0..=5.0, " mm");
-        ui.collapsing(tr("More about the border"), |ui| {
+        super::widgets::part(ui, tr("More about the border"), |ui| {
         pick(ui, "style", tr("Style"), &Border::ALL, &mut k.border);
         slider(ui, "rounding", &mut k.radius, 0.0..=30.0, " mm");
         color(ui, "Border colour", &mut k.border_color);
@@ -809,7 +809,7 @@ impl App {
         // Outside the Panels tab the layout stays as it is.
         if self.tab == Tab::Panels {
             ui.separator();
-            if ui.button(RichText::new(tr("Delete")).color(theme::accent_text())).on_hover_text("Delete").clicked() {
+            if ui.add(super::widgets::delete_button()).on_hover_text("Delete").clicked() {
                 self.delete_selection();
             }
         }
@@ -1055,7 +1055,7 @@ impl App {
             {
                 self.join_next();
             }
-            ui.collapsing(tr("Print shop settings"), |ui| {
+            super::widgets::part(ui, tr("Print shop settings"), |ui| {
                 let p = self.page_mut();
                 let mut bleed = p.bleed;
                 if slider(ui, "bleed", &mut bleed, 0.0..=10.0, " mm") {
@@ -1076,13 +1076,7 @@ impl App {
             }
             if let Some(n) = &mut self.project.numbers {
                 use crate::numbers::Place;
-                ui.horizontal(|ui| {
-                    for (v, name) in [(Place::Outer, tr("Outer corner")), (Place::Center, tr("Middle"))] {
-                        if super::widgets::chip(ui, n.place == v, name).clicked() {
-                            n.place = v;
-                        }
-                    }
-                });
+                super::widgets::switch(ui, &[(Place::Outer, "Outer corner"), (Place::Center, "Middle")], &mut n.place);
                 super::widgets::tick(ui, &mut n.skip_first, tr("No number on the first page"));
                 ui.horizontal(|ui| {
                     ui.add(egui::DragValue::new(&mut n.first).range(0..=999));

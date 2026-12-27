@@ -61,6 +61,10 @@ colours! {
     /// The accent as text.
     accent_text 0xAD321C 0xF58C73;
     accent_soft 0xFBE6E0 0x4A2B24;
+    /// Deleting, as text. Redder than the accent, which marks a choice.
+    danger 0xB0124B 0xFF8FB0;
+    /// The ground of a switch.
+    track 0xEFECEA 0x171516;
     /// The keyboard is here.
     focus 0x2563EB 0x7CA6FF;
 }
@@ -168,7 +172,7 @@ fn style(s: &mut egui::Style, dark: bool) {
     s.spacing.slider_width = 130.0;
     s.spacing.slider_rail_height = 4.0;
     use egui::TextStyle::*;
-    for (t, size) in [(Small, 12.0), (Body, 14.0), (Button, 14.0), (Heading, 22.0), (Monospace, 13.0)] {
+    for (t, size) in [(Small, 12.0), (Body, 14.0), (Button, 14.0), (Heading, 22.0), (Monospace, 14.0)] {
         if let Some(f) = s.text_styles.get_mut(&t) {
             f.size = size;
         }
@@ -184,10 +188,22 @@ pub fn chip(on: bool, text: egui::WidgetText) -> Button<'static> {
     Button::selectable(on, text).frame_when_inactive(true).with_class(CHIP)
 }
 
+/// A thin arrow: to the right when `open` is 0, down when it is 1.
+pub fn chevron(p: &egui::Painter, c: egui::Pos2, open: f32, col: Color32) {
+    let turn = egui::emath::Rot2::from_angle(open * std::f32::consts::FRAC_PI_2);
+    let pts = [vec2(-2.0, -4.0), vec2(2.0, 0.0), vec2(-2.0, 4.0)].map(|v| c + turn * v);
+    p.add(egui::Shape::line(pts.to_vec(), Stroke::new(1.6, col)));
+}
+
+/// The arrow of a part that folds away.
+pub fn fold_icon(ui: &mut egui::Ui, open: f32, r: &egui::Response) {
+    chevron(ui.painter(), r.rect.center(), open, ui.style().interact(r).fg_stroke.color);
+}
+
 /// A list to choose from; it looks like a field.
 pub fn combo(id: impl std::hash::Hash + std::fmt::Debug) -> egui::ComboBox<'static> {
     use egui::class::HasClasses;
-    egui::ComboBox::from_id_salt(id).with_class(FIELD)
+    egui::ComboBox::from_id_salt(id).with_class(FIELD).icon(|ui, r, v, _| chevron(ui.painter(), r.center(), 1.0, v.fg_stroke.color))
 }
 
 /// One line of text stands in the middle of its field.

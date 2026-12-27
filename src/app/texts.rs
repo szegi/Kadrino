@@ -158,7 +158,7 @@ impl App {
                 self.texts.find = std::mem::take(&mut self.texts.put);
             }
         }
-        ui.collapsing(tr("Translation into another language"), |ui| {
+        super::widgets::part(ui, tr("Translation into another language"), |ui| {
             ui.label(RichText::new(tr("Save the sheet, type the translations in the last column and load it back. This makes a separate project and leaves this one unchanged.")).size(12.0).color(theme::muted()));
             ui.horizontal(|ui| {
                 if ui.button(tr("Save sheet…")).clicked() {

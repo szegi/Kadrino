@@ -123,10 +123,10 @@ pub fn elided(ui: &Ui, at: Pos2, label: &str, width: f32) {
 
 pub fn elided_in(ui: &Ui, at: Pos2, label: &str, width: f32, size: f32, col: Color32) {
     let label = tr(label);
-    // A name that is too long first shrinks and wraps to a second line, and only then gets an ellipsis.
+    // A name that is too long first wraps to a second line, and only then gets an ellipsis.
     let mut g = ui.painter().layout_no_wrap(label.into(), egui::FontId::proportional(size), col);
     if g.size().x > width {
-        let mut job = egui::text::LayoutJob::single_section(label.into(), egui::TextFormat { line_height: Some(11.5), ..egui::TextFormat::simple(egui::FontId::proportional(10.5), col) });
+        let mut job = egui::text::LayoutJob::single_section(label.into(), egui::TextFormat { line_height: Some(12.5), ..egui::TextFormat::simple(egui::FontId::proportional(size.min(12.0)), col) });
         job.wrap = egui::text::TextWrapping { max_width: width, max_rows: 2, ..Default::default() };
         job.halign = egui::Align::Center;
         g = ui.painter().layout_job(job);
@@ -256,7 +256,7 @@ pub fn palette(ui: &mut Ui, c: &mut Rgb) -> bool {
             ui.data_mut(|d| d.insert_temp(Dropper::key(), Dropper { who: r.id, got: None }));
             ui.close();
         }
-        ui.collapsing(tr("Exact colour"), |ui| {
+        egui::CollapsingHeader::new(tr("Exact colour")).icon(theme::fold_icon).show(ui, |ui| {
             // A shade of grey does not remember its hue, so the sliders keep it separately.
             let key = ui.scope_id().with("hsv");
             let kept: Option<(Rgb, Hsva)> = ui.data(|d| d.get_temp(key));
@@ -340,7 +340,7 @@ pub fn title(ui: &mut Ui, text: &str, hint: &str) {
     }
     let mut shown = false;
     ui.horizontal(|ui| {
-        bold(ui, tr(text), 18.0, theme::ink());
+        bold(ui, tr(text), 16.0, theme::ink());
         if hint.is_empty() {
             return;
         }
@@ -357,7 +357,7 @@ pub fn title(ui: &mut Ui, text: &str, hint: &str) {
         });
     });
     if shown {
-        ui.label(egui::RichText::new(tr(hint)).size(12.5).color(theme::muted()));
+        ui.label(egui::RichText::new(tr(hint)).size(12.0).color(theme::muted()));
     }
     ui.add_space(4.0);
 }
@@ -369,7 +369,7 @@ pub fn heading(ui: &mut Ui, text: &str) {
 
 pub fn section(ui: &mut Ui, text: &str) {
     ui.add_space(16.0);
-    bold(ui, tr(text), 13.0, theme::muted());
+    bold(ui, tr(text), 14.0, theme::muted());
 }
 
 /// A part of a panel that folds away. The choice stays until the program closes.
@@ -377,8 +377,13 @@ pub fn fold<R>(ui: &mut Ui, text: &str, open: bool, add: impl FnOnce(&mut Ui) ->
     ui.add_space(12.0);
     let real = ui.data(|d| d.get_temp::<bool>(egui::Id::unique("real-bold")).unwrap_or(false));
     let family = if real { egui::FontFamily::Name("bold".into()) } else { egui::FontFamily::Proportional };
-    let head = egui::RichText::new(tr(text)).font(egui::FontId::new(13.0, family)).color(theme::muted());
-    egui::CollapsingHeader::new(head).id_salt((text, open)).default_open(open).show_unindented(ui, add);
+    let head = egui::RichText::new(tr(text)).font(egui::FontId::new(14.0, family)).color(theme::muted());
+    egui::CollapsingHeader::new(head).id_salt((text, open)).default_open(open).icon(theme::fold_icon).show_unindented(ui, add);
+}
+
+/// A smaller part that starts folded.
+pub fn part(ui: &mut Ui, text: impl Into<egui::WidgetText>, add: impl FnOnce(&mut Ui)) {
+    egui::CollapsingHeader::new(text).icon(theme::fold_icon).show(ui, add);
 }
 
 /// Bold letters. Where the window has no bold face, the letters are drawn a second time beside.
@@ -414,22 +419,13 @@ pub fn field(ui: &mut Ui, label: &str) {
     let name = c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect());
     ui.allocate_ui_with_layout(vec2(104.0, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
         ui.set_min_width(104.0);
-        ui.add(egui::Label::new(egui::RichText::new(name).size(13.0)).wrap());
+        ui.add(egui::Label::new(egui::RichText::new(name)).wrap());
     });
 }
 
 /// A toggle with a visible background also when it is not selected.
 pub fn chip(ui: &mut Ui, on: bool, text: impl Into<egui::WidgetText>) -> Response {
     ui.add(theme::chip(on, text.into()))
-}
-
-/// A `chip` that writes the chosen value at once.
-pub fn choice<T: PartialEq>(ui: &mut Ui, cur: &mut T, v: T, text: impl Into<egui::WidgetText>) -> Response {
-    let r = chip(ui, *cur == v, text);
-    if r.clicked() {
-        *cur = v;
-    }
-    r
 }
 
 /// The button and Ctrl+B: emphasizes the selected letters or the word at the cursor of field `id`.
@@ -548,6 +544,81 @@ pub fn chips<T: PartialEq + Copy>(ui: &mut Ui, all: &[(T, &str)], cur: &mut T) -
         }
     });
     ch
+}
+
+/// One of a few: joined fields, the chosen one raised. Returns true when the choice changed.
+pub fn switch<T: PartialEq + Copy>(ui: &mut Ui, all: &[(T, &str)], cur: &mut T) -> bool {
+    switch_with(ui, all, &[], |_| true, cur)
+}
+
+/// A `switch` with a hint for each field, where some fields can be off for a while.
+pub fn switch_with<T: PartialEq + Copy>(ui: &mut Ui, all: &[(T, &str)], hints: &[&str], live: impl Fn(usize) -> bool, cur: &mut T) -> bool {
+    const H: f32 = 32.0;
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let text: Vec<f32> = all.iter().map(|a| ui.painter().layout_no_wrap(tr(a.1).into(), font.clone(), theme::ink()).size().x).collect();
+    let (n, sum) = (all.len() as f32, text.iter().sum::<f32>());
+    let room = ui.available_width() - 4.0;
+    let widest = text.iter().fold(0.0f32, |a, b| a.max(*b)) + 20.0;
+    // Fields of one width where they fit, then as wide as their names, and at last separate labels.
+    let wide: Vec<f32> = if widest * n <= room {
+        vec![widest; all.len()]
+    } else if sum + 12.0 * n <= room {
+        let pad = ((room - sum) / n).min(20.0);
+        text.iter().map(|w| w + pad).collect()
+    } else {
+        return chips(ui, all, cur);
+    };
+    let (r, whole) = ui.allocate_exact_size(vec2(wide.iter().sum::<f32>() + 4.0, H), Sense::hover());
+    ui.painter().rect_filled(r, 8, theme::track());
+    let at = all.iter().position(|a| a.0 == *cur);
+    let id = |i: usize| whole.id.with(i);
+    let mut to = None;
+    // Tab stops once, on the chosen field; the arrows go through the rest.
+    if let Some(i) = at.filter(|&i| ui.memory(|m| m.has_focus(id(i)))) {
+        ui.memory_mut(|m| m.set_focus_lock_filter(id(i), egui::EventFilter { horizontal_arrows: true, ..Default::default() }));
+        let (left, right) = ui.input_mut(|k| (k.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft), k.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight)));
+        let next = if right { i + 1 } else if left && i > 0 { i - 1 } else { i };
+        if next != i && next < all.len() && live(next) {
+            to = Some(next);
+            ui.memory_mut(|m| m.request_focus(id(next)));
+        }
+    }
+    let mut x = r.min.x + 2.0;
+    for (i, a) in all.iter().enumerate() {
+        let cell = egui::Rect::from_min_size(pos2(x, r.min.y + 2.0), vec2(wide[i], H - 4.0));
+        x += wide[i];
+        let (on, can) = (at == Some(i), live(i) && ui.is_enabled());
+        let sense = if !can { Sense::hover() } else if on || at.is_none() || to == Some(i) { Sense::click() } else { Sense::CLICK };
+        let mut resp = ui.interact(cell, id(i), sense);
+        if can {
+            resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        }
+        if let Some(h) = hints.get(i).filter(|h| !h.is_empty()) {
+            resp = resp.on_hover_text(*h);
+        }
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, can, on, tr(a.1)));
+        if on {
+            ui.painter().rect(cell, 6, theme::panel(), Stroke::new(1.0, theme::edge()), StrokeKind::Inside);
+        }
+        if resp.has_focus() {
+            ui.painter().rect_stroke(cell, 6, Stroke::new(2.0, theme::focus()), StrokeKind::Inside);
+        }
+        let col = if on || can && resp.hovered() { theme::ink() } else { theme::muted() };
+        let col = if can || !ui.is_enabled() { col } else { col.gamma_multiply(0.5) };
+        ui.painter().text(cell.center(), egui::Align2::CENTER_CENTER, tr(a.1), font.clone(), col);
+        if resp.clicked() && !on {
+            to = Some(i);
+        }
+    }
+    let Some(i) = to else { return false };
+    *cur = all[i].0;
+    ui.ctx().request_repaint();
+    true
+}
+
+/// The button that deletes, in its own colour.
+pub fn delete_button() -> egui::Button<'static> {
+    egui::Button::new(egui::RichText::new(tr("Delete")).color(theme::danger()))
 }
 
 /// Whether a name on a list holds the searched letters.
@@ -763,4 +834,36 @@ pub fn glyph_button(ui: &mut Ui, g: Glyph, hint: &str) -> Response {
         Glyph::Down => line(&[(-4.0, -2.0), (0.0, 2.5), (4.0, -2.0)]),
     }
     resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arrows_change_a_switch_and_skip_a_field_that_is_off() {
+        let ctx = egui::Context::default();
+        let mut cur = 0;
+        let step = |keys: &[egui::Key], cur: &mut i32| {
+            let events = keys.iter().map(|&key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }).collect();
+            let screen_rect = Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(400.0, 100.0)));
+            for events in [events, vec![]] {
+                let raw = egui::RawInput { events, screen_rect, ..Default::default() };
+                let mut out = ctx.run_ui(raw, |ui| {
+                    switch_with(ui, &[(0, "a"), (1, "b"), (2, "c")], &[], |i| i != 2, cur);
+                });
+                out.textures_delta.clear();
+            }
+        };
+        step(&[], &mut cur);
+        step(&[egui::Key::ArrowRight], &mut cur);
+        assert_eq!(cur, 0, "the arrows are free until the keyboard is here");
+        step(&[egui::Key::Tab], &mut cur);
+        step(&[egui::Key::ArrowRight], &mut cur);
+        assert_eq!(cur, 1);
+        step(&[egui::Key::ArrowRight], &mut cur);
+        assert_eq!(cur, 1, "the last field is off");
+        step(&[egui::Key::ArrowLeft], &mut cur);
+        assert_eq!(cur, 0);
+    }
 }

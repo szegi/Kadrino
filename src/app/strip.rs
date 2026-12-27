@@ -62,7 +62,7 @@ impl App {
                         }
                         let on = i == self.page;
                         paint.rect_stroke(sheet, 1, if on { Stroke::new(2.5, theme::accent()) } else { Stroke::new(1.0, Color32::from_rgb(190, 186, 196)) }, StrokeKind::Outside);
-                        paint.text(pos2(r.center().x, r.max.y - 5.0), Align2::CENTER_CENTER, label(&self.project.pages, i), FontId::proportional(11.5), if on { theme::accent() } else { theme::muted() });
+                        paint.text(pos2(r.center().x, r.max.y - 5.0), Align2::CENTER_CENTER, label(&self.project.pages, i), FontId::proportional(12.0), if on { theme::accent() } else { theme::muted() });
                         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &p.name));
                         if on && self.strip.at != p.id {
                             self.strip.at = p.id;

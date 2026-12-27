@@ -103,20 +103,14 @@ impl App {
                         ui.label(format!("{:.0}%", z * 100.0));
                     });
                     ui.separator();
-                    ui.horizontal(|ui| {
-                        for (l, _, name) in Lang::ALL {
-                            if super::widgets::chip(ui, i18n::now() == l, name).clicked() {
-                                self.set_language(l);
-                            }
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        for (l, name, _) in Look::ALL {
-                            if super::widgets::chip(ui, self.look == l, tr(name)).clicked() {
-                                self.set_look(ui.ctx(), l);
-                            }
-                        }
-                    });
+                    let mut l = i18n::now();
+                    if super::widgets::switch(ui, &Lang::ALL.map(|(l, _, name)| (l, name)), &mut l) {
+                        self.set_language(l);
+                    }
+                    let mut l = self.look;
+                    if super::widgets::switch(ui, &Look::ALL.map(|(l, name, _)| (l, name)), &mut l) {
+                        self.set_look(ui.ctx(), l);
+                    }
                     ui.separator();
                     let mut edges = self.edges;
                     if super::widgets::tick(ui, &mut edges, tr("Clear outlines")).on_hover_text(tr("A frame around every button and field")).changed() {
@@ -327,11 +321,7 @@ impl App {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.label(tr("Or take a ready page:"));
-                for (s, n) in [(Sort::Comic, tr("Comics")), (Sort::Meme, tr("Memes and posts"))] {
-                    if super::widgets::chip(ui, self.ready == s, n).clicked() {
-                        self.ready = s;
-                    }
-                }
+                super::widgets::switch(ui, &[(Sort::Comic, "Comics"), (Sort::Meme, "Memes and posts")], &mut self.ready);
             });
             let tall = (ctx.content_rect().height() - if recent.is_empty() { 260.0 } else { 460.0 }).clamp(160.0, 620.0);
             egui::ScrollArea::vertical().min_scrolled_height(tall).max_height(tall).show(ui, |ui| egui::Grid::new("starters").spacing(vec2(10.0, 10.0)).show(ui, |ui| {
@@ -675,26 +665,17 @@ impl App {
                             ui.selectable_value(&mut e.platform, i, tr(p.0));
                         }
                     });
-                    ui.horizontal(|ui| {
-                        super::widgets::choice(ui, &mut e.jpeg, true, "JPG");
-                        super::widgets::choice(ui, &mut e.jpeg, false, "PNG");
-                    });
+                    super::widgets::switch(ui, &[(true, "JPG"), (false, "PNG")], &mut e.jpeg);
                     ui.label(RichText::new(tr("The strip is cut in the gaps between panels. A panel is cut only when it is taller than the limit.")).size(12.0).color(theme::muted()));
                 }
                 f => {
                     if f == 0 {
-                        ui.horizontal(|ui| {
-                            let shop = e.bleed || e.cmyk;
-                            if super::widgets::chip(ui, !shop && !e.booklet, tr("Home printer")).on_hover_text(tr("The page has exactly the size of the sheet")).clicked() {
-                                (e.bleed, e.cmyk, e.booklet) = (false, false, false);
-                            }
-                            if super::widgets::chip(ui, e.booklet, tr("Booklet to fold")).on_hover_text(tr("Two pages on each A4 sheet, to fold in half and staple")).clicked() {
-                                (e.bleed, e.cmyk, e.booklet) = (false, false, true);
-                            }
-                            if super::widgets::chip(ui, shop, tr("Print shop")).on_hover_text(tr("With bleed for trimming and a choice of colours")).clicked() {
-                                (e.bleed, e.booklet) = (true, false);
-                            }
-                        });
+                        let mut on = if e.booklet { 1 } else if e.bleed || e.cmyk { 2 } else { 0 };
+                        let hints = [tr("The page has exactly the size of the sheet"), tr("Two pages on each A4 sheet, to fold in half and staple"), tr("With bleed for trimming and a choice of colours")];
+                        if super::widgets::switch_with(ui, &[(0, "Home printer"), (1, "Booklet to fold"), (2, "Print shop")], &hints, |_| true, &mut on) {
+                            (e.booklet, e.bleed) = (on == 1, on == 2);
+                            e.cmyk &= on == 2;
+                        }
                         if e.booklet {
                             let blank = count.next_multiple_of(4) - count;
                             let papers = crate::booklet::papers(count);
@@ -712,24 +693,13 @@ impl App {
                         // A post is measured in pixels, not in dots per inch.
                         e.bleed = false;
                         let (w, h) = (1080.0, first.1 / first.0 * 1080.0);
-                        ui.horizontal(|ui| {
-                            for (d, k) in [(300.0, 1.0), (600.0, 2.0)] {
-                                super::widgets::choice(ui, &mut e.dpi, d, format!("{:.0}×{:.0}", w * k, h * k));
-                            }
-                        });
+                        let name = |k: f32| format!("{:.0}×{:.0}", w * k, h * k);
+                        super::widgets::switch(ui, &[(300.0, &name(1.0)), (600.0, &name(2.0))], &mut e.dpi);
                     } else if f == 1 {
-                        ui.horizontal(|ui| {
-                            for d in [150.0, 300.0, 600.0, 1200.0] {
-                                super::widgets::choice(ui, &mut e.dpi, d, format!("{d:.0} DPI"));
-                            }
-                        });
-                        ui.horizontal(|ui| {
-                            for (v, n) in [(export::Ink::Color, tr("Colour")), (export::Ink::Gray, tr("Shades of grey")), (export::Ink::Mono, tr("Black and white"))] {
-                                if super::widgets::choice(ui, &mut e.ink, v, n).clicked() && v == export::Ink::Mono {
-                                    e.dpi = e.dpi.max(600.0);
-                                }
-                            }
-                        });
+                        super::widgets::switch(ui, &[(150.0, "150 DPI"), (300.0, "300 DPI"), (600.0, "600 DPI"), (1200.0, "1200 DPI")], &mut e.dpi);
+                        if super::widgets::switch(ui, &[(export::Ink::Color, "Colour"), (export::Ink::Gray, "Shades of grey"), (export::Ink::Mono, "Black and white")], &mut e.ink) && e.ink == export::Ink::Mono {
+                            e.dpi = e.dpi.max(600.0);
+                        }
                         if e.ink == export::Ink::Mono {
                             ui.label(RichText::new(tr("No grey edges, for manga with screentones. Colour pictures will turn into blots.")).size(12.0).color(theme::muted()));
                         }
@@ -741,10 +711,7 @@ impl App {
                         super::widgets::tick(ui, &mut e.split, tr("Spreads as two pages")).on_hover_text(tr("Print shops want it this way. Untick it for reading on screen"));
                     }
                     if f == 0 && (e.bleed || e.cmyk) {
-                        ui.horizontal(|ui| {
-                            super::widgets::choice(ui, &mut e.cmyk, false, tr("RGB colours"));
-                            super::widgets::choice(ui, &mut e.cmyk, true, tr("CMYK colours"));
-                        });
+                        super::widgets::switch(ui, &[(false, "RGB colours"), (true, "CMYK colours")], &mut e.cmyk);
                         if e.cmyk {
                             press_choice(ui, e, &mut problem);
                         }
@@ -759,10 +726,7 @@ impl App {
                 }
             }
             if e.format != 0 || !e.booklet {
-                ui.horizontal(|ui| {
-                    super::widgets::choice(ui, &mut e.all, true, tr("All pages"));
-                    super::widgets::choice(ui, &mut e.all, false, tr("Current page only"));
-                });
+                super::widgets::switch(ui, &[(true, "All pages"), (false, "Current page only")], &mut e.all);
                 // PNG leaves the strips out when there are ordinary pages.
                 let prints = self.project.pages.iter().filter(|p| p.kind == PageKind::Print).count();
                 let files = if e.format == 1 && prints > 0 { prints } else { self.project.pages.len() };
@@ -1218,7 +1182,7 @@ impl App {
             ui.label(RichText::new(tr("Arrows change the face, with Shift the pose. Enter closes.")).size(12.0).color(theme::muted()));
             let key = egui::Id::unique("look-tab");
             let mut face = ui.data(|d| d.get_temp(key)).unwrap_or(true);
-            super::widgets::chips(ui, &[(true, tr("Face")), (false, tr("Pose"))], &mut face);
+            super::widgets::switch(ui, &[(true, tr("Face")), (false, tr("Pose"))], &mut face);
             ui.data_mut(|d| d.insert_temp(key, face));
             egui::ScrollArea::vertical().id_salt(face).min_scrolled_height(320.0).max_height(520.0).show(ui, |ui| self.look_cards(ui, &mut new, face));
         });
