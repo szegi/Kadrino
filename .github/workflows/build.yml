@@ -13,7 +13,9 @@ jobs:
       matrix:
         include:
           - { os: windows-latest, file: target/release/kadrino.exe, name: Kadrino-Windows }
-          - { os: macos-latest, file: target/release/kadrino, name: Kadrino-macOS }
+          # Machines with an Apple processor are often all taken. The tests run on Intel,
+          # the program is still made for Apple processors.
+          - { os: macos-15-intel, target: aarch64-apple-darwin, file: target/aarch64-apple-darwin/release/kadrino, name: Kadrino-macOS }
           - { os: ubuntu-22.04, file: target/release/kadrino, name: Kadrino-Linux }
     runs-on: ${{ matrix.os }}
     defaults:
@@ -29,7 +31,12 @@ jobs:
           TOKEN: ${{ github.token }}
       - run: rustup update stable && rustup default stable
       - run: cargo test --lib --locked
-      - run: cargo build --release --locked --bins
+      - if: matrix.target
+        run: rustup target add ${{ matrix.target }}
+      - run: cargo build --release --locked --bins ${{ matrix.target && format('--target {0}', matrix.target) || '' }}
+      # An unsigned program would not start on an Apple processor.
+      - if: runner.os == 'macOS'
+        run: file ${{ matrix.file }} | grep arm64 && codesign --verify --verbose ${{ matrix.file }}
       - name: Pack the program with its licences
         run: |
           mkdir ${{ matrix.name }}
