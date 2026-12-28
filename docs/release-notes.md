@@ -1,5 +1,9 @@
 Kadrino is a native comic editor for Windows, macOS and Linux, in English and Polish.
 
+New in 0.5.1:
+
+- The same program as 0.5.0, now with the file for macOS that was missing there
+
 New in 0.5.0:
 
 - Stamps: press one on the edge of a panel and the panel takes its shape, outwards or inwards, one by one, in a row or all around; the neighbouring panels make room
@@ -35,6 +39,6 @@ What the program has:
 - Your own photos, free online assets with their licences, a colour picker that takes a colour from the page
 - Export to PDF for print, PNG, JPG and Webtoon strips, with a check before publishing
 
-Download the file for your system, unpack it and start `kadrino`. The programs are not signed, so Windows and macOS may ask for confirmation the first time. The macOS version is built and tested automatically but has not been tried by hand yet.
+Download the file for your system, unpack it and start `kadrino`. The programs are not signed, so Windows and macOS may ask for confirmation the first time. The macOS version is for Macs with an Apple processor; it is built and tested automatically but has not been tried by hand yet.
 
 The code is under the Apache License 2.0. The built-in artwork is reserved and free to use in your own comics, see `LICENSE-ARTWORK.md`.
