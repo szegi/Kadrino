@@ -3,7 +3,7 @@
 //! Every panel has a place in the layout. A panel with a shape of its own keeps that shape, and the
 //! others are worked out from the places again after each change, so changes never pile up.
 
-use crate::clip::{self, winding};
+use crate::clip;
 use crate::curve::{self, Node};
 use crate::geom::{self, add, area, bbox, len, sub};
 use crate::model::{P, Page, Panel, Rect};
@@ -21,6 +21,16 @@ pub struct Cell {
     pub turn: u32,
     /// The outline that came out of it. Another one means the panel was changed in another way since.
     made: Vec<P>,
+    /// The shape is the place itself with stamps on its edge, so it still takes the room others leave.
+    #[serde(default, skip_serializing_if = "is_not")]
+    pub pressed: bool,
+    /// It lies on its neighbours, and they do not adapt to it.
+    #[serde(default, skip_serializing_if = "is_not")]
+    pub over: bool,
+}
+
+fn is_not(b: &bool) -> bool {
+    !*b
 }
 
 /// What happens to a panel.
@@ -28,6 +38,8 @@ pub struct Cell {
 pub enum Edit {
     /// A shape of its own.
     Own(Vec<Node>),
+    /// The shape it had, with stamps pressed on the edge.
+    Press(Vec<Node>),
     /// Another place in the layout.
     Home(Vec<Node>),
 }
@@ -38,6 +50,12 @@ struct State {
     home: Vec<Node>,
     own: Option<Vec<Node>>,
     turn: u32,
+    pressed: bool,
+    over: bool,
+    /// The parts of the shape that stick out of the place.
+    bulge: Vec<Vec<P>>,
+    /// The parts of the place that the shape leaves free.
+    notch: Vec<Vec<P>>,
     /// The flat outlines of the place and of the shape.
     place: Vec<P>,
     shape: Vec<P>,
@@ -66,6 +84,86 @@ impl Panel {
             c.made = self.poly.clone();
             Box::new(c)
         });
+    }
+}
+
+impl Panel {
+    /// The outline before the neighbours cut anything out of it.
+    pub fn whole(&self) -> Vec<P> {
+        self.cell().map_or_else(|| self.poly.clone(), |c| flat(c.own.as_ref().unwrap_or(&c.home)))
+    }
+    /// A panel taken off its page needs no cuts made for the neighbours.
+    pub fn alone(&mut self) {
+        if let Some(c) = self.cell().cloned() {
+            let was = self.clone();
+            self.set_nodes(c.own.as_ref().unwrap_or(&c.home));
+            self.cell = c.own.is_some().then(|| Box::new(Cell { made: self.poly.clone(), ..c }));
+            self.hold_stamps(&was);
+        }
+    }
+    /// Stamps pressed while the neighbours stay as they are.
+    pub fn press_over(&mut self, v: &[Node]) {
+        let home = self.home();
+        let (turn, pressed) = self.cell().map_or((0, true), |c| (c.turn, c.pressed || c.own.is_none()));
+        self.set_nodes(v);
+        self.cell = Some(Box::new(Cell { home, own: Some(v.to_vec()), turn, made: self.poly.clone(), pressed, over: true }));
+    }
+    /// Puts the drawings of the stamps back on the outline they belong to. `was` is the panel before the change.
+    pub fn hold_stamps(&mut self, was: &Panel) {
+        if !was.objects().any(|o| o.edge) {
+            return;
+        }
+        let own = |k: &Panel| k.cell().and_then(|c| Some((bbox(&flat(&c.home)), flat(c.own.as_ref()?))));
+        let (old, new) = (own(was), own(self));
+        let kept: Vec<_> = was.objects().filter(|o| o.edge).cloned().collect();
+        let shape = self.poly.clone();
+        for o in self.objects_mut().filter(|o| o.edge) {
+            let Some(w) = kept.iter().find(|w| w.id == o.id) else { continue };
+            *o = w.clone();
+            match (&old, &new) {
+                (Some(a), Some(b)) if a.0 != b.0 => o.follow_edge(a.0, b.0),
+                (Some(a), Some(b)) => pin(o, &a.1, &b.1),
+                (_, Some(b)) => pin(o, &was.poly, &b.1),
+                _ => pin(o, &was.poly, &shape),
+            }
+        }
+    }
+}
+
+/// Moves the drawing of a stamp like the points of the outline that lie at it.
+fn pin(o: &mut crate::model::Object, old: &[P], new: &[P]) {
+    if old == new || old.is_empty() || new.is_empty() {
+        return;
+    }
+    let b = bbox(&o.corners()).grow(0.5);
+    let near: Vec<usize> = (0..old.len()).filter(|&i| old[i][0] > b.x0 && old[i][0] < b.x1 && old[i][1] > b.y0 && old[i][1] < b.y1).collect();
+    if old.len() == new.len() && near.len() > 2 {
+        let way = |i: usize| sub(new[i], old[i]);
+        let same = |d: P| near.iter().filter(|&&i| len(sub(way(i), d)) < 0.05).count();
+        // Most points went the same way: only the straight parts beside the stamp changed.
+        if let Some(d) = near.iter().map(|&i| way(i)).find(|d| same(*d) * 5 >= near.len() * 3) {
+            o.pos = add(o.pos, d);
+            return;
+        }
+        let part = |v: &[P]| bbox(&near.iter().map(|&i| v[i]).collect::<Vec<_>>());
+        return o.follow_edge(part(old), part(new));
+    }
+    let still = near.iter().filter(|&&i| new.iter().any(|q| len(sub(*q, old[i])) < 0.05)).count();
+    if still * 2 < near.len() || near.is_empty() {
+        o.follow_edge(bbox(old), bbox(new));
+    }
+}
+
+/// Gives panels other places in the layout, with everything that depends on them.
+pub fn rehome(page: &mut Page, homes: &[Panel]) {
+    let edits: Vec<_> = homes.iter().map(|k| (k.id, Edit::Home(k.nodes()))).collect();
+    for (id, v, cell) in resolve(page, &edits) {
+        if let Some(k) = page.panel_mut(id) {
+            let was = k.clone();
+            k.set_nodes(&v);
+            k.cell = cell;
+            k.hold_stamps(&was);
+        }
     }
 }
 
@@ -120,7 +218,7 @@ fn covers(a: &[P], b: &[P]) -> bool {
     if !bbox(a).grow(-1.0).intersects(&bbox(b).grow(-1.0)) {
         return false;
     }
-    let both = clip::trace(&[a.to_vec(), b.to_vec()], |r, p| winding(&r[0], p) != 0 && winding(&r[1], p) != 0);
+    let both = clip::trace(&[a.to_vec(), b.to_vec()], |r, p| r[0].winding(p) != 0 && r[1].winding(p) != 0);
     both.iter().map(|v| area(v)).sum::<f32>() > 0.1 * area(a).abs().min(area(b).abs())
 }
 
@@ -180,6 +278,10 @@ fn gift(page: &Page, all: &[State], n: &State, q: &State) -> Option<Gift> {
     // An inset takes no room from the panels around the one it lies on.
     let under = |s: &State| -> Vec<u64> { all.iter().filter(|b| b.id != s.id && area(&b.place).abs() > area(&s.place).abs() && stacked(b, s)).map(|b| b.id).collect() };
     if under(n) != under(q) {
+        return None;
+    }
+    // A circle has no side that could grow into the room left by another one.
+    if [n, q].iter().any(|s| !(0..s.place.len()).any(|i| geom::movable(&s.place, i))) {
         return None;
     }
     let s = beside(&nb, &qb)?;
@@ -262,12 +364,37 @@ fn outline(page: &Page, all: &[State], q: &State, done: &[(u64, Vec<P>)]) -> Opt
         let k = ratio(page, s, q);
         clip::around(v, |n| (geom::gutter_for(page, n) * k).max(0.0))
     };
-    let shaped: Vec<&State> = all.iter().filter(near).filter(|s| s.own.is_some() && (q.own.is_none() || s.turn > q.turn)).collect();
+    if q.over {
+        return None;
+    }
+    let meets = |s: &State| s.turn > q.turn || s.bulge.iter().any(|v| bbox(v).grow(most).intersects(&bbox(&q.shape)));
+    let shaped: Vec<&State> = all.iter().filter(near).filter(|s| s.own.is_some() && !s.over && (q.own.is_none() || q.pressed || meets(s))).collect();
     if shaped.is_empty() {
         return None;
     }
-    let cut: Vec<Vec<P>> = shaped.iter().map(|s| ring(s, &s.shape)).collect();
-    let gifts: Vec<Gift> = if q.own.is_none() { shaped.iter().filter_map(|n| gift(page, all, n, q)).collect() } else { vec![] };
+    // Only a shape that leaves a part of its place gives room to the panel beside it.
+    let leaves = |s: &State| s.notch.iter().any(|v| bbox(v).grow(most).intersects(&bbox(&q.place)));
+    let gifts: Vec<Gift> = if q.own.is_none() || q.pressed { shaped.iter().filter(|s| leaves(s)).filter_map(|n| gift(page, all, n, q)).collect() } else { vec![] };
+    // What is cut out: the ring, whose it is, and whether it surrounds only the part sticking out of its place.
+    let mut cut: Vec<Vec<P>> = vec![];
+    let mut which: Vec<(usize, bool)> = vec![];
+    for (i, s) in shaped.iter().enumerate() {
+        if q.own.is_none() || !gifts.is_empty() {
+            cut.push(ring(s, &s.shape));
+            which.push((i, false));
+        }
+        if q.own.is_some() {
+            // It takes room from the panel lying there, also from a newer one.
+            cut.extend(s.bulge.iter().map(|v| ring(s, v)));
+            which.extend(s.bulge.iter().map(|_| (i, true)));
+        }
+    }
+    if cut.is_empty() {
+        return None;
+    }
+    let meet = |v: &Vec<P>, w: &[P]| bbox(v).intersects(&bbox(w));
+    let bulge: Vec<Vec<P>> = q.bulge.iter().filter(|v| cut.iter().zip(&which).any(|(c, w)| w.1 && meet(v, c))).cloned().collect();
+    let notch: Vec<Vec<P>> = q.notch.iter().filter(|v| gifts.iter().any(|g| meet(v, &g.zone))).cloned().collect();
     let reach = shaped.iter().fold(qb, |r, s| r.union(&bbox(&s.place)));
     let now = |s: &State| {
         let v = done.iter().find(|d| d.0 == s.id).map_or(&s.place, |d| &d.1);
@@ -275,32 +402,46 @@ fn outline(page: &Page, all: &[State], q: &State, done: &[(u64, Vec<P>)]) -> Opt
     };
     let others: Vec<Vec<P>> = if gifts.is_empty() { vec![] } else { all.iter().filter(|s| s.own.is_none()).filter_map(now).collect() };
     let mut rings = vec![q.shape.clone()];
+    rings.extend(bulge.iter().chain(&notch).cloned());
     rings.extend(cut.iter().chain(&others).cloned());
     for g in &gifts {
         rings.extend([g.zone.clone(), g.band.clone()]);
         rings.extend(g.off.iter().cloned());
     }
-    let inside = |r: &[Vec<P>], p: P| {
-        let (cuts, rest) = r[1..].split_at(cut.len());
-        if cuts.iter().any(|c| winding(c, p) > 0) {
+    let on = |r: &[clip::Ring], p: P| r.iter().any(|r| r.winding(p) != 0);
+    let gone = |r: &[clip::Ring], shape: bool, p: P| {
+        let out = shape && on(&r[1..1 + bulge.len()], p);
+        r[1 + bulge.len() + notch.len()..].iter().zip(&which).any(|(c, (i, part))| {
+            // Between two shapes the newer one wins where both leave their places.
+            let counts = q.own.is_none() || if *part { !out || shaped[*i].turn > q.turn } else { !shape };
+            counts && c.winding(p) > 0
+        })
+    };
+    let inside = |r: &[clip::Ring], p: P| {
+        let shape = r[0].winding(p) != 0;
+        if gone(r, shape, p) {
             return false;
         }
-        if winding(&r[0], p) != 0 {
+        if shape {
             return true;
         }
+        if on(&r[1 + bulge.len()..1 + bulge.len() + notch.len()], p) {
+            return false;
+        }
+        let rest = &r[1 + bulge.len() + notch.len() + cut.len()..];
         let (others, mut rest) = rest.split_at(others.len());
         gifts.iter().any(|g| {
             let (one, next) = rest.split_at(2 + g.off.len());
             rest = next;
-            winding(&one[0], p) != 0 && winding(&one[1], p) != 0 && !one[2..].iter().any(|o| winding(o, p) != 0)
-        }) && !others.iter().any(|o| winding(o, p) > 0)
+            one[0].winding(p) != 0 && one[1].winding(p) != 0 && !one[2..].iter().any(|o| o.winding(p) != 0)
+        }) && !others.iter().any(|o| o.winding(p) > 0)
     };
     let widest = |v: Vec<Vec<P>>| v.into_iter().max_by(|a, b| area(a).total_cmp(&area(b)));
     let mut best = widest(clip::trace(&rings, inside)).unwrap_or_default();
     if !gifts.is_empty() && area(&best) < 0.4 * area(&q.shape).abs() {
         // Lines that almost cover each other can spoil the outline; then the panel only makes room.
-        rings.truncate(1 + cut.len());
-        let less = widest(clip::trace(&rings, |r, p| winding(&r[0], p) != 0 && !r[1..].iter().any(|c| winding(c, p) > 0))).unwrap_or_default();
+        rings.truncate(1 + bulge.len() + notch.len() + cut.len());
+        let less = widest(clip::trace(&rings, |r, p| r[0].winding(p) != 0 && !gone(r, true, p))).unwrap_or_default();
         if area(&less) > area(&best) {
             best = less;
         }
@@ -312,11 +453,16 @@ fn outline(page: &Page, all: &[State], q: &State, done: &[(u64, Vec<P>)]) -> Opt
     if area(&q.shape) < 0.0 {
         v.reverse();
     }
+    Some(few_points(v))
+}
+
+/// The outline with curves instead of dense points, unless they would change it.
+pub fn few_points(v: Vec<P>) -> Vec<Node> {
     let round = curve::fit(&v, 0.12);
     let drawn = flat(&round);
     let close = |a: &[P], b: &[P]| a.iter().all(|p| (0..b.len()).any(|i| geom::dist_to_segment(*p, b[i], b[(i + 1) % b.len()]) < 0.25));
     let ok = round.len() < v.len() && !geom::crossed(&drawn) && close(&v, &drawn) && close(&drawn, &v);
-    Some(if ok { round } else { curve::plain(&v) })
+    if ok { round } else { curve::plain(&v) }
 }
 
 /// The panels that change with the given ones: their new outlines and places in the layout.
@@ -327,8 +473,9 @@ pub fn resolve(page: &Page, edits: &[(u64, Edit)]) -> Vec<(u64, Vec<Node>, Optio
         .panels
         .iter()
         .map(|k| {
-            let (home, own, turn) = k.cell().filter(|_| !stale).map_or_else(|| (k.nodes(), None, 0), |c| (c.home.clone(), c.own.clone(), c.turn));
-            State { id: k.id, place: flat(&home), shape: vec![], home, own, turn, stack: vec![] }
+            let c = k.cell().filter(|_| !stale);
+            let (home, own, turn) = c.map_or_else(|| (k.nodes(), None, 0), |c| (c.home.clone(), c.own.clone(), c.turn));
+            State { id: k.id, place: flat(&home), shape: vec![], home, own, turn, pressed: c.is_some_and(|c| c.pressed), over: c.is_some_and(|c| c.over), bulge: vec![], notch: vec![], stack: vec![] }
         })
         .collect();
     let last = all.iter().map(|s| s.turn).max().unwrap_or(0);
@@ -348,6 +495,12 @@ pub fn resolve(page: &Page, edits: &[(u64, Edit)]) -> Vec<(u64, Vec<Node>, Optio
                 let same = is_box(&v_flat) && is_box(&all[at].place) && apart_box(&v_flat, &all[at].place) < 0.05;
                 all[at].own = (!same).then(|| v.clone());
                 all[at].turn = if same { 0 } else { last + 1 + i as u32 };
+                (all[at].pressed, all[at].over) = (false, false);
+            }
+            Edit::Press(v) => {
+                let s = &mut all[at];
+                (s.pressed, s.over) = (s.pressed || s.own.is_none(), false);
+                (s.own, s.turn) = (Some(v.clone()), last + 1 + i as u32);
             }
             Edit::Home(v) => {
                 let (a, b) = (bbox(&all[at].place), bbox(&flat(v)));
@@ -357,7 +510,14 @@ pub fn resolve(page: &Page, edits: &[(u64, Edit)]) -> Vec<(u64, Vec<Node>, Optio
         }
     }
     for s in &mut all {
-        s.shape = s.own.as_ref().map_or_else(|| s.place.clone(), |o| flat(o));
+        s.shape = s.own.as_ref().map_or_else(|| s.place.clone(), |o| lean(flat(o)));
+        if s.own.is_some() && !s.over {
+            let part = |out: bool| {
+                let v = clip::trace(&[s.shape.clone(), s.place.clone()], |r, p| (r[0].winding(p) != 0) == out && (r[1].winding(p) != 0) != out);
+                v.into_iter().filter(|v| area(v) > 0.5).collect()
+            };
+            (s.bulge, s.notch) = (part(true), part(false));
+        }
     }
     for i in 0..all.len() {
         for j in 0..i {
@@ -375,7 +535,7 @@ pub fn resolve(page: &Page, edits: &[(u64, Edit)]) -> Vec<(u64, Vec<Node>, Optio
         if s.own.is_none() && made != s.place {
             done.push((s.id, made.clone()));
         }
-        let cell = (s.own.is_some() || made != s.place).then(|| Box::new(Cell { home: s.home.clone(), own: s.own.clone(), turn: s.turn, made: made.clone() }));
+        let cell = (s.own.is_some() || made != s.place).then(|| Box::new(Cell { home: s.home.clone(), own: s.own.clone(), turn: s.turn, made: made.clone(), pressed: s.pressed && s.own.is_some(), over: s.over && s.own.is_some() }));
         if made != k.poly || cell != k.cell {
             out.push((s.id, v, cell));
         }
@@ -386,6 +546,15 @@ pub fn resolve(page: &Page, edits: &[(u64, Edit)]) -> Vec<(u64, Vec<Node>, Optio
 fn apart_box(a: &[P], b: &[P]) -> f32 {
     let (a, b) = (bbox(a), bbox(b));
     [a.x0 - b.x0, a.y0 - b.y0, a.x1 - b.x1, a.y1 - b.y1].into_iter().map(f32::abs).fold(0.0, f32::max)
+}
+
+/// Curves drawn with many short lines make cutting slow and fragile. The gap needs no such detail.
+fn lean(v: Vec<P>) -> Vec<P> {
+    if v.len() < 100 {
+        return v;
+    }
+    let w = closed_thin(&v, 0.05);
+    if w.len() > 2 && !geom::crossed(&w) { w } else { v }
 }
 
 /// `thin` for a closed outline: it starts at two points far from each other.
@@ -403,7 +572,7 @@ fn closed_thin(v: &[P], most: f32) -> Vec<P> {
 }
 
 /// Leaves out points that lie on a straight line.
-fn thin(v: &[P], most: f32) -> Vec<P> {
+pub(crate) fn thin(v: &[P], most: f32) -> Vec<P> {
     let (Some(a), Some(z)) = (v.first(), v.last()) else { return vec![] };
     let d = sub(*z, *a);
     let l = len(d).max(1e-6);

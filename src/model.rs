@@ -372,6 +372,10 @@ pub const L_SKETCH: &str = "Sketch";
 pub const L_TEXT: &str = "Balloons";
 
 impl Panel {
+    /// The panel lost its stamped outline, so the drawings of the stamps go too.
+    pub fn drop_stamps(&mut self) {
+        self.layers.iter_mut().for_each(|l| l.objects.retain(|o| !o.edge));
+    }
     pub fn new(poly: Vec<P>) -> Self {
         Panel {
             id: new_id(),
@@ -554,10 +558,20 @@ pub struct Object {
     pub loose: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sketch: Option<Sketch>,
+    /// The drawing of a stamp: it goes with the outline of the panel when that is stretched.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub edge: bool,
     pub kind: Kind,
 }
 
 impl Object {
+    /// Stretches the drawing of a stamp like the outline around it, from `a` to `b`.
+    pub fn follow_edge(&mut self, a: Rect, b: Rect) {
+        let k = [b.w() / a.w().max(0.1), b.h() / a.h().max(0.1)];
+        let (s, c) = self.rot.to_radians().sin_cos();
+        self.pos = [b.x0 + (self.pos[0] - a.x0) * k[0], b.y0 + (self.pos[1] - a.y0) * k[1]];
+        self.size = [self.size[0] * (c * k[0]).hypot(s * k[1]), self.size[1] * (s * k[0]).hypot(c * k[1])];
+    }
     /// The name for lists. Older comics call every effect after its kind only.
     pub fn title(&self) -> &str {
         match &self.kind {
@@ -569,6 +583,7 @@ impl Object {
         Object {
             loose: String::new(),
             sketch: None,
+            edge: false,
             id: new_id(),
             name: name.into(),
             pos,

@@ -10,28 +10,66 @@ const BREAK: f64 = 0.05;
 
 /// How many times ring `v` goes around point `p`.
 pub fn winding(v: &[P], p: P) -> i32 {
-    let mut n = 0;
-    for i in 0..v.len() {
-        let (a, b) = (v[i], v[(i + 1) % v.len()]);
-        if (a[1] <= p[1]) == (b[1] <= p[1]) {
-            continue;
-        }
-        let up = b[1] > a[1];
-        let side = (b[0] as f64 - a[0] as f64) * (p[1] as f64 - a[1] as f64) - (p[0] as f64 - a[0] as f64) * (b[1] as f64 - a[1] as f64);
-        if (side > 0.0) == up {
-            n += if up { 1 } else { -1 };
-        }
+    (0..v.len()).map(|i| crossing(v[i], v[(i + 1) % v.len()], p)).sum()
+}
+
+/// The share of one edge in `winding`.
+fn crossing(a: P, b: P, p: P) -> i32 {
+    if (a[1] <= p[1]) == (b[1] <= p[1]) {
+        return 0;
     }
-    n
+    let up = b[1] > a[1];
+    let side = (b[0] as f64 - a[0] as f64) * (p[1] as f64 - a[1] as f64) - (p[0] as f64 - a[0] as f64) * (b[1] as f64 - a[1] as f64);
+    if (side > 0.0) == up { if up { 1 } else { -1 } } else { 0 }
+}
+
+/// An outline with its edges sorted by height, so that asking about many points is quick.
+pub struct Ring {
+    top: f32,
+    step: f32,
+    rows: Vec<Vec<[P; 2]>>,
+    left: f32,
+    right: f32,
+}
+
+impl Ring {
+    pub fn new(v: &[P]) -> Self {
+        let low = |i: usize| v.iter().map(|p| p[i]).fold(f32::MAX, f32::min);
+        let high = |i: usize| v.iter().map(|p| p[i]).fold(f32::MIN, f32::max);
+        let n = (v.len() / 4).clamp(1, 400);
+        let (top, step) = (low(1), ((high(1) - low(1)) / n as f32).max(1e-6));
+        let mut r = Ring { top, step, rows: vec![vec![]; n], left: low(0), right: high(0) };
+        for i in 0..v.len() {
+            let e = [v[i], v[(i + 1) % v.len()]];
+            let (a, b) = (r.row(e[0][1].min(e[1][1])), r.row(e[0][1].max(e[1][1])));
+            (a..=b).for_each(|k| r.rows[k].push(e));
+        }
+        r
+    }
+
+    fn row(&self, y: f32) -> usize {
+        (((y - self.top) / self.step).max(0.0) as usize).min(self.rows.len() - 1)
+    }
+
+    /// The same as `winding`.
+    pub fn winding(&self, p: P) -> i32 {
+        if p[0] < self.left || p[0] > self.right || self.rows.is_empty() {
+            return 0;
+        }
+        self.rows[self.row(p[1])].iter().map(|e| crossing(e[0], e[1], p)).sum()
+    }
 }
 
 /// Outlines of the area where `inside` is true. It gets the rings, and the area may end only at them.
 /// The outer outlines have a positive area, the holes a negative one.
-pub fn trace(rings: &[Vec<P>], inside: impl Fn(&[Vec<P>], P) -> bool) -> Vec<Vec<P>> {
-    let (first, whole) = attempt(rings, |p| inside(rings, p));
+pub fn trace(rings: &[Vec<P>], inside: impl Fn(&[Ring], P) -> bool) -> Vec<Vec<P>> {
+    let quick = |v: &[Vec<P>]| v.iter().map(|v| Ring::new(v)).collect::<Vec<_>>();
+    let known = quick(rings);
+    let (mut best, whole) = attempt(rings, |p| inside(&known, p));
     if whole {
-        return first;
+        return best;
     }
+    let size = |v: &[Vec<P>]| v.iter().map(|r| crate::geom::area(r)).sum::<f32>();
     // Lines that nearly cover each other can break the outline. Moved by a hair they cross properly.
     for n in 1..6 {
         let moved: Vec<Vec<P>> = rings
@@ -43,12 +81,17 @@ pub fn trace(rings: &[Vec<P>], inside: impl Fn(&[Vec<P>], P) -> bool) -> Vec<Vec
                 v.iter().map(|p| crate::geom::add(*p, d)).collect()
             })
             .collect();
-        let (out, whole) = attempt(&moved, |p| inside(&moved, p));
+        let known = quick(&moved);
+        let (out, whole) = attempt(&moved, |p| inside(&known, p));
         if whole {
             return out;
         }
+        // An outline that broke is missing, so the biggest result lost the least.
+        if size(&out) > size(&best) {
+            best = out;
+        }
     }
-    first
+    best
 }
 
 /// The outlines and whether all of them closed.
@@ -79,11 +122,16 @@ fn attempt(rings: &[Vec<P>], inside: impl Fn(P) -> bool) -> (Vec<Vec<P>>, bool) 
             cuts[i].push((t, p));
         }
     };
-    for i in 0..lines.len() {
+    // From left to right, so only lines over the same stretch are compared.
+    let left = |i: usize| lines[i].0[0].min(lines[i].1[0]);
+    let mut order: Vec<usize> = (0..lines.len()).collect();
+    order.sort_by(|&i, &j| left(i).total_cmp(&left(j)));
+    for (n, &i) in order.iter().enumerate() {
         let (a, b) = lines[i];
-        for j in 0..i {
+        let right = a[0].max(b[0]) + grid;
+        for &j in order[n + 1..].iter().take_while(|&&j| left(j) <= right) {
             let (c, d) = lines[j];
-            if a[0].max(b[0]) + grid < c[0].min(d[0]) || c[0].max(d[0]) + grid < a[0].min(b[0]) || a[1].max(b[1]) + grid < c[1].min(d[1]) || c[1].max(d[1]) + grid < a[1].min(b[1]) {
+            if a[1].max(b[1]) + grid < c[1].min(d[1]) || c[1].max(d[1]) + grid < a[1].min(b[1]) {
                 continue;
             }
             [c, d].into_iter().for_each(|p| meet(i, p, &mut cuts));
@@ -229,7 +277,7 @@ mod tests {
         for s in geom::SHAPES {
             let v = geom::shape(s, Rect::new(20.0, 20.0, 90.0, 70.0));
             let r = around(&v, |_| 4.0);
-            for ring in trace(std::slice::from_ref(&r), |r, p| winding(&r[0], p) > 0).iter().filter(|o| geom::area(o) > 0.0) {
+            for ring in trace(std::slice::from_ref(&r), |r, p| r[0].winding(p) > 0).iter().filter(|o| geom::area(o) > 0.0) {
                 for p in ring {
                     let d = geom::dist_to_poly(&v, *p);
                     assert!(d > 3.9 && d < 7.5, "{s}: {d}");

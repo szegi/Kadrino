@@ -1170,7 +1170,7 @@ fn more_button(ui: &mut Ui, what: &'static str, few: usize, all: usize) {
 
 /// Changes the page format or bleed along with the panel layout and contents.
 /// What reached the bleed still reaches it, and the area inside the margins scales on its own.
-fn reshape(p: &mut Page, w: f32, h: f32, bleed: f32, margin: f32) {
+pub(super) fn reshape(p: &mut Page, w: f32, h: f32, bleed: f32, margin: f32) {
     let (safe, edge) = (p.safe(), p.bleed_rect());
     let old = (p.w, p.h, p.bleed, p.margin);
     (p.w, p.h, p.bleed, p.margin) = (w, h, bleed, margin);
@@ -1186,15 +1186,22 @@ fn reshape(p: &mut Page, w: f32, h: f32, bleed: f32, margin: f32) {
         if d > 0.01 { b[i] + (v - a[i]) / d * (b[i + 1] - b[i]) } else { v - a[1] + b[1] }
     };
     let at = |v: P| [line(v[0], [edge.x0, safe.x0, safe.x1, edge.x1], [out.x0, to.x0, to.x1, out.x1]), line(v[1], [edge.y0, safe.y0, safe.y1, edge.y1], [out.y0, to.y0, to.y1, out.y1])];
-    for k in &mut p.panels {
-        let a = k.bbox();
-        let was = k.cell.is_some().then(|| k.clone());
-        k.poly.iter_mut().for_each(|v| *v = at(*v));
-        if let Some(was) = was {
-            k.carry(&was, at);
+    let from: Vec<_> = p.panels.iter().map(|k| (k.id, k.bbox())).collect();
+    if crate::fit::shaped(&p.panels) {
+        // The places in the layout go to the new page, and the outlines are worked out from them.
+        let mut homes = crate::fit::homes(&p.panels);
+        homes.iter_mut().flat_map(|k| &mut k.poly).for_each(|v| *v = at(*v));
+        crate::fit::rehome(p, &homes);
+    } else {
+        for k in &mut p.panels {
+            let was = k.clone();
+            k.poly.iter_mut().for_each(|v| *v = at(*v));
+            k.hold_stamps(&was);
         }
+    }
+    for (k, (_, a)) in p.panels.iter_mut().zip(from) {
         let b = k.bbox();
-        k.objects_mut().for_each(|o| crate::convert::remap(o, a, b));
+        k.objects_mut().filter(|o| !o.edge).for_each(|o| crate::convert::remap(o, a, b));
     }
     p.objects.iter_mut().for_each(|o| crate::convert::remap(o, safe, to));
 }
@@ -1306,8 +1313,7 @@ mod tests {
         let id = a.object.unwrap();
         assert!(matches!(&a.page().object(id).unwrap().kind, Kind::Text(t) if t.text.text == "Hello from a chat"));
         // A copied object comes back as an object, although the clipboard holds its words.
-        a.clipboard = a.picked_objects();
-        a.note_copy(&ctx);
+        a.copy_picked(&ctx);
         a.paste(None, Some(a.copied.clone()));
         assert_eq!(n(&a), was + 2);
         let red = egui::ColorImage::from_rgba_unmultiplied([2, 1], &[255, 0, 0, 255, 0, 0, 0, 0]);

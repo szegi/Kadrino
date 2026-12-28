@@ -8,6 +8,8 @@ The program should always compile. After every change: `cargo test --lib`.
 - `src/scene.rs`: turns a page into SVG; the preview, PNG and PDF all come from it (`src/render.rs`, `src/export.rs`)
 - `src/geom.rs`: cutting, shared edges, joining panels (`union`), making room on a strip (`slice`), panel shapes
 - `src/fit.rs`: outlines of the panels around one that got a ready shape. Corners of the new outline split it into four sides, and each neighbour follows its side at the gutter distance.
+- `src/stamp.rs`, `src/app/stamps.rs`: shapes pressed on the edge of a panel. A stamp is a set of rings one unit wide in `rings`; a new one needs only an entry there and a name in `STAMPS`
+- `src/contour.rs`: outlines of the things in a picture, for stamps made from pictures. `contour::icon` closes the gaps of an icon only as much as it takes to get one full shape. `src/drawings.rs` reads the line drawings from `assets/stamps.txt` (the letters are explained there); their outlines come from the same code. `svg` has only lines, for the edge; `full` has a white middle, for a picture (`Cut::full`), and stands in the catalogue of `src/assets.rs` as "Stamps". `Icons` in `src/app/stamps.rs` is the search in Tabler Icons, apart from the one in Pictures
 - `src/curve.rs`: panel edges as points and Bézier curves. `Panel::arcs` remembers which pieces of `poly` are curves, so the rest of the program still sees a plain polygon. `follow` bends the neighbours, `clip` cuts curves, `fit` turns a dense outline into a few curves
 - `src/bubble.rs`, `src/text.rs`: balloons, tails, shaping and line breaking. `*word*` becomes marks (`STRONG`) and is drawn with the bold face or a slant. `src/words.rs`: `{Font 150%: words}` in the same way. `Layout::bend` puts lines on an arc, `even` balances the lines, `TextObj::fit` sizes meme captions
 - `src/aim.rs`: tails that follow a character's mouth, a free place for a balloon (again after typing, `settle`), the shots (close-up, waist up, whole)
@@ -20,6 +22,7 @@ The program should always compile. After every change: `cargo test --lib`.
 - `src/online.rs`: search of online assets. A new source is an entry in `SOURCES` (with its licence and what it asks for) and a parser; `verified` reads the licence of files whose list does not give it
 - `src/i18n.rs` and `assets/lang`: interface languages
 - `src/app`: the window. `canvas.rs` has the mouse gestures, `points.rs` the "Points" mode, `multi.rs` work on many objects, `side.rs` the left panel, `inspector.rs` the right one, `dialogs.rs` the menus and windows
+- `src/app/paste.rs`: copying and pasting. The program reads the system clipboard itself, because egui knows only words and pictures. A copy from Kadrino is a file in the data folder (`copied.comic`) and its sign in the HTML of the clipboard, so another window finds it. Tests never touch the system clipboard
 - `vendor/resvg`: a copy of resvg 0.45.1 with one fix, described in `vendor/resvg/CHANGES.md`
 
 ## Licences

@@ -239,7 +239,7 @@ pub fn apply(page: &mut Page, mut fresh: Vec<Panel>, rtl: bool) {
                 (same.visible, same.locked, same.opacity, same.export) = (l.visible, l.locked, l.opacity, l.export);
             }
             for o in &l.objects {
-                if overflow && o.fills_panel() {
+                if o.edge || overflow && o.fills_panel() {
                     continue;
                 }
                 let mut o = o.clone();

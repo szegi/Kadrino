@@ -66,6 +66,10 @@ fn sort_group(b: &[Rect], row: &mut Vec<usize>, rtl: bool) {
 
 /// Moves an object from rectangle `a` to `b`, keeping its proportions.
 pub fn remap(o: &mut Object, a: Rect, b: Rect) {
+    if o.edge {
+        // The drawing of a stamp has to match the outline, whatever happens to the proportions.
+        return o.follow_edge(a, b);
+    }
     let u = (o.pos[0] - a.x0) / a.w();
     let v = (o.pos[1] - a.y0) / a.h();
     o.pos = [b.x0 + u * b.w(), b.y0 + v * b.h()];
@@ -94,6 +98,8 @@ pub fn place(p: &Panel, to: Rect) -> Panel {
 /// stay with their scene after the conversion.
 fn attach_loose(page: &Page) -> Page {
     let mut p = page.clone();
+    // Far from each other the panels need no room cut out for the neighbours.
+    p.panels.iter_mut().for_each(Panel::alone);
     for mut o in std::mem::take(&mut p.objects) {
         let near = p
             .panels

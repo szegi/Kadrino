@@ -128,6 +128,8 @@ impl App {
             PanelTool::Edit => tr("Click a panel to change it, or drag its edge to resize it."),
             PanelTool::Points => tr("Drag an edge to bend it. The plus splits it in half. Double-click a point to smooth a corner, right-click to remove it. The blue dots fine-tune the arc."),
             PanelTool::Knife => tr("Drag a line across a panel. A nearly level or upright cut straightens itself. Alt turns this off."),
+            PanelTool::Stamp if self.stamp_picture => tr("Choose a stamp and click a place on the page, or drag the card there. Drag the picture to move it."),
+            PanelTool::Stamp => tr("Choose a stamp and click the edge of a panel. Drag along the edge for a whole row."),
             PanelTool::Add => tr("Choose a shape and draw the place for the panel on the page."),
         };
         title(ui, "Panels", hint);
@@ -142,8 +144,11 @@ impl App {
         {
             self.new_shape = s;
         }
+        if self.tool == PanelTool::Stamp {
+            self.stamp_box(ui);
+        }
         // The layouts change the whole page, so they do not stand under the shapes.
-        if self.tool == PanelTool::Add {
+        if matches!(self.tool, PanelTool::Add | PanelTool::Stamp) {
             return;
         }
 
@@ -620,9 +625,14 @@ impl App {
         if q.is_empty() {
             let cats: Vec<(usize, &str)> = assets::CATS.iter().copied().enumerate().collect();
             super::widgets::chip_strip(ui, &cats, &mut self.cat);
+            if assets::CATS[self.cat] == assets::STAMPS {
+                let mut groups = vec![(None, "All")];
+                groups.extend(crate::drawings::GROUPS.map(|g| (Some(g), g)));
+                super::widgets::pick(ui, "stamp-group", "Category", &groups, &mut self.stamp_group);
+            }
         }
         let all = assets::catalogue();
-        let mut list: Vec<usize> = (0..all.len()).filter(|&i| all[i].cat != assets::TALL).filter(|&i| if q.is_empty() { all[i].cat == assets::CATS[self.cat] } else { [all[i].tags, all[i].name, all[i].cat].iter().any(|t| assets::found(&q, t)) }).collect();
+        let mut list: Vec<usize> = (0..all.len()).filter(|&i| all[i].cat != assets::TALL).filter(|&i| if q.is_empty() { all[i].cat == assets::CATS[self.cat] && (all[i].cat != assets::STAMPS || self.stamp_group.is_none_or(|g| g == all[i].tags)) } else { [all[i].tags, all[i].name, all[i].cat].iter().any(|t| assets::found(&q, t)) }).collect();
         // Matches in the name come first.
         list.sort_by_key(|&i| (!tr(all[i].name).to_lowercase().contains(&q), !assets::found(&q, all[i].name)));
         if list.is_empty() {

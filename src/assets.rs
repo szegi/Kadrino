@@ -868,7 +868,7 @@ pub struct Elem {
 /// Whether the picture shows an animal that can speak.
 pub fn talks(name: &str) -> bool {
     static NAMES: OnceLock<std::collections::HashSet<&'static str>> = OnceLock::new();
-    NAMES.get_or_init(|| catalogue().iter().filter(|e| e.cat == "Animals").map(|e| e.name).collect()).contains(name)
+    NAMES.get_or_init(|| catalogue().iter().filter(|e| e.cat == "Animals" || e.cat == STAMPS && crate::drawings::ALIVE.contains(&e.tags)).map(|e| e.name).collect()).contains(name)
 }
 
 /// Searches the English text and its Polish version.
@@ -889,7 +889,9 @@ fn similar(query: &str, text: &str) -> bool {
         }))
 }
 
-pub const CATS: [&str; 7] = ["Backgrounds", "Animals", "Effects", "Emotions", "Props", "Diagrams", "Paper"];
+pub const CATS: [&str; 8] = ["Backgrounds", "Animals", STAMPS, "Effects", "Emotions", "Props", "Diagrams", "Paper"];
+/// The line drawings of the stamps. Their group stands in the tags.
+pub const STAMPS: &str = "Stamps";
 
 /// The category of upright backgrounds. They are not listed; tall panels get them by themselves.
 pub const TALL: &str = "Tall";
@@ -1079,6 +1081,9 @@ fn build() -> Vec<Elem> {
     add("pa-old", "Old paper", "Paper", "paper retro old texture", 200.0, 200.0, paper("#f0dfb8", "#8a6a34", 420, 11));
     add("pa-news", "Newsprint", "Paper", "newspaper paper grey newsprint", 200.0, 200.0, paper("#e4e0d6", "#5a5650", 520, 31));
     add("pa-kraft", "Kraft paper", "Paper", "cardboard wrapping brown kraft", 200.0, 200.0, paper("#c79d6c", "#6b4522", 460, 51));
+    for d in crate::drawings::DRAWINGS.iter() {
+        v.push(Elem { id: format!("st-{}", d.name), name: d.name, cat: STAMPS, tags: d.group, svg: d.full.clone(), w: d.w as f32 + 6.0, h: d.h as f32 + 6.0 });
+    }
     v
 }
 

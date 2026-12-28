@@ -43,6 +43,8 @@ pub struct Library {
     pub layouts: Vec<MyLayout>,
     /// One's own characters, so that a hero comes back in every comic.
     pub people: Vec<(String, crate::assets::CharSpec)>,
+    /// Things cut out of pictures, for stamping the edges of panels.
+    pub stamps: Vec<Asset>,
 }
 
 impl Library {
@@ -51,12 +53,13 @@ impl Library {
     }
 
     pub fn at(dir: Option<PathBuf>) -> Self {
-        let mut l = Library { dir, items: vec![], layouts: vec![], people: vec![] };
+        let mut l = Library { dir, items: vec![], layouts: vec![], people: vec![], stamps: vec![] };
         if let Some(d) = &l.dir {
             let _ = std::fs::create_dir_all(d.join("fonts"));
             l.items = std::fs::read(d.join("index.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
             l.layouts = std::fs::read(d.join("layouts.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
             l.people = std::fs::read(d.join("characters.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+            l.stamps = std::fs::read(d.join("stamps.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
             // A font is a set of files "Name.0.ttf", "Name.1.ttf".
             let mut fonts: std::collections::BTreeMap<String, Vec<PathBuf>> = Default::default();
             for e in std::fs::read_dir(d.join("fonts")).into_iter().flatten().flatten() {
@@ -125,6 +128,31 @@ impl Library {
             self.people.remove(i);
         }
         self.save_people()
+    }
+
+    /// Adds things cut out of a picture; the newest come first.
+    pub fn add_stamps(&mut self, new: Vec<Asset>) -> Result<()> {
+        let d = self.dir.clone().context(crate::i18n::tr("No data folder"))?;
+        for a in new.into_iter().rev() {
+            std::fs::write(d.join(format!("stamp-{}.{}", a.id, a.ext)), &**a.data)?;
+            self.stamps.retain(|s| s.id != a.id);
+            self.stamps.insert(0, Asset { data: Default::default(), ..a });
+        }
+        Ok(std::fs::write(d.join("stamps.json"), serde_json::to_vec_pretty(&self.stamps)?)?)
+    }
+
+    pub fn read_stamp(&self, id: &str) -> Result<Asset> {
+        let a = self.stamps.iter().find(|i| i.id == id).context(crate::i18n::tr("No such asset"))?;
+        let d = self.dir.as_ref().context(crate::i18n::tr("No data folder"))?;
+        Ok(Asset { data: Arc::new(std::fs::read(d.join(format!("stamp-{}.{}", a.id, a.ext)))?), ..a.clone() })
+    }
+
+    pub fn remove_stamp(&mut self, id: &str) -> Result<()> {
+        let Some(i) = self.stamps.iter().position(|a| a.id == id) else { return Ok(()) };
+        let a = self.stamps.remove(i);
+        let d = self.dir.as_ref().context(crate::i18n::tr("No data folder"))?;
+        std::fs::write(d.join("stamps.json"), serde_json::to_vec_pretty(&self.stamps)?)?;
+        Ok(std::fs::remove_file(d.join(format!("stamp-{}.{}", a.id, a.ext)))?)
     }
 
     fn save_people(&self) -> Result<()> {

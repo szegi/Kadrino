@@ -22,6 +22,8 @@ const COMMANDS: &[(&str, &str, &str, Act)] = &[
     ("Import images or fonts…", "file picture", "", |a, _| a.pick_files()),
     ("Export…", "pdf jpg png print webtoon save picture", "Ctrl+E", |a, _| a.open_export()),
     ("Copy the page as a picture", "clipboard send", "Ctrl+Shift+C", |a, c| a.copy_page(c)),
+    ("Paste", "clipboard insert", "Ctrl+V", |a, c| a.paste_from(c, super::paste::Place::Auto)),
+    ("Paste and replace", "clipboard swap", "Ctrl+Shift+R", |a, c| a.paste_from(c, super::paste::Place::Swap)),
     ("New project", "start", "Ctrl+N", |a, _| a.start = true),
     ("Open…", "file", "Ctrl+O", |a, _| a.leave(AfterSave::Open)),
     ("Check before publishing", "errors problems", "", |a, _| a.issues = Some(crate::export::check(&a.project, &a.store))),
@@ -68,6 +70,10 @@ const COMMANDS: &[(&str, &str, &str, Act)] = &[
     ("Points", "bend curve arc edge bezier", "", |a, _| {
         a.open_tab(Tab::Panels);
         a.tool = PanelTool::Points;
+    }),
+    ("Stamps", "edge border shape press cloud drip torn", "", |a, _| {
+        a.open_tab(Tab::Panels);
+        a.tool = PanelTool::Stamp;
     }),
     ("New panel", "add frame draw", "", |a, _| {
         a.open_tab(Tab::Panels);

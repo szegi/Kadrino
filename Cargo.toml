@@ -1,6 +1,6 @@
 [package]
 name = "kadrino"
-version = "0.4.1"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.92"
 description = "Native editor for putting comics together from ready elements"
@@ -18,7 +18,7 @@ online = ["dep:ureq"]
 ui-test = []
 
 [dependencies]
-eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts", "wayland", "x11", "accesskit"] }
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts", "wayland", "x11", "accesskit", "clipboard", "links"] }
 egui = { version = "0.38.1", features = ["monochrome_emoji_fonts", "experimental"] }
 # resvg has to match the version used by svg2pdf
 resvg = "0.45"
@@ -28,6 +28,7 @@ rustybuzz = "0.20"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
 png = "0.18"
 rfd = "0.18"
+arboard = { version = "3.7", default-features = false, features = ["image-data", "wayland-data-control"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

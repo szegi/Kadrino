@@ -544,13 +544,7 @@ pub fn set_gutters(page: &mut Page, gx: f32, gy: f32) {
         plain.panels = crate::fit::homes(&page.panels);
         set_gutters(&mut plain, gx, gy);
         (page.gutter_x, page.gutter_y) = (plain.gutter_x, plain.gutter_y);
-        let edits: Vec<_> = plain.panels.iter().map(|k| (k.id, crate::fit::Edit::Home(k.nodes()))).collect();
-        for (id, v, cell) in crate::fit::resolve(page, &edits) {
-            if let Some(k) = page.panel_mut(id) {
-                k.set_nodes(&v);
-                k.cell = cell;
-            }
-        }
+        crate::fit::rehome(page, &plain.panels);
         return;
     }
     let mut gy = gy;
@@ -578,7 +572,9 @@ pub fn set_gutters(page: &mut Page, gx: f32, gy: f32) {
         }
     }
     for (p, v) in page.panels.iter_mut().zip(polys) {
+        let was = p.clone();
         p.set_corners(v);
+        p.hold_stamps(&was);
     }
     page.gutter_x = gx;
     page.gutter_y = gy;
@@ -589,6 +585,16 @@ pub const SIDES: [(P, &str); 4] = [([0.0, -1.0], "Top edge"), ([1.0, 0.0], "Righ
 
 /// Pulls the given side of the panel out to the bleed line.
 pub fn extend_to_bleed(page: &mut Page, id: u64, side: P) -> bool {
+    if crate::fit::shaped(&page.panels) {
+        // The place in the layout gets bigger, and the shape with it.
+        let mut plain = page.clone();
+        plain.panels = crate::fit::homes(&page.panels);
+        let done = extend_to_bleed(&mut plain, id, side);
+        if done {
+            crate::fit::rehome(page, &plain.panels);
+        }
+        return done;
+    }
     let r = page.bleed_rect();
     let Some(p) = page.panel_mut(id) else { return false };
     let poly = p.corners();
@@ -611,7 +617,9 @@ pub fn extend_to_bleed(page: &mut Page, id: u64, side: P) -> bool {
         .collect();
     match offset_edges(&poly, &offs) {
         Some(v) if offs.iter().any(|o| o.abs() > 1e-3) => {
+            let was = p.clone();
             p.set_corners(v);
+            p.hold_stamps(&was);
             true
         }
         _ => false,

@@ -9,6 +9,8 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_icon(icon)
             .with_title("Kadrino").with_app_id("kadrino").with_inner_size([1360.0, 860.0]).with_min_inner_size([980.0, 620.0]),
+        // The program reads the clipboard itself (src/app/paste.rs).
+        clipboard_shortcuts: false,
         ..Default::default()
     };
     eframe::run_native("Kadrino", opts, Box::new(move |cc| Ok(Box::new(kadrino::app::App::new(&cc.egui_ctx, open)))))

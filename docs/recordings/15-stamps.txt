@@ -1,0 +1,46 @@
+wait 40
+key ctrl N
+wait 60
+click 566 395
+wait 90
+key K
+wait 20
+click 424 456
+wait 40
+film target/film/15-stamps
+wait 12
+click 273 114
+wait 12
+text myth
+wait 12
+click 248 195
+wait 25
+click 225 328
+wait 15
+move 640 445
+wait 12
+click 640 440
+wait 40
+click 327 154
+wait 20
+click 273 114
+wait 10
+text dino
+wait 12
+click 248 195
+wait 25
+click 225 310
+wait 12
+move 820 380
+wait 12
+click 805 395
+wait 25
+click 1093 320
+wait 30
+click 902 475
+wait 15
+move 700 40
+wait 45
+cut
+wait 30
+quit

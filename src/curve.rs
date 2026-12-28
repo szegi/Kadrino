@@ -96,8 +96,22 @@ impl Panel {
         if v.len() <= MANY {
             return v;
         }
-        let f = fit(&self.poly, 0.25);
-        if f.len() < v.len() { f } else { v }
+        // Asked many times in every frame, and dense outlines take long, so the last answers are kept.
+        type Known = std::collections::VecDeque<(Vec<P>, Vec<Node>)>;
+        thread_local!(static LAST: std::cell::RefCell<Known> = const { std::cell::RefCell::new(Known::new()) });
+        LAST.with_borrow_mut(|last| {
+            if let Some(i) = last.iter().position(|l| l.0 == self.poly) {
+                let l = last.remove(i).unwrap();
+                last.push_back(l);
+            } else {
+                let f = fit(&self.poly, 0.25);
+                last.push_back((self.poly.clone(), if f.len() < v.len() { f } else { v }));
+                if last.len() > 32 {
+                    last.pop_front();
+                }
+            }
+            last.back().map(|l| l.1.clone()).unwrap_or_default()
+        })
     }
 
     pub fn set_nodes(&mut self, v: &[Node]) {

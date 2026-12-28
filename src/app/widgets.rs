@@ -743,7 +743,10 @@ pub fn found(name: &str, find: &str) -> bool {
 pub fn combo_list(ui: &mut Ui, list: egui::ComboBox<'_>, n: usize, rows: impl FnOnce(&mut Ui, &str)) {
     list.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show_ui(ui, |ui| {
         let key = ui.scope_id().with("find");
-        let mut find: String = ui.data(|d| d.get_temp(key)).unwrap_or_default();
+        // A list opened again starts from the whole of it, not from the last search.
+        let now = ui.ctx().cumulative_pass_nr();
+        let (seen, was): (u64, String) = ui.data(|d| d.get_temp(key)).unwrap_or_default();
+        let mut find = if seen + 1 >= now { was } else { String::new() };
         if n >= 10 {
             let fresh = !ui.ctx().memory(|m| m.focused().is_some_and(|f| f == key));
             let e = ui.add(egui::TextEdit::singleline(&mut find).id(key).hint_text(tr("Find")).desired_width(f32::INFINITY));
@@ -752,10 +755,7 @@ pub fn combo_list(ui: &mut Ui, list: egui::ComboBox<'_>, n: usize, rows: impl Fn
             }
         }
         rows(ui, &find);
-        if ui.should_close() || ui.input(|i| i.pointer.any_pressed()) && !ui.ui_contains_pointer() {
-            find.clear();
-        }
-        ui.data_mut(|d| d.insert_temp(key, find));
+        ui.data_mut(|d| d.insert_temp(key, (now, find)));
     });
 }
 
@@ -846,6 +846,7 @@ pub enum Glyph {
     Layout,
     Points,
     Knife,
+    Stamp,
     Add,
     Around,
     Apart,
@@ -876,6 +877,10 @@ pub fn mode_icon(p: &egui::Painter, c: Pos2, g: Glyph, col: Color32) {
         Glyph::Knife => {
             line(&[(-9.0, 9.0), (-1.0, 1.0)]);
             line(&[(-1.0, 1.0), (7.0, -9.0), (9.0, -7.0), (2.0, 4.0), (-1.0, 1.0)]);
+        }
+        Glyph::Stamp => {
+            line(&[(-8.0, 9.0), (8.0, 9.0)]);
+            line(&[(-7.0, 5.0), (-7.0, 1.0), (-2.0, 0.0), (-3.0, -5.0), (-1.5, -8.5), (1.5, -8.5), (3.0, -5.0), (2.0, 0.0), (7.0, 1.0), (7.0, 5.0), (-7.0, 5.0)]);
         }
         Glyph::Add => {
             rect(-9.0, -9.0, 9.0, 9.0);
@@ -940,7 +945,7 @@ pub fn glyph_button(ui: &mut Ui, g: Glyph, hint: &str) -> Response {
             line(&[(-4.5, -4.5), (4.5, 4.5)]);
             line(&[(4.5, -4.5), (-4.5, 4.5)]);
         }
-        Glyph::Layout | Glyph::Points | Glyph::Knife | Glyph::Add | Glyph::Around | Glyph::Apart => mode_icon(p, c, g, col),
+        Glyph::Layout | Glyph::Points | Glyph::Knife | Glyph::Stamp | Glyph::Add | Glyph::Around | Glyph::Apart => mode_icon(p, c, g, col),
     }
     resp
 }

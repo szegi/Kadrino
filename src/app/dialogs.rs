@@ -1252,6 +1252,7 @@ impl App {
                     ("Ctrl + S, O, E", tr("save, open, export")),
                     (tr("Panel dropped on a panel"), tr("swap contents; with Alt no swap")),
                     ("Ctrl + D, C, X, V", tr("duplicate and clipboard")),
+                    ("Ctrl + Shift + R", tr("paste in place of the selected object")),
                     ("Delete", tr("delete the selection")),
                     ("Ctrl + Z, Ctrl + Y", tr("undo and redo")),
                     ("Page Up, Page Down", tr("change page")),

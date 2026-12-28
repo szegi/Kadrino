@@ -8,8 +8,10 @@ mod monkey;
 #[cfg(feature = "ui-test")]
 mod robot;
 mod palette;
+mod paste;
 mod points;
 mod side;
+mod stamps;
 mod strip;
 mod texts;
 pub mod theme;
@@ -94,6 +96,8 @@ pub enum PanelTool {
     /// Points and curves on the edges.
     Points,
     Knife,
+    /// Shapes pressed on the edges.
+    Stamp,
     Add,
 }
 
@@ -126,6 +130,8 @@ pub enum Drop {
     Script(usize),
     Library(String),
     Online(Hit),
+    /// A stamp put on the page as a picture.
+    Stamp(Arc<crate::stamp::Cut>),
 }
 
 pub struct Brush {
@@ -277,11 +283,32 @@ pub struct App {
     /// The shape of the knife and of a new panel.
     pub cut: geom::Cut,
     pub new_shape: &'static str,
+    /// The chosen stamp and how it is laid; the size is its width in millimetres.
+    stamp: Arc<crate::stamp::Cut>,
+    stamp_way: crate::stamp::Way,
+    /// Whether the picture of the stamp goes on the page too.
+    stamp_drawn: bool,
+    /// The stamp goes anywhere on the page as a picture; the edges stay as they are.
+    stamp_picture: bool,
+    /// The group shown among the stamps in Pictures, or all of them.
+    stamp_group: Option<&'static str>,
+    stamp_list: stamps::List,
+    icons: stamps::Icons,
+    stamp_cuts: HashMap<String, Option<Arc<crate::stamp::Cut>>>,
+    /// The last drawing laid on paper: the one it was made of, the colour and the result.
+    stamp_paper: Option<(String, crate::model::Rgb, Asset)>,
     pub view: View,
     pub panels: Vec<u64>,
     pub object: Option<u64>,
     pub layer: String,
-    clipboard: Vec<Object>,
+    clipboard: Option<Box<paste::Clip>>,
+    system: paste::System,
+    /// The keys for pasting were pressed.
+    paste_asked: bool,
+    /// Where the answer of the window library goes, and for how many frames to wait for it.
+    paste_wait: Option<(paste::Place, u32)>,
+    /// Where the right button was pressed.
+    menu_at: P,
     /// What went into the system clipboard with the copied objects, to tell them from newer content.
     copied: String,
     /// The preview shows shades of grey.
@@ -464,11 +491,24 @@ impl App {
             follow: storage::read_follow(),
             cut: geom::Cut::Straight,
             new_shape: geom::SHAPES[0],
+            stamp: Arc::new(crate::stamp::Cut::built_in(crate::stamp::STAMPS[0])),
+            stamp_way: crate::stamp::Way::plain(16.0, false),
+            stamp_drawn: true,
+            stamp_picture: false,
+            stamp_group: None,
+            stamp_list: stamps::List::Shapes,
+            icons: Default::default(),
+            stamp_cuts: HashMap::new(),
+            stamp_paper: None,
             view: View { center: [105.0, 148.0], zoom: 2.0, fit: true, rect: egui::Rect::ZERO, full: egui::Rect::ZERO, fitted: true },
             panels: vec![],
             object: None,
             layer: L_INK.into(),
-            clipboard: vec![],
+            clipboard: None,
+            system: Default::default(),
+            paste_asked: false,
+            paste_wait: None,
+            menu_at: [0.0; 2],
             copied: String::new(),
             grey: false,
             more: vec![],
@@ -1032,15 +1072,19 @@ impl App {
     pub fn put(&mut self, panel: Option<u64>, layer: &str, o: Object) -> u64 {
         let id = o.id;
         self.page_mut().insert(panel, layer, o);
-        // A new thing on a hidden or locked layer would look lost.
+        self.uncover(panel, layer);
+        self.select_object(Some(id));
+        id
+    }
+
+    /// A new thing on a hidden or locked layer would look lost.
+    fn uncover(&mut self, panel: Option<u64>, layer: &str) {
         if let Some(l) = panel.and_then(|k| self.page_mut().panel_mut(k)).map(|k| k.layer_mut(layer))
             && (!l.visible || l.locked)
         {
             (l.visible, l.locked) = (true, false);
             self.say(tf("The {layer} layer was hidden or locked. It is on again", &[&layer]));
         }
-        self.select_object(Some(id));
-        id
     }
 
     /// A balloon from a freehand outline: the text adapts to the shape.
@@ -1245,54 +1289,6 @@ impl App {
         let r = panel.and_then(|id| self.page().panel(id)).map_or(self.page().trim(), |k| k.bbox());
         self.put(panel, L_TEXT, crate::starters::label(tr("Label"), r, who.map(|w| w.1)));
         self.write_here();
-    }
-
-    /// The clipboard from outside: a picture goes in like a file, words become a text.
-    fn paste(&mut self, img: Option<Arc<egui::ColorImage>>, words: Option<String>) {
-        if let Some(i) = img {
-            let raw: Vec<u8> = i.pixels().iter().flat_map(|p| p.to_srgba_unmultiplied()).collect();
-            let mut png = std::io::Cursor::new(vec![]);
-            let made = image::RgbaImage::from_raw(i.resolution()[0] as u32, i.resolution()[1] as u32, raw).ok_or(()).and_then(|x| x.write_to(&mut png, image::ImageFormat::Png).map_err(|_| ()));
-            if made.is_err() {
-                return self.fail("Could not read the picture from the clipboard");
-            }
-            return match self.store.import(tr("Pasted picture"), png.into_inner(), tr("Own file"), tr("from the clipboard"), "") {
-                Ok(a) => {
-                    let _ = self.library.add(&a);
-                    self.add_asset(&a, true, None, None);
-                }
-                Err(e) => self.fail(format!("{e:#}")),
-            };
-        }
-        match words {
-            Some(w) if w != self.copied => {
-                let w: String = w.trim().chars().take(2000).collect();
-                if !w.is_empty() {
-                    self.accept_drop(Drop::Text, None);
-                    self.focus_text = false;
-                    if let Some(mut o) = self.object.and_then(|id| self.page().object(id)).cloned() {
-                        if let Kind::Text(t) = &mut o.kind {
-                            t.text.text = w;
-                        }
-                        self.retext(o);
-                    }
-                }
-            }
-            _ if !self.clipboard.is_empty() => self.duplicate_all(&self.clipboard.clone(), 6.0),
-            _ => {}
-        }
-    }
-
-    /// The system clipboard gets the words of the copied objects, so that a picture
-    /// copied earlier in another program is not pasted instead of them.
-    pub fn note_copy(&mut self, ctx: &Context) {
-        let words: Vec<&str> = self.clipboard.iter().filter_map(|o| match &o.kind {
-            Kind::Bubble(b) => Some(b.text.text.as_str()),
-            Kind::Text(t) => Some(t.text.text.as_str()),
-            _ => None,
-        }).filter(|t| !t.trim().is_empty()).collect();
-        self.copied = if words.is_empty() { "Kadrino".into() } else { words.join("\n") };
-        ctx.copy_text(self.copied.clone());
     }
 
     /// The current page as a picture in the system clipboard, ready for a chat.
@@ -1504,12 +1500,14 @@ impl App {
         let page = self.page();
         let new = |id: &u64| page.panel(*id).map(|k| crate::geom::shape(name, crate::geom::bbox(&crate::curve::flat(&k.home()).0))).map(|v| (*id, fit::Edit::Own(crate::curve::plain(&v))));
         let edits: Vec<_> = ids.iter().filter_map(new).collect();
-        let orig = page.panels.clone();
+        let mut orig = page.panels.clone();
+        orig.iter_mut().filter(|k| ids.contains(&k.id)).for_each(Panel::drop_stamps);
         if self.follow {
             return self.refit(&orig, &edits, true);
         }
         for (id, e) in edits {
             if let (Some(k), fit::Edit::Own(v)) = (self.page_mut().panel_mut(id), e) {
+                k.drop_stamps();
                 k.set_nodes(&v);
                 k.cell = None;
                 aim::pull_in(k);
@@ -1529,6 +1527,9 @@ impl App {
                 *k = canvas::reflow(k, &v);
             }
             k.cell = cell;
+            if let Some(old) = orig.iter().find(|q| q.id == id) {
+                k.hold_stamps(old);
+            }
             if pull {
                 aim::pull_in(k);
             }
@@ -1728,6 +1729,10 @@ impl App {
                 }
             }
             Drop::Script(i) => self.add_script(i, at),
+            Drop::Stamp(c) => {
+                let at = self.spot(self.target(at), at);
+                self.lay_picture(&c, at);
+            }
             Drop::Library(id) => match self.library.read(&id) {
                 Ok(a) => {
                     self.store.put(a.clone());
@@ -1761,14 +1766,9 @@ impl App {
             (Kind::Image(_), Drop::Library(id)) => self.library.read(id).ok().inspect(|a| self.store.put(a.clone())),
             _ => return false,
         };
-        if let (Kind::Image(i), Some(a)) = (&mut o.kind, asset) {
-            // The new picture fits in the box of the old one.
-            if !i.fill {
-                let k = (o.size[0] / a.w).min(o.size[1] / a.h);
-                o.size = [a.w * k, a.h * k];
-            }
-            *i = ImageObj { asset: a.id.clone(), fill: i.fill, focus: a.focus, zoom: 1.0, tile: i.tile, recolor: Default::default(), photo: Default::default(), origin: None, turn: 0.0, shift: [0.0; 2] };
-            o.name = a.name.clone();
+        if let (Kind::Image(_), Some(a)) = (&o.kind, asset) {
+            self.swap_for_picture(o, &a);
+            return true;
         }
         if let Some(x) = self.page_mut().object_mut(o.id) {
             *x = o;
@@ -1842,6 +1842,19 @@ impl App {
     /// Removes the panel and lets its neighbours grow into the free place.
     pub fn give_place(&mut self, id: u64) {
         let was: Vec<Panel> = self.page().panels.clone();
+        if fit::shaped(&was) {
+            // The places in the layout grow, and the shapes stay on them.
+            let mut plain = self.page().clone();
+            plain.panels = fit::homes(&was);
+            if !crate::geom::give_place(&mut plain, id) {
+                return self.fail("No neighbouring panel fits this space");
+            }
+            let orig: Vec<Panel> = was.into_iter().filter(|k| k.id != id).collect();
+            let edits: Vec<_> = plain.panels.iter().map(|k| (k.id, fit::Edit::Home(k.nodes()))).collect();
+            self.refit(&orig, &edits, false);
+            self.panels.clear();
+            return self.select_object(None);
+        }
         if !crate::geom::give_place(self.page_mut(), id) {
             return self.fail("No neighbouring panel fits this space");
         }
@@ -1920,6 +1933,7 @@ impl App {
     }
 
     fn shortcuts(&mut self, ctx: &Context) {
+        let asked = self.paste_wanted(ctx);
         if self.ask_save.is_some() || self.recovery.is_some() {
             return;
         }
@@ -2043,6 +2057,10 @@ impl App {
                 ctx.memory_mut(|m| if let Some(f) = m.focused() { m.surrender_focus(f) });
                 self.step_history(true);
             }
+            // A picture has no place in a text field, so it goes on the page.
+            if asked {
+                self.paste_from(ctx, paste::Place::Auto);
+            }
             return;
         }
         if cmd && (hit(Key::Y) || (shift && hit(Key::Z))) {
@@ -2057,16 +2075,16 @@ impl App {
                 egui::Event::PasteImage(p) => Some((Some(p.clone()), None)),
                 _ => None,
             });
-            (has(&|e| matches!(e, egui::Event::Copy)), has(&|e| matches!(e, egui::Event::Cut)), paste.or((i.modifiers.command && i.key_pressed(Key::V)).then_some((None, None))))
+            (has(&|e| matches!(e, egui::Event::Copy)), has(&|e| matches!(e, egui::Event::Cut)) && self.drag.is_none(), paste.or((i.modifiers.command && i.key_pressed(Key::V)).then_some((None, None))))
         });
         if copy && shift {
             copy = false;
             self.copy_page(ctx);
         }
+        let done = self.object.is_some();
         if let Some(o) = self.object.and_then(|id| self.page().object(id)).cloned() {
             if copy || cut {
-                self.clipboard = self.picked_objects();
-                self.note_copy(ctx);
+                self.copy_picked(ctx);
             }
             if cut {
                 self.delete_selection();
@@ -2109,8 +2127,24 @@ impl App {
                 }
             }
         }
+        if self.object.is_none() && !self.panels.is_empty() && (copy || cut) && !done {
+            if cut && self.tab != Tab::Panels {
+                self.say("A whole panel is selected. The key deletes it in the Panels tab");
+            } else {
+                self.copy_picked(ctx);
+                if cut {
+                    self.delete_selection();
+                }
+            }
+        }
         if let Some((img, words)) = paste {
             self.paste(img, words);
+        } else if asked {
+            self.paste_from(ctx, paste::Place::Auto);
+        } else if cmd && shift && hit(Key::R) {
+            self.paste_from(ctx, paste::Place::Swap);
+        } else {
+            self.paste_tick(ctx);
         }
         if cmd && self.object.is_none() && self.panels.is_empty() && hit(Key::D) {
             self.duplicate_page();
@@ -2126,7 +2160,7 @@ impl App {
         if cmd && hit(Key::A) && self.tab != Tab::Panels {
             self.pick_all();
         }
-        if hit(Key::Delete) || hit(Key::Backspace) {
+        if self.drag.is_none() && (hit(Key::Delete) || hit(Key::Backspace)) {
             if self.object.is_none() && !self.panels.is_empty() && self.tab != Tab::Panels {
                 self.say("A whole panel is selected. The key deletes it in the Panels tab");
             } else {
@@ -2430,6 +2464,7 @@ impl App {
 
     fn poll_network(&mut self, ctx: &Context) {
         self.poll_photo();
+        self.poll_icons(ctx);
         if let Some(r) = self.online.job.as_ref().and_then(|j| j.try_recv().ok()) {
             self.online.job = None;
             match r {
@@ -2758,6 +2793,7 @@ impl eframe::App for App {
         if let Some(r) = &mut self.robot {
             r.step(ctx, raw);
         }
+        self.catch_clipboard(raw);
         self.catch_tab(ctx, raw);
     }
 

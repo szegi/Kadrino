@@ -1,8 +1,8 @@
 //! Working on several objects at once: selecting, groups, aligning.
 use super::*;
+use super::paste::Place;
 use crate::geom::bbox;
 use egui::{RichText, Ui};
-use std::collections::HashMap;
 
 impl App {
     /// All selected objects, the main one first.
@@ -66,45 +66,6 @@ impl App {
         self.pick_many(ids);
     }
 
-    /// Copies go to the same panels and layers. A copied balloon
-    /// points at the copied character.
-    pub fn duplicate_all(&mut self, list: &[Object], shift: f32) {
-        let new: HashMap<u64, u64> = list.iter().map(|o| (o.id, new_id())).collect();
-        let mut groups: HashMap<u64, u64> = HashMap::new();
-        // Copies are stacked like the originals, whatever the order of selecting.
-        let mut stack: Vec<&Object> = list.iter().collect();
-        let place: HashMap<u64, usize> = self.page().all_objects().enumerate().map(|(i, o)| (o.id, i)).collect();
-        stack.sort_by_key(|o| place.get(&o.id).copied().unwrap_or(0));
-        for o in stack {
-            let mut n = o.clone();
-            if let Kind::Bubble(b) = &mut n.kind {
-                b.tails.iter_mut().for_each(|t| t.to = new.get(&t.to).copied().unwrap_or(t.to));
-            }
-            if n.group != 0 {
-                n.group = *groups.entry(n.group).or_insert_with(new_id);
-            }
-            n.id = new[&o.id];
-            n.pos = add(n.pos, [shift, shift]);
-            let (mut panel, layer) = match self.page().owner(o.id) {
-                Some(p) => {
-                    let l = self.page().panel(p).and_then(|k| k.layers.iter().find(|l| l.objects.iter().any(|x| x.id == o.id))).map(|l| l.name.clone());
-                    (Some(p), l.unwrap_or_else(|| L_COLOR.into()))
-                }
-                None => (self.target(None), if matches!(o.kind, Kind::Bubble(_) | Kind::Text(_)) { L_TEXT.into() } else { L_COLOR.into() }),
-            };
-            // Another selected panel takes the copy in the same place as in the original.
-            if let Some(to) = self.panels.first().copied().filter(|k| Some(*k) != panel)
-                && let (Some(a), Some(b)) = (panel.and_then(|k| self.page().panel(k)).map(|k| k.bbox()), self.page().panel(to).map(|k| k.bbox()))
-            {
-                n.pos = o.pos;
-                crate::convert::remap(&mut n, a, b);
-                panel = Some(to);
-            }
-            self.page_mut().insert(panel, &layer, n);
-        }
-        self.pick_many(list.iter().map(|o| new[&o.id]).collect());
-    }
-
     /// Moves objects to the top or bottom of their layer.
     pub fn raise(&mut self, ids: &[u64], top: bool) {
         // Selected things keep their order among themselves.
@@ -134,18 +95,28 @@ impl App {
         if !list.is_empty() {
             let shut = list.iter().all(|o| o.locked);
             if item(ui, true, tr("Copy")) {
-                self.clipboard = list.clone();
-                self.note_copy(ui.ctx());
+                self.copy_picked(ui.ctx());
             }
             if item(ui, true, tr("Duplicate")) {
                 self.duplicate_all(&list, 5.0);
             }
-            if item(ui, !self.clipboard.is_empty(), tr("Paste")) {
-                self.duplicate_all(&self.clipboard.clone(), 6.0);
+            if item(ui, true, tr("Paste")) {
+                self.paste_from(ui.ctx(), Place::Auto);
+            }
+            if item(ui, true, tr("Paste here")) {
+                self.paste_from(ui.ctx(), Place::At(self.menu_at));
+            }
+            if list.len() == 1 && item(ui, !shut, tr("Paste and replace")) {
+                self.paste_from(ui.ctx(), Place::Swap);
             }
             if list.len() == 1 && matches!(list[0].kind, Kind::Character(_) | Kind::Image(_)) && item(ui, !shut, tr("Replace…")) {
                 self.open_tab(if matches!(list[0].kind, Kind::Image(_)) { Tab::Elements } else { Tab::People });
                 self.swap = true;
+            }
+            if let ([o], true) = (&list[..], matches!(list[0].kind, Kind::Image(_)))
+                && item(ui, true, tr("Make a stamp"))
+            {
+                self.stamps_from_object(o);
             }
             ui.separator();
             if item(ui, true, tr("Bring to front")) {
@@ -172,8 +143,14 @@ impl App {
                 self.delete_selection();
             }
         } else if let Some(k) = self.panels.first().copied() {
-            if item(ui, !self.clipboard.is_empty(), tr("Paste into the panel")) {
-                self.duplicate_all(&self.clipboard.clone(), 0.0);
+            if item(ui, true, tr("Copy the panel")) {
+                self.copy_picked(ui.ctx());
+            }
+            if item(ui, true, tr("Paste into the panel")) {
+                self.paste_from(ui.ctx(), Place::Auto);
+            }
+            if item(ui, true, tr("Paste here")) {
+                self.paste_from(ui.ctx(), Place::At(self.menu_at));
             }
             ui.separator();
             if item(ui, true, tr("New panel before this one")) {
@@ -199,8 +176,13 @@ impl App {
             } else if item(ui, true, tr("Change border and shape")) {
                 self.tab = Tab::Panels;
             }
-        } else if item(ui, !self.clipboard.is_empty(), tr("Paste")) {
-            self.duplicate_all(&self.clipboard.clone(), 6.0);
+        } else {
+            if item(ui, true, tr("Paste")) {
+                self.paste_from(ui.ctx(), Place::Auto);
+            }
+            if item(ui, true, tr("Paste here")) {
+                self.paste_from(ui.ctx(), Place::At(self.menu_at));
+            }
         }
         if done {
             ui.close();
@@ -212,7 +194,9 @@ impl App {
         let rtl = self.project.rtl;
         let p = self.page_mut();
         let Some(i) = p.panels.iter().position(|k| k.id == id) else { return };
-        let b = p.panels[i].bbox();
+        // The place in the layout is shared, not the shape with its stamps.
+        let home = crate::fit::homes(&p.panels[i..=i]).remove(0);
+        let b = home.bbox();
         let mut new = Panel::new(b.poly());
         {
             let k = &p.panels[i];
@@ -243,8 +227,10 @@ impl App {
             // A slanted panel keeps its shape in both halves.
             let fit = |r: crate::model::Rect, q: &[P]| q.iter().map(|v| [r.x0 + (v[0] - b.x0) / b.w() * r.w(), r.y0 + (v[1] - b.y0) / b.h() * r.h()]).collect::<Vec<P>>();
             let k = &mut p.panels[i];
-            (new.poly, new.arcs) = (fit(free, &k.poly), k.arcs.clone());
+            (new.poly, new.arcs) = (fit(free, &home.poly), home.arcs.clone());
+            let was = k.clone();
             k.poly = fit(old, &k.poly);
+            k.carry(&was, |v| fit(old, &[v])[0]);
             k.objects_mut().for_each(|o| crate::convert::remap(o, b, old));
         }
         let me = new.id;
@@ -442,7 +428,7 @@ fn align_icon(ui: &mut Ui, axis: usize, k: f32) -> egui::Response {
 
 /// The key next to an item of the menu.
 fn shortcut(name: &str) -> &'static str {
-    [("Copy", "Ctrl+C"), ("Duplicate", "Ctrl+D"), ("Paste", "Ctrl+V"), ("Bring to front", "Ctrl+]"), ("Send to back", "Ctrl+["), ("Mirror", "H"), ("Group or ungroup", "Ctrl+G"), ("Delete", "Del")].into_iter().find(|x| tr(x.0) == name).map_or("", |x| x.1)
+    [("Copy", "Ctrl+C"), ("Duplicate", "Ctrl+D"), ("Paste", "Ctrl+V"), ("Copy the panel", "Ctrl+C"), ("Paste into the panel", "Ctrl+V"), ("Paste and replace", "Ctrl+Shift+R"), ("Bring to front", "Ctrl+]"), ("Send to back", "Ctrl+["), ("Mirror", "H"), ("Group or ungroup", "Ctrl+G"), ("Delete", "Del")].into_iter().find(|x| tr(x.0) == name).map_or("", |x| x.1)
 }
 
 /// Equal gaps between rectangles; the outer ones stay in place.

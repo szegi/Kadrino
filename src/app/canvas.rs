@@ -18,6 +18,7 @@ pub enum Drag {
     MovePanel { ids: Vec<u64>, orig: Vec<Panel>, start: P },
     Knife { start: P },
     NewPanel { start: P },
+    Stamp(Box<super::stamps::Row>),
     /// The main object and the starting positions of the other selected ones.
     Move { orig: Object, rest: Vec<(u64, P)>, start: P },
     /// Selecting with a rectangle.
@@ -98,6 +99,7 @@ pub(super) fn reflow(orig: &Panel, shape: &[Node]) -> Panel {
         }
         o.pos = [b.x0 + (o.pos[0] - a.x0) / a.w() * b.w(), b.y0 + (o.pos[1] - a.y0) / a.h() * b.h()];
     }
+    k.hold_stamps(orig);
     k
 }
 
@@ -106,6 +108,12 @@ fn stretched(orig: &Panel, fixed: P, k: P) -> Panel {
     let v: Vec<Node> = orig.nodes().iter().map(|n| Node { p: scale(n.p), out: n.out.map(|o| o.map(scale)) }).collect();
     let mut q = reflow(orig, &v);
     q.carry(orig, scale);
+    let (a, b) = (orig.bbox(), q.bbox());
+    let was: Vec<Object> = orig.objects().filter(|o| o.edge).cloned().collect();
+    for (o, w) in q.objects_mut().filter(|o| o.edge).zip(was) {
+        *o = w;
+        o.follow_edge(a, b);
+    }
     q
 }
 
@@ -170,10 +178,11 @@ impl App {
     /// The tools for panels, right beside the page.
     fn mode_bar(&mut self, ui: &Ui, rect: egui::Rect) {
         use super::widgets::{Glyph, mode_icon};
-        const TOOLS: [(PanelTool, Glyph, &str, &str); 4] = [
+        const TOOLS: [(PanelTool, Glyph, &str, &str); 5] = [
             (PanelTool::Edit, Glyph::Layout, "Layout", "Choose panels and move their edges"),
             (PanelTool::Points, Glyph::Points, "Points", "Drag an edge to bend it. The plus adds a point."),
             (PanelTool::Knife, Glyph::Knife, "Knife", "Drag a line across a panel to cut it. Key N"),
+            (PanelTool::Stamp, Glyph::Stamp, "Stamps", "Choose a stamp on the left and press it on the edge of a panel, or put it in the panel as a picture."),
             (PanelTool::Add, Glyph::Add, "New panel", "Choose a shape on the left and draw the place for the panel."),
         ];
         let mut pick = None;
@@ -469,7 +478,15 @@ impl App {
         for (pi, k) in self.page().panels.iter().enumerate().rev() {
             let v = k.nodes();
             let c = k.corners();
-            for ei in (0..v.len()).filter(|i| geom::movable(&c, *i)) {
+            // The pieces of an edge left beside a stamp still stand for the whole edge.
+            let home = k.cell().filter(|c| c.own.is_some()).map(|_| crate::fit::homes(std::slice::from_ref(k))[0].corners());
+            let piece = |i: usize| {
+                let (a, b) = (c[i], c[(i + 1) % c.len()]);
+                v[i].out.is_none() && geom::len(geom::sub(b, a)) > 1.0 && home.as_ref().is_some_and(|h| {
+                    (0..h.len()).any(|j| geom::movable(h, j) && dot(geom::edge_normal(h, j), geom::edge_normal(&c, i)) > 0.999 && dot(geom::sub(h[j], a), geom::edge_normal(h, j)).abs() < 0.1)
+                })
+            };
+            for ei in (0..v.len()).filter(|i| geom::movable(&c, *i) || piece(*i)) {
                 let d = curve::nearest(&v, ei, p).0;
                 if d < best.0 {
                     best = (d, Some((pi, ei)));
@@ -507,6 +524,19 @@ impl App {
             v.into_iter().for_each(|(i, to)| next[i].set_corners(to));
             let edits: Vec<_> = next.iter().map(|k| (k.id, crate::fit::Edit::Home(k.nodes()))).collect();
             return self.refit(orig, &edits, false);
+        }
+        if !linked && let [((i, e), _)] = group && orig[*i].cell().is_some_and(|c| c.own.is_some()) {
+            let home = &crate::fit::homes(&orig[*i..=*i])[0];
+            let n = geom::edge_normal(&orig[*i].corners(), *e);
+            if home.is_box() && n[0].abs().max(n[1].abs()) > 0.999 {
+                // The shape goes with its place, stretched away from the opposite side.
+                let b = home.bbox();
+                let fixed = [if n[0] > 0.0 { b.x0 } else { b.x1 }, if n[1] > 0.0 { b.y0 } else { b.y1 }];
+                let size = [b.w(), b.h()];
+                let k = [0, 1].map(|a| if n[a].abs() > 0.5 { ((size[a] + d) / size[a]).max(8.0 / size[a]) } else { 1.0 });
+                self.page_mut().panels[*i] = stretched(&orig[*i], fixed, k);
+                return;
+            }
         }
         for (i, to) in v {
             let new = curve::slide(&orig[i].nodes(), &to);
@@ -582,7 +612,14 @@ impl App {
         let typing = ctx.egui_wants_keyboard_input();
         // A gesture begun on another page must not carry its panels over to this one.
         if self.before_drag.as_ref().is_some_and(|p| p.id != self.page().id) {
-            (self.drag, self.before_drag) = (None, None);
+            let was = self.before_drag.take().map(|p| p.id);
+            if let Some(Drag::Stamp(row)) = self.drag.take() && let Some(i) = self.project.pages.iter().position(|p| Some(p.id) == was) {
+                // The row stays, so its neighbours still have to make room.
+                let now = std::mem::replace(&mut self.page, i);
+                self.finish_stamps(&row);
+                self.page = now;
+                self.panels.clear();
+            }
         }
         let copy = ctx.input(|i| i.modifiers.command);
         let (space, middle, shift, alt) = ctx.input(|i| (i.key_down(Key::Space) && !typing, i.pointer.middle_down(), i.modifiers.shift, i.modifiers.alt));
@@ -635,6 +672,7 @@ impl App {
         }
         if resp.secondary_clicked() {
             let p = m.p(ptr);
+            self.menu_at = p;
             self.menu = !(self.layout_mode() && self.hit_vertex(m, ptr).is_some()) && self.tab != Tab::Draw && !self.points_mode();
             // The menu is about what is under the cursor unless that is already selected.
             if self.menu && self.layout_mode() {
@@ -717,6 +755,9 @@ impl App {
         if self.points_mode() {
             return self.click_points(m, s);
         }
+        if self.layout_mode() && self.tool == PanelTool::Stamp && if self.stamp_picture { self.picture_at(m, s, shift) } else { self.stamp_at(m, p, shift) } {
+            return;
+        }
         if self.layout_mode() {
             self.select_object(None);
             match self.page().panel_at(p) {
@@ -798,10 +839,11 @@ impl App {
         if self.tab == Tab::Draw {
             return Some(if self.brush.eraser { Drag::Erase } else { Drag::Draw { pts: vec![p] } });
         }
-        if self.layout_mode() {
+        if self.layout_mode() && !(self.stamping_pictures() && self.grab_picture(m, s)) {
             match self.tool {
                 PanelTool::Knife => return Some(Drag::Knife { start: p }),
                 PanelTool::Add => return Some(Drag::NewPanel { start: p }),
+                PanelTool::Stamp => return self.begin_stamps(m, p, shift),
                 PanelTool::Points => return self.begin_points(m, s),
                 PanelTool::Edit => {}
             }
@@ -1110,6 +1152,7 @@ impl App {
                 }
             }
             Drag::Erase => self.erase(at, 3.0 / m.zoom.max(0.5) + self.brush.width),
+            Drag::Stamp(row) => self.drag_stamps(row, at),
             Drag::Knife { .. } | Drag::NewPanel { .. } | Drag::Marquee { .. } => {}
         }
         self.drag = Some(drag);
@@ -1142,6 +1185,7 @@ impl App {
                     self.tool = PanelTool::Edit;
                 }
             }
+            (Drag::Stamp(row), _) => self.finish_stamps(&row),
             (Drag::Draw { pts }, _) => self.commit_stroke(pts),
             (Drag::DrawTone { pts }, _) => self.tone_on(pts),
             (Drag::DrawBubble { pts }, _) => match bubble::from_drawing(&pts) {
@@ -1227,6 +1271,14 @@ impl App {
         p.iter_mut().flat_map(|l| &mut l.objects).for_each(|o| crate::convert::remap(o, y, x));
         q.iter_mut().flat_map(|l| &mut l.objects).for_each(|o| crate::convert::remap(o, x, y));
         (new[a].layers, new[b].layers) = (p, q);
+        // The frames stay, and so do the drawings of the stamps on them.
+        for i in [a, b] {
+            new[i].drop_stamps();
+            for l in &orig[i].layers {
+                let own = l.objects.iter().filter(|o| o.edge).cloned();
+                new[i].layer_mut(&l.name).objects.extend(own);
+            }
+        }
         (new[a].fill, new[b].fill) = (orig[b].fill, orig[a].fill);
         self.panels = vec![new[b].id];
         self.page_mut().panels = new;
@@ -1338,7 +1390,7 @@ impl App {
             if let Some(k) = self.page().panel(*id) {
                 p.add(Shape::closed_line(poly(k), Stroke::new(4.0, Color32::WHITE)));
                 p.add(Shape::closed_line(poly(k), acc));
-                if self.layout_mode() && self.panels.len() == 1 && self.tool != PanelTool::Points {
+                if self.layout_mode() && self.panels.len() == 1 && !matches!(self.tool, PanelTool::Points | PanelTool::Stamp) {
                     if self.framed().is_some() {
                         let c: Vec<Pos2> = k.bbox().poly().iter().map(|v| m.s(*v)).collect();
                         p.add(Shape::closed_line(c.clone(), Stroke::new(1.0, SELECT.gamma_multiply(0.6))));
@@ -1462,6 +1514,7 @@ impl App {
                 p.extend(Shape::dashed_line(&[*line.last().unwrap_or(&ptr), line[0]], Stroke::new(1.5, GUIDE), 5.0, 4.0));
                 p.add(Shape::line(line, Stroke::new(2.5, INK)));
             }
+            _ if self.layout_mode() && self.tool == PanelTool::Stamp && resp.hovered() => self.show_stamp(m, p, at),
             _ if self.tab == Tab::Draw && resp.hovered() => {
                 p.circle_stroke(ptr, (self.brush.width * m.zoom / 2.0).max(2.0), Stroke::new(1.0, theme::muted()));
             }
@@ -1487,7 +1540,10 @@ impl App {
             }
         if let Some(d) = resp.dnd_release_payload::<Drop>() {
             let at = ctx.input(|i| i.pointer.interact_pos()).map(|s| m.p(s));
-            if self.layout_mode() && !matches!(*d, Drop::Layout(_) | Drop::MyLayout(_)) {
+            if let Drop::Stamp(c) = &*d {
+                self.stamp_picture = true;
+                self.take_stamp(c.clone());
+            } else if self.layout_mode() && !matches!(*d, Drop::Layout(_) | Drop::MyLayout(_)) {
                 self.tab = Tab::Elements;
             }
             self.accept_drop((*d).clone(), at);
@@ -1757,6 +1813,11 @@ pub fn select_all(ctx: &egui::Context, id: egui::Id, text: &str) {
 }
 
 /// The rotation handle at a fixed screen distance above the object.
+/// Whether the cursor is on a corner of the object or on the handle that turns it.
+pub(super) fn on_handle(o: &Object, m: &Map, s: Pos2) -> bool {
+    o.corners().into_iter().chain([rot_handle(o, m.zoom)]).any(|c| m.s(c).distance(s) < reach())
+}
+
 fn rot_handle(o: &Object, zoom: f32) -> P {
     o.to_page([0.0, -o.size[1] / 2.0 - 24.0 / zoom])
 }

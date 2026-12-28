@@ -351,6 +351,16 @@ impl Layout {
 /// Breaks the text into lines. `width_at(y0, y1)` gives the width available for a line
 /// lying between y0 and y1 (relative to the centre). None when the text does not fit.
 pub fn layout(st: &TextStyle, size_pt: f32, width_at: &dyn Fn(f32, f32) -> f32) -> Option<Layout> {
+    layout_of(st, size_pt, width_at, 60)
+}
+
+/// In a column of one width the number of lines comes out by itself.
+fn column(st: &TextStyle, size_pt: f32, w: f32) -> Option<Layout> {
+    layout_of(st, size_pt, &|_, _| w, 0)
+}
+
+/// Tries `tries` numbers of lines, or takes as many as it needs with zero.
+fn layout_of(st: &TextStyle, size_pt: f32, width_at: &dyn Fn(f32, f32) -> f32, tries: usize) -> Option<Layout> {
     let fonts = Fonts::of(st);
     let size_mm = size_pt * PT;
     let line_h = size_mm * st.line_h * fonts.tallest();
@@ -364,7 +374,8 @@ pub fn layout(st: &TextStyle, size_pt: f32, width_at: &dyn Fn(f32, f32) -> f32) 
     if paras.is_empty() {
         return Some(Layout { lines: vec![], line_h, size_mm, arc });
     }
-    'n: for n in paras.len()..paras.len() + 60 {
+    let range = if tries == 0 { 1_000_000..1_000_001 } else { paras.len()..paras.len() + tries };
+    'n: for n in range {
         let top = -(n as f32) * line_h / 2.0;
         let mut lines: Vec<(String, f32)> = vec![];
         for para in &paras {
@@ -469,8 +480,20 @@ fn even(lines: &mut Vec<(String, f32)>, paras: &[Vec<(&str, f32)>], space: f32, 
 pub fn biggest(st: &TextStyle, most: f32, w: f32, h: f32) -> f32 {
     let mut pt = most;
     for _ in 0..24 {
-        if layout(st, pt, &|_, _| w).is_some_and(|l| l.tall() <= h) {
+        if column(st, pt, w).is_some_and(|l| l.tall() <= h) {
             return pt;
+        }
+        pt *= 0.95;
+    }
+    pt
+}
+
+/// The same for any text: words wider than the column are cut.
+pub fn biggest_cut(st: &TextStyle, most: f32, w: f32, h: f32) -> f32 {
+    let mut pt = most;
+    for _ in 0..24 {
+        if layout_in(st, pt, w).is_some_and(|l| l.tall() <= h) {
+            break;
         }
         pt *= 0.95;
     }
@@ -480,7 +503,7 @@ pub fn biggest(st: &TextStyle, most: f32, w: f32, h: f32) -> f32 {
 /// A layout in the given width that always succeeds: a word wider than that is cut,
 /// best after a sign such as a dash.
 pub fn layout_in(st: &TextStyle, size_pt: f32, w: f32) -> Option<Layout> {
-    if let Some(l) = layout(st, size_pt, &|_, _| w) {
+    if let Some(l) = column(st, size_pt, w) {
         return Some(l);
     }
     let fonts = Fonts::of(st);
@@ -506,7 +529,7 @@ pub fn layout_in(st: &TextStyle, size_pt: f32, w: f32) -> Option<Layout> {
         text.push_str(&part[word.len()..]);
     }
     let cut = TextStyle { text, ..st.clone() };
-    layout(&cut, size_pt, &|_, _| w).or_else(|| layout(st, size_pt, &|_, _| f32::MAX))
+    column(&cut, size_pt, w).or_else(|| column(st, size_pt, f32::MAX))
 }
 
 #[cfg(test)]

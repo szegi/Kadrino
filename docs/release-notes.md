@@ -1,5 +1,14 @@
 Kadrino is a native comic editor for Windows, macOS and Linux, in English and Polish.
 
+New in 0.5.0:
+
+- Stamps: press one on the edge of a panel and the panel takes its shape, outwards or inwards, one by one, in a row or all around; the neighbouring panels make room
+- 14 shapes and 149 new line drawings in 13 groups: animals, dinosaurs, mythical animals, original characters, fruit, vegetables, toys, board games, nature, city, vehicles, things and fantasy
+- Tabler Icons and your own pictures as stamps, also a whole sheet of drawings cut into separate stamps
+- Every stamp can also lie on the page as a picture with colours to change; the drawings wait in Pictures too
+- Pasting from other programs: pictures, copied files, SVG code and text, at the cursor or in place of the selected thing
+- Copying objects and whole panels between pages and windows
+
 New in 0.4.1:
 
 - The panels around a changed one adapt every time: after a ready shape, a moved edge or corner, a bend, a new size or other gutters

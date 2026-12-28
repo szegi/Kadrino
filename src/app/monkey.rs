@@ -321,7 +321,24 @@ fn act(run: &mut Run, r: &mut Rng, files: &[PathBuf]) {
                 raw.viewports.entry(raw.viewport_id).or_default().events.push(egui::ViewportEvent::Close);
             });
         }
-        97 => run.time += 60.0,
+        97 if r.n(2) == 0 => run.time += 60.0,
+        97 => {
+            run.app.tab = Tab::Panels;
+            run.app.tool = PanelTool::Stamp;
+            match r.n(3) {
+                0 => {
+                    let d = r.pick(&crate::drawings::DRAWINGS);
+                    run.app.choose_stamp(super::stamps::List::Drawn(d.group), d.name)
+                },
+                _ => run.app.choose_stamp(super::stamps::List::Shapes, r.pick(&crate::stamp::STAMPS)),
+            }
+            run.app.stamp_way = crate::stamp::Way { size: r.f(4.0, 90.0), inward: r.n(2) == 0, flip: r.n(2) == 0, ..run.app.stamp_way };
+            run.app.stamp_picture = r.n(3) == 0;
+            if r.n(4) == 0 {
+                let ids: Vec<u64> = run.app.page().panels.iter().map(|k| k.id).filter(|_| r.n(3) == 0).collect();
+                run.app.stamp_around(&ids);
+            }
+        }
         // Bending edges: the points are small, so they have to be aimed at.
         98 => {
             run.app.tab = Tab::Panels;
@@ -395,6 +412,7 @@ fn monkey_clicks() {
         let mut run = Run { frame: eframe::Frame::_new_kittest(), app, time: 0.0, size: vec2(1360.0, 860.0), log: Default::default(), ctx };
         let mut r = Rng::new(seed);
         for step in 0..num("MONKEY_STEPS", 1500) {
+            let t = std::time::Instant::now();
             let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 act(&mut run, &mut r, &files);
                 check(&run.app);
@@ -407,6 +425,11 @@ fn monkey_clicks() {
                 run.log.iter().for_each(|l| println!("  {l}"));
                 println!("MONKEY seed {seed} step {step}");
                 std::panic::resume_unwind(e);
+            }
+            // Nobody waits that long for one click.
+            if t.elapsed().as_secs() >= 8 {
+                run.log.iter().for_each(|l| println!("  {l}"));
+                panic!("MONKEY seed {seed} step {step} took {:?}", t.elapsed());
             }
             if start.elapsed().as_secs() >= secs {
                 break;
