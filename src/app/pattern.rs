@@ -6,6 +6,7 @@ use egui::{RichText, Ui, vec2};
 impl App {
     /// A new square pattern, opened at once.
     pub(super) fn new_pattern(&mut self) {
+        self.leave_pattern();
         let home = self.panels.first().copied();
         let n = self.project.patterns.len() + 1;
         let p = Page { bleed: 0.0, margin: 0.0, panels: vec![], wrap: Some(Wrap::default()), ..Page::print(&tf("Pattern {n}", &[&n]), 40.0, 40.0) };
@@ -16,11 +17,15 @@ impl App {
     }
 
     pub(super) fn edit_pattern(&mut self, id: u64) {
+        self.leave_pattern();
         self.pattern_for = self.panels.first().copied();
         self.select_object(None);
         self.panels.clear();
         self.nodes = None;
         self.pattern = Some(id);
+        // Symmetry works around the middle of the tile, and in the comic it returns to its place.
+        self.axis_before = Some((self.brush.axis, self.brush.turn));
+        (self.brush.axis, self.brush.turn) = (self.axis_home(), 0.0);
         if self.tab != Tab::Draw {
             self.open_tab(Tab::Draw);
         }
@@ -35,14 +40,47 @@ impl App {
 
     /// Back to the comic. Panels with this pattern get its new look.
     pub(super) fn leave_pattern(&mut self) {
-        let Some(id) = self.pattern.take() else { return };
+        self.refresh_pattern();
+        self.shut_pattern();
+    }
+
+    /// Closes the view of the pattern and changes nothing in the project.
+    pub(super) fn shut_pattern(&mut self) {
+        if self.pattern.take().is_none() {
+            return;
+        }
+        if let Some(a) = self.axis_before.take() {
+            (self.brush.axis, self.brush.turn) = a;
+        }
         self.select_object(None);
         self.nodes = None;
         self.view.fit = true;
         self.panels = self.pattern_for.take().filter(|k| self.page().panel(*k).is_some()).into_iter().collect();
-        let used = self.project.patterns.iter().find(|p| p.page.id == id).is_some_and(|p| !p.asset.is_empty());
-        if used {
+    }
+
+    /// The open pattern shows its present look in the panels, also before it is closed.
+    pub(super) fn refresh_pattern(&mut self) {
+        if let Some(id) = self.pattern {
+            self.redraw_patterns(&[id]);
+        }
+    }
+
+    /// New pictures of patterns used in panels. The picture follows from the drawing, so it is not
+    /// a step of its own for undoing.
+    pub(super) fn redraw_patterns(&mut self, ids: &[u64]) {
+        let used: Vec<u64> = self.project.patterns.iter().filter(|p| !p.asset.is_empty() && ids.contains(&p.page.id)).map(|p| p.page.id).collect();
+        if used.is_empty() {
+            return;
+        }
+        if self.project != self.committed {
+            self.commit();
+        }
+        used.into_iter().for_each(|id| {
             self.pattern_asset(id);
+        });
+        if self.project != self.committed {
+            self.committed = self.project.clone();
+            (self.dirty, self.autosave_due) = (true, true);
         }
     }
 
@@ -60,7 +98,12 @@ impl App {
         };
         let old = std::mem::replace(&mut self.project.patterns[i].asset, a.id.clone());
         if !old.is_empty() && old != a.id {
-            for o in self.project.pages.iter_mut().flat_map(|p| p.all_objects_mut()) {
+            // Layers of removed panels wait in `spare`, and a pattern can hold a picture of another one.
+            let all = self.project.every_page_mut().flat_map(|p| {
+                let Page { objects, panels, spare, .. } = p;
+                objects.iter_mut().chain(panels.iter_mut().flat_map(|k| &mut k.layers).chain(spare.iter_mut().flatten()).flat_map(|l| &mut l.objects))
+            });
+            for o in all {
                 if let Kind::Image(x) = &mut o.kind
                     && x.asset == old
                 {
@@ -76,6 +119,9 @@ impl App {
         self.leave_pattern();
         if self.page().panels.is_empty() {
             return self.fail("There is no panel on this page to fill with the pattern");
+        }
+        if self.page().panels.len() > 1 && self.panels.is_empty() && self.object.is_none() {
+            return self.fail("Click the panel first, then fill it with the pattern");
         }
         let Some(a) = self.pattern_asset(id) else { return };
         let w = self.project.patterns.iter().find(|p| p.page.id == id).map_or(40.0, |p| p.page.w);
@@ -97,19 +143,17 @@ impl App {
         if ui.button(tr("+ New pattern")).clicked() {
             return self.new_pattern();
         }
-        let list: Vec<Page> = self.project.patterns.iter().map(|p| p.page.clone()).collect();
-        for page in list {
-            let id = page.id;
+        let list: Vec<(u64, String)> = self.project.patterns.iter().map(|p| (p.page.id, p.page.name.clone())).collect();
+        self.pattern_pictures.retain(|id, _| list.iter().any(|p| p.0 == *id));
+        for (id, name) in list {
             ui.push_id(id, |ui| {
                 ui.horizontal(|ui| {
-                    let seen = Page { id: 0, ..page.clone() };
-                    let key = format!("pattern{:x}", crate::render::hash(&serde_json::to_vec(&seen).unwrap_or_default()));
-                    let t = self.pattern_thumb(ui.ctx(), &key, &page);
+                    let t = self.pattern_thumb(ui.ctx(), id);
                     if card(ui, vec2(76.0, 76.0), t.as_ref(), "", false).on_hover_text(tr("Edit the pattern")).clicked() {
                         self.edit_pattern(id);
                     }
                     ui.vertical(|ui| {
-                        ui.label(&page.name);
+                        ui.label(&name);
                         ui.horizontal_wrapped(|ui| {
                             if ui.button(tr("Fill the panel")).clicked() {
                                 self.use_pattern(id);
@@ -119,6 +163,7 @@ impl App {
                             }
                             if ui.button(tr("Delete")).on_hover_text(tr("Panels already filled with it stay as they are")).clicked() {
                                 self.project.patterns.retain(|p| p.page.id != id);
+                                self.deleted(tf("Deleted the pattern {}", &[&name]));
                             }
                         });
                     });
@@ -216,12 +261,105 @@ mod tests {
         let img = |a: &App| a.page().all_objects().find_map(|o| if let Kind::Image(i) = &o.kind { Some((i.asset.clone(), i.tile)) } else { None }).unwrap();
         let first = img(&a);
         assert_eq!(first.1, Some(40.0));
+        a.commit();
         // A change of the pattern shows in the panel.
+        a.brush.axis = [70.0, 90.0];
         a.edit_pattern(id);
+        assert_eq!(a.brush.axis, [20.0, 20.0]);
         a.brush.color = [0, 0, 0];
         a.commit_stroke(&[[5.0, 30.0], [30.0, 35.0]], false);
+        a.commit();
         a.leave_pattern();
+        assert_eq!(a.brush.axis, [70.0, 90.0]);
         assert!(img(&a).0 != first.0 && a.project.used_assets().contains(&img(&a).0));
         assert_eq!(a.project.pages.len(), 1);
+        // Undoing the drawing brings back the old picture as well, in one step, and it can be redone.
+        let (second, steps) = (img(&a), a.undo.len());
+        a.step_history(true);
+        assert!(img(&a).0 == first.0 && a.undo.len() == steps - 1 && a.redo.len() == 1);
+        a.step_history(false);
+        assert!(img(&a).0 == second.0 && a.redo.is_empty());
+    }
+
+    /// Two pages; the second has a panel with a pattern, which is open and changed.
+    fn open_and_changed() -> (App, u64, String) {
+        let mut a = App::new(&Context::default(), None);
+        a.start = false;
+        let page = || Page { panels: vec![Panel::new(crate::model::Rect::new(5.0, 5.0, 95.0, 95.0).poly())], ..Page::print("", 100.0, 100.0) };
+        a.project.pages = vec![page(), page()];
+        a.go_to(1);
+        a.panels = vec![a.page().panels[0].id];
+        a.new_pattern();
+        let id = a.pattern.unwrap();
+        a.brush.color = [200, 0, 0];
+        a.commit_stroke(&[[5.0, 5.0], [30.0, 30.0]], false);
+        a.use_pattern(id);
+        a.commit();
+        let old = a.project.patterns[0].asset.clone();
+        a.go_to(0);
+        a.edit_pattern(id);
+        a.commit_stroke(&[[5.0, 30.0], [30.0, 5.0]], false);
+        a.commit();
+        (a, id, old)
+    }
+
+    fn filled(a: &App) -> String {
+        a.project.pages.iter().flat_map(|p| p.all_objects()).find_map(|o| if let Kind::Image(i) = &o.kind { Some(i.asset.clone()) } else { None }).unwrap()
+    }
+
+    #[test]
+    fn commands_for_pages_leave_the_open_pattern() {
+        for f in [App::add_page, App::add_spread, App::duplicate_page, |a: &mut App| a.move_page(0, 2)] as [fn(&mut App); 4] {
+            let (mut a, _, old) = open_and_changed();
+            f(&mut a);
+            assert!(a.pattern.is_none() && filled(&a) != old);
+            assert!(a.project.pages.iter().all(|p| p.wrap.is_none() && p.w >= 100.0));
+        }
+    }
+
+    #[test]
+    fn a_file_saved_with_an_open_pattern_has_its_new_look_and_its_font() {
+        let (mut a, id, old) = open_and_changed();
+        let mut t = TextObj::plain("wave");
+        t.text.font = "My own font".into();
+        a.page_mut().insert(None, L_TEXT, Object::new("", [20.0, 20.0], [20.0, 8.0], Kind::Text(t)));
+        assert!(crate::storage::used_fonts(a.project.every_page()).contains("My own font"));
+        let path = std::env::temp_dir().join(format!("kadrino-pattern-{}.comic", std::process::id()));
+        a.path = Some(path.clone());
+        assert!(a.save(false));
+        let p = crate::storage::load(&path, &Store::default()).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(p.patterns[0].asset != old && filled(&a) == p.patterns[0].asset);
+        // The pattern stays open, and saving is not a step to undo.
+        assert_eq!((a.pattern, a.dirty), (Some(id), false));
+    }
+
+    #[test]
+    fn undoing_with_an_open_pattern_gets_to_the_beginning() {
+        let (mut a, _, old) = open_and_changed();
+        a.leave_pattern();
+        let new = filled(&a);
+        a.edit_pattern(a.project.patterns[0].page.id);
+        let n = a.undo.len();
+        for i in 1..=n {
+            a.step_history(true);
+            assert_eq!((a.undo.len(), a.redo.len()), (n - i, i));
+        }
+        a.step_history(false);
+        while !a.redo.is_empty() {
+            a.step_history(false);
+        }
+        a.leave_pattern();
+        assert!(filled(&a) == new && new != old);
+    }
+
+    #[test]
+    fn a_change_of_a_pattern_inside_the_window_reaches_its_objects() {
+        let (mut a, ..) = open_and_changed();
+        let before = a.project.pages.clone();
+        a.page_mut().insert(None, L_TEXT, Object::new("", [20.0, 20.0], [20.0, 12.0], Kind::Bubble(BubbleObj::new(BubbleShape::Oval, "A"))));
+        let like = BubbleObj { stroke_w: 2.0, ..BubbleObj::new(BubbleShape::Oval, "B") };
+        assert_eq!(a.restyle_bubbles(&like, false), 1);
+        assert!(a.project.pages == before);
     }
 }

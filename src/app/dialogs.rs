@@ -255,6 +255,7 @@ impl App {
             self.export.format = if web { 2 } else { 3 };
         }
         self.export.notes = export::check(&self.project, &self.store).iter().filter(|i| !i.minor).count();
+        self.refresh_pattern();
         self.export.open = true;
     }
 
@@ -409,6 +410,7 @@ impl App {
     }
 
     pub(super) fn add_page(&mut self) {
+        self.leave_pattern();
         let cur = self.page().clone();
         let n = self.project.pages.len() + 1;
         let w = if cur.spread { cur.w / 2.0 } else { cur.w };
@@ -422,6 +424,7 @@ impl App {
     }
 
     pub(super) fn add_spread(&mut self) {
+        self.leave_pattern();
         let like = Some(self.page()).filter(|p| p.kind == PageKind::Print).cloned().unwrap_or_else(|| Page::print("", 210.0, 297.0));
         self.project.pages.insert(self.page + 1, crate::spread::blank(&like, tr("Spread")));
         self.go_to(self.page + 1);
@@ -438,6 +441,7 @@ impl App {
     }
 
     pub fn join_next(&mut self) {
+        self.leave_pattern();
         let i = self.page;
         let new = crate::spread::join(&self.project.pages[i], &self.project.pages[i + 1], self.project.rtl);
         self.project.pages.splice(i..i + 2, [new]);
@@ -447,6 +451,7 @@ impl App {
     }
 
     pub fn split_spread(&mut self) {
+        self.leave_pattern();
         let i = self.page;
         let new = crate::spread::split(&self.project.pages[i], self.project.rtl);
         self.project.pages.splice(i..i + 1, new);
@@ -455,6 +460,7 @@ impl App {
     }
 
     pub(super) fn duplicate_page(&mut self) {
+        self.leave_pattern();
         let mut p = self.page().clone();
         p.id = new_id();
         p.name = tf("{} (copy)", &[&p.name.trim_end_matches(tr(" (copy)"))]);
@@ -864,6 +870,7 @@ impl App {
             // The kind of file belongs to its place: a picture must not land in a PDF.
             self.export.format = self.export.last_format;
         }
+        self.refresh_pattern();
         let numbered = crate::numbers::all(&self.project);
         let whole = numbered.len();
         let want = if self.export.format == 2 { PageKind::Webtoon } else { PageKind::Print };
@@ -998,6 +1005,7 @@ impl App {
             ui.label(RichText::new(tr("The strip becomes a new page. The originals stay unchanged.")).size(12.0).color(theme::muted()));
         });
         if let Some(all) = go {
+            self.leave_pattern();
             let src = if all { self.project.pages.clone() } else { vec![self.page().clone()] };
             let w = crate::convert::to_webtoon(&src, self.pacing, self.project.rtl);
             self.project.pages.push(w);

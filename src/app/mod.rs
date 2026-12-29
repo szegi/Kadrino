@@ -484,6 +484,10 @@ pub struct App {
     /// The pattern without seams shown instead of the page, and the panel to come back to.
     pub pattern: Option<u64>,
     pub pattern_for: Option<u64>,
+    /// The axis of symmetry in the comic while a pattern is open.
+    axis_before: Option<(P, f32)>,
+    /// Thumbnails of the patterns with the look they were made of.
+    pattern_pictures: HashMap<u64, (Page, TextureHandle)>,
     /// The next outline in the Tones tab marks where the tone goes.
     pub tone_pen: bool,
     /// The name typed when saving one's own layout.
@@ -679,6 +683,8 @@ impl App {
             nodes: None,
             pattern: None,
             pattern_for: None,
+            axis_before: None,
+            pattern_pictures: HashMap::new(),
             tone_pen: false,
             layout_name: String::new(),
             roomy: false,
@@ -908,6 +914,7 @@ impl App {
                 self.committed.name = self.project.name.clone();
             }
         }
+        self.refresh_pattern();
         // What was typed a moment ago is saved too, so it is a finished step.
         if self.project != self.committed {
             self.commit();
@@ -1028,6 +1035,11 @@ impl App {
         // A change on another page: go there so that it can be seen.
         let same = |i: usize| p.pages.get(i) == self.project.pages.get(i);
         let place = if same(self.page) { (0..p.pages.len().max(self.project.pages.len())).find(|&i| !same(i)) } else { None };
+        // Pictures of patterns are not steps of their own, so they are made again for the drawing that came back.
+        let drawn: Vec<u64> = p.patterns.iter().filter(|x| self.pattern == Some(x.page.id) || !self.project.patterns.contains(x)).map(|x| x.page.id).collect();
+        // A pattern changed while the comic is shown: without a word it would change out of sight.
+        let hidden = self.pattern.is_none() && place.is_none() && same(self.page);
+        let hidden = p.patterns.iter().chain(&self.project.patterns).filter(|_| hidden).find(|x| !p.patterns.contains(x) || !self.project.patterns.contains(x)).map(|x| x.page.name.clone());
         to.push(std::mem::replace(&mut self.project, p.clone()));
         self.committed = p;
         self.dirty = true;
@@ -1041,9 +1053,18 @@ impl App {
         // A message about the change just undone would no longer be true.
         self.status.0.clear();
         self.page = self.page.min(self.project.pages.len() - 1);
+        if place.is_some() {
+            self.shut_pattern();
+        }
+        if self.pattern.is_none() {
+            self.redraw_patterns(&drawn);
+        }
         if let Some(i) = place {
             self.go_to(i);
             self.say(tf("{} a change on page {}", &[&(if back { tr("Undid") } else { tr("Redid") }), &(self.page + 1)]));
+        }
+        if let Some(name) = hidden {
+            self.say(tf("{} a change in the pattern {}", &[&(if back { tr("Undid") } else { tr("Redid") }), &name]));
         }
         self.view.fit |= was != (self.page().id, self.page().w, self.page().h);
         if self.pattern.is_some() {
@@ -1254,8 +1275,8 @@ impl App {
     /// Copies the lettering and line of the selected balloon to all balloons of the project.
     pub fn restyle_bubbles(&mut self, like: &BubbleObj, all: bool) -> usize {
         let loud = |b: &BubbleObj| matches!(b.shape, BubbleShape::Shout | BubbleShape::Flash);
-        let (mut n, now) = (0, self.page);
-        for (_, p) in self.project.pages.iter_mut().enumerate().filter(|(i, _)| all || *i == now) {
+        let (mut n, now) = (0, self.page().id);
+        for p in self.project.every_page_mut().filter(|p| all || p.id == now) {
             let mut ids = vec![];
             for o in p.all_objects_mut() {
                 let Kind::Bubble(b) = &mut o.kind else { continue };
@@ -2286,7 +2307,8 @@ impl App {
                     return;
                 }
             }
-            if self.drag.is_none() && self.nodes.take().is_some() {
+            if self.drag.is_none() && self.noded().is_some() {
+                self.nodes = None;
                 return;
             }
             // With nothing to interrupt, Escape clears the selection.
@@ -2732,7 +2754,7 @@ impl App {
             let PhotoJob { id, from, want, .. } = self.photo_jobs.remove(n);
             match r {
                 Ok(new) => {
-                    let o = self.project.pages.iter_mut().find_map(|p| p.object_mut(id));
+                    let o = self.project.every_page_mut().find_map(|p| p.object_mut(id));
                     // A photo swapped in the meantime is left alone.
                     if let Some(Kind::Image(i)) = o.map(|o| &mut o.kind).filter(|k| matches!(k, Kind::Image(i) if *i.origin.as_ref().unwrap_or(&i.asset) == from)) {
                         (i.asset, i.origin, i.photo) = (new.id, Some(from), want);
@@ -2903,32 +2925,36 @@ impl App {
         self.draw_thumb(ctx, key, &p)
     }
 
-    /// A thumbnail of a pattern, two tiles wide.
-    pub fn pattern_thumb(&mut self, ctx: &Context, key: &str, page: &Page) -> Option<TextureHandle> {
-        if let Some(t) = self.thumbs.get(key) {
+    /// A thumbnail of a pattern, two tiles wide. It is made again only when the pattern changes.
+    pub fn pattern_thumb(&mut self, ctx: &Context, id: u64) -> Option<TextureHandle> {
+        let page = &self.project.patterns.iter().find(|p| p.page.id == id)?.page;
+        if let Some((_, t)) = self.pattern_pictures.get(&id).filter(|x| x.0 == *page) {
             return Some(t.clone());
         }
         // Without a wrap the frame of the thumbnail would end at one tile.
         let mut p = page.clone();
         p.bg = if page.wrap.is_some_and(|w| w.clear) { [PAPER.r(), PAPER.g(), PAPER.b()] } else { page.bg };
         p.wrap = Some(Wrap::default());
+        let seen = page.clone();
         let side = page.w.max(page.h) * 2.0;
-        self.draw_thumb_part(ctx, key, &p, crate::model::Rect::new(0.0, 0.0, side, side))
+        let t = self.picture(ctx, "pattern", &p, crate::model::Rect::new(0.0, 0.0, side, side))?;
+        self.pattern_pictures.insert(id, (seen, t.clone()));
+        Some(t)
     }
 
     fn draw_thumb(&mut self, ctx: &Context, key: &str, p: &Page) -> Option<TextureHandle> {
-        self.draw_thumb_part(ctx, key, p, p.trim())
+        let t = self.picture(ctx, key, p, p.trim())?;
+        self.thumbs.insert(key.into(), t.clone());
+        Some(t)
     }
 
-    fn draw_thumb_part(&mut self, ctx: &Context, key: &str, p: &Page, r: crate::model::Rect) -> Option<TextureHandle> {
+    fn picture(&self, ctx: &Context, key: &str, p: &Page, r: crate::model::Rect) -> Option<TextureHandle> {
         let size = [r.w(), r.h()];
         // A much bigger picture would look ragged in a list.
         let scale = if key.starts_with("mini") { 60.0 } else { 190.0 } / size[0].max(size[1]);
         let pm = self.store.render(p, r, scale, false).ok()?;
         let img = egui::ColorImage::from_rgba_premultiplied([pm.width() as usize, pm.height() as usize], pm.data());
-        let t = ctx.load_texture(key, img, Default::default());
-        self.thumbs.insert(key.into(), t.clone());
-        Some(t)
+        Some(ctx.load_texture(key, img, Default::default()))
     }
 
     /// A small picture of an object for the list of layers.

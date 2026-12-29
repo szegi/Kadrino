@@ -28,11 +28,31 @@ pub struct Track {
     /// The size of the object and the kind of the text before it got the line.
     pub home: P,
     pub stretch: bool,
+    /// The rest of what the line changed: it comes back when the object leaves the line.
+    #[serde(skip_serializing_if = "Before::none")]
+    pub before: Before,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Before {
+    pub rot: f32,
+    pub fit: Option<crate::model::Fit>,
+    pub fill: bool,
+    pub tile: Option<f32>,
+    /// The size of the letters and the one they got on the line.
+    pub letters: P,
+}
+
+impl Before {
+    fn none(&self) -> bool {
+        *self == Before::default()
+    }
 }
 
 impl Default for Track {
     fn default() -> Self {
-        Track { pts: vec![], item: 10.0, gap: 1.5, away: 0.0, shift: 0.0, turn: 0.0, upright: false, steps: false, grow: 0.0, home: [10.0; 2], stretch: false }
+        Track { pts: vec![], item: 10.0, gap: 1.5, away: 0.0, shift: 0.0, turn: 0.0, upright: false, steps: false, grow: 0.0, home: [10.0; 2], stretch: false, before: Before::default() }
     }
 }
 
@@ -181,7 +201,7 @@ impl Track {
         let way = self.way(size);
         let (total, item) = (way.total(), self.item.max(0.3));
         let step = (item + self.gap).max(item * 0.15);
-        let n = if way.closed { (total / step).round() } else { ((total - item) / step).floor() + 1.0 }.clamp(1.0, 600.0) as usize;
+        let n = if way.closed { (total / step).round() } else { ((total - item) / step).floor() + 1.0 }.clamp(1.0, 600.0).max(1.0) as usize;
         let scale = |i: usize| if n < 2 { 1.0 } else { 1.0 + self.grow.clamp(-1.0, 1.0) * 0.7 * (2.0 * i as f32 / (n - 1) as f32 - 1.0) };
         // Bigger pictures take more room.
         let mut at = vec![0.0];
@@ -288,18 +308,18 @@ impl Object {
         }
         let long: f32 = pts.windows(2).map(|w| len(sub(w[1], w[0]))).sum();
         if self.track.is_none() {
-            let mut t = Track { home: self.size, ..Track::default() };
+            let mut t = Track { home: self.size, before: Before { rot: self.rot, ..Before::default() }, ..Track::default() };
             match &mut self.kind {
                 Kind::Text(x) => {
                     // Letters keep their height; the line decides about everything else.
+                    let was = x.text.size_pt;
                     x.text.size_pt = (x.letter(self.size) / 0.7 / text::PT).clamp(4.0, 96.0);
                     (t.stretch, x.stretch) = (x.stretch, false);
-                    x.fit = None;
+                    t.before.letters = [was, x.text.size_pt];
+                    t.before.fit = x.fit.take();
                 }
                 Kind::Image(i) => {
-                    if i.fill || i.tile.is_some() {
-                        (i.fill, i.tile) = (false, None);
-                    }
+                    (t.before.fill, t.before.tile) = (std::mem::take(&mut i.fill), i.tile.take());
                     t.item = self.size[0].min((long / 8.0).max(4.0));
                     t.gap = t.item * 0.15;
                 }
@@ -319,8 +339,19 @@ impl Object {
     pub fn leave_track(&mut self) {
         let Some(t) = self.track.take() else { return };
         self.size = t.home;
-        if let Kind::Text(x) = &mut self.kind {
-            x.stretch = t.stretch;
+        if self.rot == 0.0 {
+            self.rot = t.before.rot;
+        }
+        match &mut self.kind {
+            Kind::Text(x) => {
+                (x.stretch, x.fit) = (t.stretch, t.before.fit);
+                // Letters made bigger or smaller on the line keep that size.
+                if t.before.letters[1] > 0.0 && x.text.size_pt == t.before.letters[1] {
+                    x.text.size_pt = t.before.letters[0];
+                }
+            }
+            Kind::Image(i) => (i.fill, i.tile) = (t.before.fill, t.before.tile),
+            _ => {}
         }
     }
 }
@@ -423,5 +454,21 @@ mod tests {
         let v = few(&round);
         assert!(v.len() > 5 && v.len() <= 14 && v[0] == v[v.len() - 1], "{v:?}");
         assert_eq!(few(&[[0.0; 2], [5.0, 0.0], [10.0, 0.0]]).len(), 3);
+    }
+
+    #[test]
+    fn leaving_the_line_brings_back_what_was_before() {
+        let mut o = Object::new("", [50.0, 50.0], [40.0, 8.0], Kind::Text(TextObj::plain("wave")));
+        o.rot = 20.0;
+        if let Kind::Text(t) = &mut o.kind {
+            t.stretch = true;
+        }
+        let was = o.clone();
+        o.lay_along(&[[10.0, 50.0], [50.0, 30.0], [90.0, 60.0]]);
+        assert!(o.rot == 0.0);
+        o.leave_track();
+        let words = |o: &Object| if let Kind::Text(t) = &o.kind { t.clone() } else { unreachable!() };
+        assert!(words(&o) == words(&was));
+        assert_eq!((o.size, o.rot), (was.size, was.rot));
     }
 }

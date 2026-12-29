@@ -502,8 +502,19 @@ impl Object {
     /// Changes a figure: its middle stays in place and the scale stays the same.
     pub fn reshape(&mut self, new: Solid) {
         let Kind::Solid(s) = &mut self.kind else { return };
+        // Counting the size again would change its last digits, and that is a change of the project.
+        if *s == new {
+            return;
+        }
         let (a, b) = (s.drawing().area, new.drawing().area);
+        let other = s.figure != new.figure;
         *s = new;
+        if other {
+            // Something else in the same place takes as much room: a box as tall as a person would be huge.
+            let k = (self.size[0] * self.size[1] / (b.w() * b.h()).max(1e-4)).sqrt();
+            self.size = [(b.w() * k).max(0.5), (b.h() * k).max(0.5)];
+            return;
+        }
         let k = [self.size[0] / a.w().max(1e-4), self.size[1] / a.h().max(1e-4)];
         let x = if self.mirrored() { -1.0 } else { 1.0 };
         let d = sub(b.center(), a.center());
@@ -560,5 +571,17 @@ mod tests {
         let mut o = Object::figure("", flat.clone(), [50.0, 60.0], 20.0);
         o.reshape(Solid { dims: [3.0, 1.0, 1.0], ..flat });
         assert!((o.size[0] - 60.0).abs() < 0.1 && (o.size[1] - 20.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn an_unchanged_figure_stays_exactly_as_it_is_and_another_takes_as_much_room() {
+        let mut o = Object::figure("", Solid::new(Figure::Person), [31.3, 47.7], 63.1);
+        let was = o.clone();
+        let Kind::Solid(s) = o.kind.clone() else { unreachable!() };
+        (0..50).for_each(|_| o.reshape(s.clone()));
+        assert!(o == was);
+        o.reshape(Solid::new(Figure::Box));
+        assert!((o.size[0] * o.size[1] / (was.size[0] * was.size[1]) - 1.0).abs() < 0.01);
+        assert!(o.size[1] < was.size[1] * 0.9 && o.pos == was.pos);
     }
 }

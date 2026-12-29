@@ -512,7 +512,7 @@ mod tests {
                     assert_eq!(look(&p), a, "a second look must not move anything");
                     p.object_mut(id).unwrap().pos = [55.0, 45.0];
                     follow(&mut p);
-                    assert!(look(&p).1.is_none() || ring.len() == 4 && look(&p).0 != [55.0, 45.0]);
+                    assert_eq!((look(&p).1, look(&p).0), (None, [55.0, 45.0]));
                 }
             }
         }

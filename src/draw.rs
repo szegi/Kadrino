@@ -167,6 +167,9 @@ pub fn form(kind: Form, a: P, b: P, even: bool) -> (Vec<P>, bool) {
 pub fn even(v: &[P], step: f32) -> Vec<P> {
     let Some(&first) = v.first() else { return vec![] };
     let total: f32 = v.windows(2).map(|w| len(sub(w[1], w[0]))).sum();
+    if !total.is_finite() {
+        return vec![first];
+    }
     let n = (total / step.max(1e-3)).round().clamp(1.0, 4000.0);
     let step = total / n;
     let (mut out, mut left) = (vec![first], step);
@@ -214,6 +217,43 @@ pub fn carry(old: &[P], k: &[f32], new: &[P]) -> Vec<f32> {
             k[i] + (k[i + 1] - k[i]) * t
         })
         .collect()
+}
+
+/// The thickness of a line at the place nearest to a point.
+pub fn wide_at(line: &[P], k: &[f32], p: P) -> f32 {
+    let mut best = (f32::MAX, k.first().copied().unwrap_or(1.0));
+    for (w, k) in line.windows(2).zip(k.windows(2)) {
+        let d = sub(w[1], w[0]);
+        let t = (dot(sub(p, w[0]), d) / dot(d, d).max(1e-9)).clamp(0.0, 1.0);
+        let far = len(sub(p, lerp(w[0], w[1], t)));
+        if far < best.0 {
+            best = (far, k[0] + (k[1] - k[0]) * t);
+        }
+    }
+    best.1
+}
+
+/// Which of the points (x + 0.5, y + 0.5) of a grid lie inside an outline.
+pub fn filled(v: &[P], w: usize, h: usize) -> Vec<bool> {
+    let mut out = vec![false; w * h];
+    let mut cuts: Vec<f32> = vec![];
+    for (y, row) in out.chunks_mut(w.max(1)).enumerate() {
+        let at = y as f32 + 0.5;
+        cuts.clear();
+        for i in 0..v.len() {
+            let (a, b) = (v[i], v[(i + 1) % v.len()]);
+            if (a[1] > at) != (b[1] > at) {
+                cuts.push(a[0] + (at - a[1]) / (b[1] - a[1]) * (b[0] - a[0]));
+            }
+        }
+        cuts.sort_by(f32::total_cmp);
+        for c in cuts.chunks_exact(2) {
+            let px = |x: f32| ((x - 0.5).ceil().max(0.0) as usize).min(w);
+            let (a, b) = (px(c[0]), px(c[1]));
+            row[a..b.max(a)].fill(true);
+        }
+    }
+    out
 }
 
 /// The even shape that a wobbly line was meant to be: a straight line, an oval, a box or a triangle.
@@ -541,7 +581,11 @@ impl Object {
     /// The way of a drawn line on the page, also when it has only a few points.
     pub fn line_points(&self) -> Vec<P> {
         let v = self.raw_points();
-        if matches!(&self.kind, Kind::Stroke(s) if s.knots) { crate::scene::smooth(&v) } else { v }
+        let Kind::Stroke(s) = &self.kind else { return v };
+        // A quick stroke has few points too, and it is drawn bent between them.
+        let long: f32 = v.windows(2).map(|w| len(sub(w[1], w[0]))).sum();
+        let sparse = !s.sharp && v.len() > 2 && long > 1.5 * v.len() as f32;
+        if s.knots || sparse { crate::scene::smooth(&v) } else { v }
     }
 
     /// The outlines of a poured colour on the page.

@@ -222,7 +222,8 @@ impl Store {
     /// Whether anything of the object shows at point `p` of the page. Empty corners of an image do not count.
     pub fn solid(&self, o: &crate::model::Object, p: crate::model::P) -> bool {
         use crate::model::Kind;
-        if o.fills_panel() || !matches!(o.kind, Kind::Image(_) | Kind::Character(_)) {
+        // Pictures along a line reach beyond the size of the object, and `hit` follows the line already.
+        if o.fills_panel() || o.track.is_some() || !matches!(o.kind, Kind::Image(_) | Kind::Character(_)) {
             return true;
         }
         let key = format!("{}|{:.3}", serde_json::to_string(&o.kind).unwrap_or_default(), o.size[0] / o.size[1].max(0.01));

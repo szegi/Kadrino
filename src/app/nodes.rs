@@ -93,10 +93,12 @@ impl App {
 
     /// The "Points" tool: takes the line under the pointer. False when there is none.
     pub(super) fn take_line(&mut self, m: &Map, s: Pos2) -> bool {
-        let p = m.p(s);
-        let far = |o: &Object| o.line_points().windows(2).map(|w| dist_to_segment(p, w[0], w[1])).fold(f32::MAX, f32::min) * m.zoom;
+        // In a pattern every repetition can be taken; the points show in the tile of the line.
         let page = self.page();
-        let best = page.all_objects().filter(|o| o.is_line() && o.visible && !page.fixed(o.id) && o.bounds().grow(NEAR / m.zoom).intersects(&crate::model::Rect::new(p[0], p[1], p[0], p[1]))).map(|o| (far(o), o.id)).filter(|x| x.0 < 14.0).min_by(|a, b| a.0.total_cmp(&b.0));
+        let spots = page.repeats(m.p(s));
+        let far = |o: &Object, p: P| o.line_points().windows(2).map(|w| dist_to_segment(p, w[0], w[1])).fold(f32::MAX, f32::min) * m.zoom;
+        let near = |o: &Object, p: P| o.bounds().grow(NEAR / m.zoom).intersects(&crate::model::Rect::new(p[0], p[1], p[0], p[1]));
+        let best = page.all_objects().filter(|o| o.is_line() && o.visible && !page.fixed(o.id)).flat_map(|o| spots.iter().filter(move |p| near(o, **p)).map(move |p| (far(o, *p), o.id))).filter(|x| x.0 < 14.0).min_by(|a, b| a.0.total_cmp(&b.0));
         let Some((_, id)) = best else {
             self.select_object(None);
             self.nodes = None;
@@ -180,7 +182,7 @@ impl App {
         let twin = (closed && (index == 0 || index == n - 1)).then_some(n - 1 - index);
         if wide {
             let near = len(sub(at, v[index])) - OUT / m.zoom;
-            w[index] = (near * 2.0 / s.width.max(0.05)).clamp(0.05, 12.0);
+            w[index] = (near * 2.0 / s.width.max(0.05)).clamp(0.05, 4.0);
         } else {
             v[index] = at;
         }
@@ -231,26 +233,30 @@ impl App {
                 }
             }
         }
-        let n = w.len();
-        let place = |i: usize| i as f32 / (n - 1).max(1) as f32;
+        // The ends alone cannot make a thick middle, so a short line gets points between them.
+        let (dense, _) = Object::between(&v, &w);
+        let (n, m) = (w.len(), dense.len());
+        let mut line = v.clone();
+        let place = |i: usize, n: usize| i as f32 / (n - 1).max(1) as f32;
         ui.horizontal_wrapped(|ui| {
             if ui.button(tr("Even")).on_hover_text(tr("The same thickness everywhere")).clicked() {
                 new = vec![1.0; n];
             }
             if ui.button(tr("Thick middle")).clicked() {
-                new = (0..n).map(|i| 0.25 + 1.35 * (place(i) * std::f32::consts::PI).sin()).collect();
+                new = (0..m).map(|i| 0.25 + 1.35 * (place(i, m) * std::f32::consts::PI).sin()).collect();
+                line = dense;
             }
             if ui.button(tr("Thin to thick")).clicked() {
-                new = (0..n).map(|i| 0.2 + 1.5 * place(i)).collect();
+                new = (0..n).map(|i| 0.2 + 1.5 * place(i, n)).collect();
             }
             if ui.button(tr("Thick to thin")).clicked() {
-                new = (0..n).map(|i| 1.7 - 1.5 * place(i)).collect();
+                new = (0..n).map(|i| 1.7 - 1.5 * place(i, n)).collect();
             }
         });
         if new != w
             && let Some(o) = self.page_mut().object_mut(id)
         {
-            o.set_line_nodes(&v, new);
+            o.set_line_nodes(&line, new);
         }
         if at.is_some() && ui.button(tr("Remove the point")).clicked() {
             self.delete_node();
@@ -294,6 +300,15 @@ impl Object {
         let near = |p: &P| (0..v.len()).min_by(|&i, &j| len(sub(v[i], *p)).total_cmp(&len(sub(v[j], *p)))).unwrap_or(0);
         let k = few.iter().map(|p| w(near(p))).collect();
         (few, k)
+    }
+
+    /// A straight line with three points added between its two ends; other lines stay as they are.
+    fn between(v: &[P], w: &[f32]) -> (Vec<P>, Vec<f32>) {
+        if v.len() != 2 {
+            return (v.to_vec(), w.to_vec());
+        }
+        let at = |i: usize| i as f32 / 4.0;
+        ((0..5).map(|i| crate::geom::lerp(v[0], v[1], at(i))).collect(), (0..5).map(|i| w[0] + (w[1] - w[0]) * at(i)).collect())
     }
 
     pub fn set_line_nodes(&mut self, v: &[P], w: Vec<f32>) {
@@ -350,7 +365,6 @@ mod tests {
         assert!(len(sub(a.noded().unwrap().1[i], [30.0, 80.0])) < 0.01);
         a.drag_node(&m, id, i, [30.0, 80.0 + OUT / 4.0 + 1.5], true);
         assert!((a.noded().unwrap().2[i] - 3.0).abs() < 0.01);
-        // Rubbing in the middle keeps the thick place in one of the pieces.
         let o = a.page().object(id).unwrap().clone();
         let page = a.page().clone();
         assert!(a.store.render(&page, page.trim(), 2.0, true).is_ok() && o.line_points().len() > n);
@@ -359,5 +373,46 @@ mod tests {
         assert!(a.noded().unwrap().1.iter().all(|p| p[1] < 60.0));
         a.select_object(None);
         assert!(a.noded().is_none() && !a.delete_node());
+    }
+
+    #[test]
+    fn corners_of_an_uneven_shape_are_filled() {
+        let mut p = Page::print("", 100.0, 100.0);
+        let v = [[20.0, 20.0], [80.0, 20.0], [80.0, 70.0], [20.0, 70.0], [20.0, 20.0]];
+        let mut o = Object::drawn("", StrokeObj { width: 4.0, sharp: true, ..StrokeObj::default() }, &v, &[]);
+        o.set_line_nodes(&v, vec![0.5, 1.5, 1.0, 2.0, 0.5]);
+        p.insert(None, L_INK, o);
+        let pm = Store::default().render(&p, p.trim(), 5.0, true).unwrap();
+        let dark = |x: f32, y: f32| pm.pixel((x * 5.0) as u32, (y * 5.0) as u32).unwrap().red() < 60;
+        // The corners, and the sides right beside them, where the line used to be cut off.
+        for q in v {
+            assert!(dark(q[0], q[1]));
+        }
+        assert!(dark(78.0, 20.0) && dark(80.0, 22.0) && dark(22.0, 70.0) && dark(20.0, 68.0));
+        assert!(!dark(50.0, 45.0) && !dark(75.0, 25.0));
+    }
+
+    #[test]
+    fn a_straight_line_can_have_a_thick_middle() {
+        let (v, w) = Object::between(&[[0.0, 0.0], [40.0, 0.0]], &[1.0, 2.0]);
+        assert_eq!((v.len(), v[2], w[2]), (5, [20.0, 0.0], 1.5));
+    }
+
+    #[test]
+    fn rubbing_a_quick_stroke_keeps_its_curve() {
+        let mut a = App::new(&Context::default(), None);
+        a.project.pages = vec![Page::print("", 100.0, 100.0)];
+        a.page = 0;
+        let o = Object::drawn("", StrokeObj { width: 1.0, ..StrokeObj::default() }, &[[10.0, 50.0], [50.0, 10.0], [90.0, 50.0]], &[]);
+        let was = crate::scene::smooth(&crate::scene::smooth(&o.raw_points()));
+        a.page_mut().insert(None, L_INK, o);
+        a.brush.layer = L_INK.into();
+        (a.brush.rub, a.brush.width) = (crate::app::Rub::Part, 3.0);
+        let m = Map { rect: egui::Rect::from_min_size(Pos2::ZERO, vec2(400.0, 400.0)), center: [50.0, 50.0], zoom: 4.0 };
+        a.erase(&m, was[was.len() / 2]);
+        assert_eq!(a.page().objects.len(), 2);
+        for p in a.page().objects.iter().flat_map(|o| o.line_points()) {
+            assert!(was.windows(2).any(|s| dist_to_segment(p, s[0], s[1]) < 1.0), "{p:?}");
+        }
     }
 }

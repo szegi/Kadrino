@@ -61,7 +61,9 @@ impl App {
                 }
             });
         }
-        small(ui, "Keys: [ and ] thickness, E eraser, Alt + click takes a colour, Esc ends drawing.");
+        if tool != Tool::Points {
+            small(ui, "Keys: [ and ] thickness, E eraser, Alt + click takes a colour, Esc ends drawing.");
+        }
         if matches!(tool, Tool::Pen | Tool::Form) {
             section(ui, "Brushes");
             self.brush_cards(ui);
@@ -80,6 +82,11 @@ impl App {
                 small(ui, "The sketch is not exported.");
             }
             section(ui, "Symmetry");
+            // The axis stays from another page, or from a page to a small tile.
+            let t = self.page().trim();
+            if self.drag.is_none() && !(t.x0..=t.x1).contains(&self.brush.axis[0]) | !(t.y0..=t.y1).contains(&self.brush.axis[1]) {
+                self.brush.axis = self.axis_home();
+            }
             let was = self.brush.mirror;
             pick(ui, "mirror", tr("Repeat"), &Mirror::ALL, &mut self.brush.mirror);
             if was == Mirror::None && self.brush.mirror != was {
@@ -97,7 +104,7 @@ impl App {
                 } else {
                     small(ui, "Drag the round handle on the page to move the middle.");
                 }
-                if ui.button(tr("To the middle of the panel")).clicked() {
+                if ui.button(tr(if self.pattern.is_some() { "To the middle of the tile" } else { "To the middle of the panel" })).clicked() {
                     self.brush.axis = self.axis_home();
                 }
             }
@@ -113,6 +120,17 @@ impl App {
             self.vanish = v.map(|v| v / 100.0);
             small(ui, "The grid helps you draw backgrounds. It is never printed or exported.");
         }
+    }
+
+    /// Symmetry from the command search: the axis starts in the middle.
+    pub(super) fn turn_on(&mut self, m: Mirror) {
+        self.open_tab(Tab::Draw);
+        if matches!(self.brush.tool, Tool::Bucket | Tool::Points) {
+            self.brush.tool = Tool::Pen;
+        }
+        self.brush.mirror = m;
+        (self.brush.axis, self.brush.turn) = (self.axis_home(), 0.0);
+        self.say("Symmetry is on. Drag the round handle on the page to move the middle.");
     }
 
     fn brush_cards(&mut self, ui: &mut Ui) {
@@ -131,7 +149,7 @@ impl App {
     }
 
     /// The middle of the selected panel, of the only one, or of the page.
-    fn axis_home(&self) -> P {
+    pub(super) fn axis_home(&self) -> P {
         let page = self.page();
         let one = self.panels.first().copied().or(self.object.and_then(|o| page.owner(o))).or((page.panels.len() == 1).then(|| page.panels[0].id));
         one.and_then(|id| page.panel(id)).map_or(page.trim(), |k| k.bbox()).center()
@@ -296,14 +314,8 @@ impl App {
         };
         for v in self.images(&[at]) {
             let page = self.page_mut();
-            if page.wrap.is_none() {
-                rub_page(page, &layer, rub, v[0], r);
-                continue;
-            }
-            // In a pattern a line can lie over any edge of the tile.
-            let at = page.wrapped(v[0]);
-            for i in 0..9 {
-                rub_page(page, &layer, rub, geom::add(at, [(i % 3 - 1) as f32 * page.w, (i / 3 - 1) as f32 * page.h]), r);
+            for at in page.repeats(v[0]) {
+                rub_page(page, &layer, rub, at, r);
             }
         }
     }
@@ -320,14 +332,10 @@ impl App {
         // Colour poured before under the pointer.
         let old = {
             let page = self.page();
-            let mine = |o: &&Object| o.visible && !page.fixed(o.id) && matches!(&o.kind, Kind::Stroke(s) if !s.area.is_empty()) && o.hit(at);
+            let spots = page.repeats(at);
+            let mine = |o: &&Object| o.visible && !page.fixed(o.id) && matches!(&o.kind, Kind::Stroke(s) if !s.area.is_empty()) && spots.iter().any(|p| o.hit(*p));
             match panel.and_then(|id| page.panel(id)) {
                 Some(k) => k.objects().filter(mine).last().map(|o| o.id),
-                None if page.wrap.is_some() => page
-                    .objects
-                    .iter()
-                    .rfind(|o| (0..9).any(|i| matches!(&o.kind, Kind::Stroke(s) if !s.area.is_empty()) && o.visible && !o.locked && o.hit(geom::add(at, [(i % 3 - 1) as f32 * page.w, (i / 3 - 1) as f32 * page.h]))))
-                    .map(|o| o.id),
                 None => page.objects.iter().rfind(mine).map(|o| o.id),
             }
         };
@@ -372,6 +380,8 @@ impl App {
         page.objects.retain(|o| stays(o, &o.loose));
         let k = panel.and_then(|id| page.panel(id)).cloned();
         let whole = if page.wrap.is_some() { Rect::new(at[0] - page.w * 1.5, at[1] - page.h * 1.5, at[0] + page.w * 1.5, at[1] + page.h * 1.5) } else { page.trim() };
+        // A long strip as a whole would have too few pixels for thin lines, so only a part of it is looked at.
+        let whole = if whole.h() > 400.0 && page.wrap.is_none() { Rect::new(whole.x0, (at[1] - 200.0).max(whole.y0), whole.x1, (at[1] + 200.0).min(whole.y1)) } else { whole };
         let r = k.as_ref().map_or(whole, |k| k.bbox());
         if at[0] <= r.x0 || at[0] >= r.x1 || at[1] <= r.y0 || at[1] >= r.y1 {
             return None;
@@ -380,17 +390,15 @@ impl App {
         let pm = self.store.render(&page, r, scale, false).ok()?;
         let (w, h) = (pm.width() as usize, pm.height() as usize);
         let px: Vec<[u8; 4]> = pm.pixels().iter().map(|p| [p.red(), p.green(), p.blue(), p.alpha()]).collect();
-        let place = |x: usize, y: usize| [r.x0 + (x as f32 + 0.5) / scale, r.y0 + (y as f32 + 0.5) / scale];
+        let inside = |v: &[P]| draw::filled(&v.iter().map(|p| [(p[0] - r.x0) * scale, (p[1] - r.y0) * scale]).collect::<Vec<P>>(), w, h);
         // Without a panel the frames stop the colour, not their insides.
         let shut: Vec<Vec<P>> = if k.is_none() { page.panels.iter().map(|k| k.outline()).collect() } else { vec![] };
         let ring = k.as_ref().map(|k| k.outline());
         let boxed = k.as_ref().is_some_and(|k| k.is_box());
-        let open: Vec<bool> = (0..w * h)
-            .map(|i| {
-                let p = place(i % w, i / w);
-                (boxed || ring.as_ref().is_none_or(|v| geom::contains(v, p))) && !shut.iter().any(|v| geom::contains(v, p))
-            })
-            .collect();
+        let mut open = ring.as_ref().filter(|_| !boxed).map_or_else(|| vec![true; w * h], |v| inside(v));
+        for v in &shut {
+            open.iter_mut().zip(inside(v)).for_each(|(o, shut)| *o &= !shut);
+        }
         let seed = ((at[1] - r.y0) * scale) as usize * w + ((at[0] - r.x0) * scale) as usize;
         if seed >= px.len() || !open[seed] {
             return None;
@@ -406,7 +414,8 @@ fn rub_page(page: &mut Page, layer: &str, how: Rub, at: P, r: f32) {
     // Only drawings near the pointer, so long lists stay quick.
     let near = |o: &Object| matches!(o.kind, Kind::Stroke(_)) && o.visible && !o.locked && o.bounds().grow(r).intersects(&Rect::new(at[0] - r, at[1] - r, at[0] + r, at[1] + r));
     let crossing = how == Rub::Crossing;
-    let lines = |v: &[Object]| -> Vec<(u64, Vec<P>)> { v.iter().filter(|o| crossing && o.visible).map(|o| (o.id, o.line_points())).filter(|l| l.1.len() > 1).collect() };
+    // Lines that can cross the ones to be rubbed out; without any of those there is nothing to look for.
+    let lines = |v: &[Object], hit: &[Rect]| -> Vec<(u64, Vec<P>)> { v.iter().filter(|o| crossing && o.visible && hit.iter().any(|h| h.intersects(&o.bounds()))).map(|o| (o.id, o.line_points())).filter(|l| l.1.len() > 1).collect() };
     let work = |list: &mut Vec<Object>, others: &[(u64, Vec<P>)], mine: &dyn Fn(&Object) -> bool| {
         let mut i = 0;
         while i < list.len() {
@@ -425,10 +434,15 @@ fn rub_page(page: &mut Page, layer: &str, how: Rub, at: P, r: f32) {
             }
         }
     };
-    let others = lines(&page.objects);
+    let hit: Vec<Rect> = page.objects.iter().filter(|o| o.loose == layer && near(o)).map(|o| o.bounds()).collect();
+    let others = lines(&page.objects, &hit);
     work(&mut page.objects, &others, &|o| o.loose == layer);
     for k in &mut page.panels {
-        let others: Vec<(u64, Vec<P>)> = k.layers.iter().filter(|l| l.visible && l.name != L_SKETCH || l.name == layer).flat_map(|l| lines(&l.objects)).collect();
+        let hit: Vec<Rect> = k.layers.iter().filter(|l| l.name == layer).flat_map(|l| &l.objects).filter(|o| near(o)).map(|o| o.bounds()).collect();
+        if hit.is_empty() {
+            continue;
+        }
+        let others: Vec<(u64, Vec<P>)> = k.layers.iter().filter(|l| l.visible && l.name != L_SKETCH || l.name == layer).flat_map(|l| lines(&l.objects, &hit)).collect();
         for l in k.layers.iter_mut().filter(|l| l.name == layer && !l.locked && l.visible) {
             work(&mut l.objects, &others, &|_| true);
         }
@@ -485,8 +499,7 @@ fn rubbed(o: &Object, how: Rub, others: &[(u64, Vec<P>)], at: P, r: f32) -> Opti
                     if x.knots || !wide.is_empty() {
                         // The pieces have many points again and keep the thickness of their places.
                         x.knots = false;
-                        let near = |p: &P| (0..v.len()).min_by(|&i, &j| len(sub(v[i], *p)).total_cmp(&len(sub(v[j], *p)))).unwrap_or(0);
-                        x.wide = if wide.is_empty() { vec![] } else { pts.iter().map(|p| wide[near(p)]).collect() };
+                        x.wide = if wide.is_empty() { vec![] } else { pts.iter().map(|p| draw::wide_at(&v, &wide, *p)).collect() };
                     }
                     x.cut = [cut[0] || s.cut[0] && i == 0, cut[1] || s.cut[1] && i == last];
                 }
@@ -573,6 +586,19 @@ mod tests {
         let was = colour(&a);
         rub_page(a.page_mut(), L_COLOR, Rub::Part, [80.0, 60.0], 5.0);
         assert!((was - colour(&a) - 77.3).abs() < 2.0, "{was} {}", colour(&a));
+    }
+
+    #[test]
+    fn rubbing_keeps_the_growing_thickness_of_a_straight_line() {
+        let mut o = Object::drawn("", StrokeObj { width: 2.0, sharp: true, ..StrokeObj::default() }, &[[10.0, 10.0], [90.0, 10.0]], &[]);
+        if let Kind::Stroke(s) = &mut o.kind {
+            s.wide = vec![0.2, 1.8];
+        }
+        let v = rubbed(&o, Rub::Part, &[], [50.0, 10.0], 1.0).unwrap();
+        let ends: Vec<[f32; 2]> = v.iter().map(|o| if let Kind::Stroke(s) = &o.kind { [s.wide[0], s.wide[s.wide.len() - 1]] } else { [0.0; 2] }).collect();
+        assert_eq!(ends.len(), 2);
+        assert!((ends[0][0] - 0.2).abs() < 0.01 && (ends[0][1] - 0.96).abs() < 0.03, "{ends:?}");
+        assert!((ends[1][0] - 1.04).abs() < 0.03 && (ends[1][1] - 1.8).abs() < 0.01, "{ends:?}");
     }
 
     #[test]

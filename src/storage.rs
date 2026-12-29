@@ -12,9 +12,9 @@ use zip::write::SimpleFileOptions;
 
 const MAX_ENTRY: u64 = 512 * 1024 * 1024;
 
-pub fn used_fonts(pages: &[Page]) -> BTreeSet<String> {
+pub fn used_fonts<'a>(pages: impl Iterator<Item = &'a Page>) -> BTreeSet<String> {
     let mut f = BTreeSet::new();
-    for o in pages.iter().flat_map(|p| p.objects.iter().chain(p.panels.iter().flat_map(|k| k.objects()))) {
+    for o in pages.flat_map(|p| p.objects.iter().chain(p.panels.iter().flat_map(|k| k.objects()))) {
         match &o.kind {
             Kind::Bubble(b) => f.extend(b.text.fonts()),
             Kind::Text(t) => f.extend(t.text.fonts()),
@@ -22,6 +22,33 @@ pub fn used_fonts(pages: &[Page]) -> BTreeSet<String> {
         };
     }
     f
+}
+
+/// A damaged file can hold numbers that no drawing survives, such as 1e39, which means infinity here.
+/// They become zero, and `Project::mend` deals with the rest.
+fn tame(json: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    fn walk(v: &mut serde_json::Value) {
+        match v {
+            serde_json::Value::Number(n) if n.is_f64() && n.as_f64().is_none_or(|x| x.abs() > 1e6) => *v = 0.0.into(),
+            serde_json::Value::Array(a) => a.iter_mut().for_each(walk),
+            serde_json::Value::Object(o) => o.values_mut().for_each(walk),
+            _ => {}
+        }
+    }
+    // Ordinary projects have no such numbers and are not read twice.
+    let digit = |b: u8| b.is_ascii_digit();
+    let big = json.windows(3).any(|w| digit(w[0]) && matches!(w[1], b'e' | b'E') && (w[2] == b'+' || digit(w[2])));
+    let long = json.split(|b| !digit(*b)).any(|n| n.len() > 18);
+    if !big && !long {
+        return json.into();
+    }
+    match serde_json::from_slice::<serde_json::Value>(json) {
+        Ok(mut v) => {
+            walk(&mut v);
+            serde_json::to_vec(&v).map_or(json.into(), Into::into)
+        }
+        Err(_) => json.into(),
+    }
 }
 
 /// Writes next to the file and swaps it only at the end, so that a crash during
@@ -42,7 +69,7 @@ pub fn save(path: &Path, project: &Project, store: &Store) -> Result<()> {
             z.write_all(&a.data)?;
         }
         let mut fonts: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for name in used_fonts(&project.pages) {
+        for name in used_fonts(project.every_page()) {
             if text::BUNDLED.iter().any(|b| b.0 == name) {
                 continue;
             }
@@ -91,7 +118,7 @@ pub fn load(path: &Path, store: &Store) -> Result<Project> {
         f.take(MAX_ENTRY).read_to_end(&mut v)?;
         Ok(v)
     };
-    let mut project: Project = serde_json::from_slice(&read("project.json")?).context(tr("Damaged project description"))?;
+    let mut project: Project = serde_json::from_slice(&tame(&read("project.json")?)).context(tr("Damaged project description"))?;
     if project.version > crate::model::VERSION {
         bail!(tr("The project was saved in a newer version of the program"));
     }
@@ -378,5 +405,48 @@ mod tests {
         assert_eq!(moved(old.clone(), new.clone()), new);
         assert!(old.exists() && new.join("a").exists());
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_project_with_endless_numbers_can_be_drawn() {
+        let mut p = Project::new("p");
+        let mut page = Page::print("", 100.0, 100.0);
+        page.insert(None, L_INK, Object::drawn("", StrokeObj { width: 1.0, ..StrokeObj::default() }, &[[10.0, 10.0], [50.0, 30.0], [90.0, 10.0]], &[]));
+        let mut t = Object::new("", [50.0, 50.0], [40.0, 8.0], Kind::Text(TextObj::plain("wave")));
+        t.lay_along(&[[10.0, 50.0], [90.0, 60.0]]);
+        page.insert(None, L_TEXT, t);
+        page.insert(None, L_TEXT, Object::new("", [50.0, 80.0], [30.0, 15.0], Kind::Bubble(BubbleObj::new(BubbleShape::Oval, "A"))));
+        p.pages = vec![page];
+        let plain = serde_json::to_vec(&p).unwrap();
+        assert!(matches!(tame(&plain), std::borrow::Cow::Borrowed(_)));
+        // Every number with a fraction in turn becomes endless.
+        fn spoil(v: &mut serde_json::Value, left: &mut usize) {
+            match v {
+                serde_json::Value::Number(n) if n.is_f64() => {
+                    if *left == 0 {
+                        *v = 1e39.into();
+                    }
+                    *left = left.wrapping_sub(1);
+                }
+                serde_json::Value::Array(a) => a.iter_mut().for_each(|v| spoil(v, left)),
+                serde_json::Value::Object(o) => o.values_mut().for_each(|v| spoil(v, left)),
+                _ => {}
+            }
+        }
+        let store = Store::default();
+        for i in 0..10_000 {
+            let (mut v, mut left) = (serde_json::from_slice::<serde_json::Value>(&plain).unwrap(), i);
+            spoil(&mut v, &mut left);
+            if left <= i {
+                assert!(i > 40, "{i}");
+                return;
+            }
+            let mut p: Project = serde_json::from_slice(&tame(&serde_json::to_vec(&v).unwrap())).unwrap();
+            p.mend();
+            let page = p.pages[0].clone();
+            // A page without a size is refused with an error; it must only not stop the program.
+            let _ = store.render(&page, page.trim(), 0.5, true);
+        }
+        panic!("no end");
     }
 }

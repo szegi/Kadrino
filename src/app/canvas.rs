@@ -44,11 +44,12 @@ pub enum Drag {
     Focus { id: u64, start: P, from: P, size: P, half: P },
     /// Moving the grid of tiles.
     Tiles { id: u64, start: P, from: P },
-    /// `still` is when the pointer last moved; `even` is the shape made after holding it.
+    /// Moving a point of a drawn line, and changing the thickness in it.
     Node { id: u64, index: usize },
     Wide { id: u64, index: usize },
     /// Turning a three-dimensional figure: the start and its look then.
     Spin { id: u64, start: P, orig: Box<Object> },
+    /// `still` is when the pointer last moved; `even` is the shape made after holding it.
     Draw { pts: Vec<P>, still: std::time::Instant, even: Option<bool> },
     Form { from: P, pts: Vec<P>, sharp: bool },
     Erase { last: P },
@@ -612,8 +613,8 @@ impl App {
         let ok = |o: &&Object| o.visible && (!o.locked || (shut && !o.fills_panel())) && touch(o, p);
         if page.wrap.is_some() {
             // In a pattern every repetition can be grabbed.
-            let q = page.wrapped(p);
-            return page.objects.iter().rev().find(|o| (o.hit(p) && ok(o)) || (0..9).any(|i| o.visible && (!o.locked || shut) && touch(o, add(q, [(i % 3 - 1) as f32 * page.w, (i / 3 - 1) as f32 * page.h])))).map(|o| o.id);
+            let spots = page.repeats(p);
+            return page.objects.iter().rev().find(|o| o.visible && (!o.locked || shut) && spots.iter().any(|q| touch(o, *q))).map(|o| o.id);
         }
         if let Some(o) = page.objects.iter().rev().find(ok) {
             return Some(o.id);

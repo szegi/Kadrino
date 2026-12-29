@@ -69,6 +69,8 @@ const COMMANDS: &[(&str, &str, &str, Act)] = &[
         a.cat = super::side::SOLIDS;
     }),
     ("New pattern without seams", "tile repeat wrap texture seamless", "", |a, _| a.new_pattern()),
+    ("Symmetry", "mirror reflection axis left right", "", |a, _| a.turn_on(crate::draw::Mirror::Sides)),
+    ("Snowflake symmetry", "mirror around star axis mandala", "", |a, _| a.turn_on(crate::draw::Mirror::Snow)),
     ("Eraser", "rub out remove line", "E", |a, _| {
         a.open_tab(Tab::Draw);
         a.brush.tool = Tool::Eraser;

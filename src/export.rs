@@ -445,7 +445,7 @@ pub fn license_report(project: &Project, store: &Store) -> String {
     if used.is_empty() {
         s += crate::i18n::tr("No embedded images.\n");
     }
-    let fonts = crate::storage::used_fonts(&project.pages);
+    let fonts = crate::storage::used_fonts(project.every_page());
     if fonts.is_empty() {
         return s;
     }

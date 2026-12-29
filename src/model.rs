@@ -213,6 +213,15 @@ impl Page {
     pub fn wrapped(&self, p: P) -> P {
         if self.wrap.is_some() { [p[0].rem_euclid(self.w), p[1].rem_euclid(self.h)] } else { p }
     }
+    /// Places where something lies that shows at `p`: only `p` on a page, and nine in a pattern,
+    /// where a drawing can stick out over any edge of the tile.
+    pub fn repeats(&self, p: P) -> Vec<P> {
+        if self.wrap.is_none() {
+            return vec![p];
+        }
+        let q = self.wrapped(p);
+        (0..9).map(|i| [q[0] + (i % 3 - 1) as f32 * self.w, q[1] + (i / 3 - 1) as f32 * self.h]).collect()
+    }
     pub fn bleed_rect(&self) -> Rect {
         self.trim().grow(self.bleed)
     }
@@ -698,7 +707,7 @@ impl Object {
         }
         let (x, y) = (l[0] / self.size[0] * 2.0, l[1] / self.size[1] * 2.0);
         if matches!(&self.kind, Kind::Stroke(s) if !s.area.is_empty()) {
-            return crate::draw::within(&self.poured(), p);
+            return x.abs() <= 1.02 && y.abs() <= 1.02 && crate::draw::within(&self.poured(), p);
         }
         // The corners of a round balloon are empty and do not hide what is below.
         let round = matches!(&self.kind, Kind::Bubble(b) if matches!(b.shape, BubbleShape::Oval | BubbleShape::Whisper | BubbleShape::Cloud));
@@ -1877,7 +1886,16 @@ impl Project {
         all.into_iter().take(most).map(|x| x.0).collect()
     }
     /// Repairs a file damaged or edited by hand: impossible sizes and repeated numbers.
+    /// The pages of the comic and then the patterns, which are pages too.
+    pub fn every_page(&self) -> impl Iterator<Item = &Page> {
+        self.pages.iter().chain(self.patterns.iter().map(|p| &p.page))
+    }
+    pub fn every_page_mut(&mut self) -> impl Iterator<Item = &mut Page> {
+        self.pages.iter_mut().chain(self.patterns.iter_mut().map(|p| &mut p.page))
+    }
     pub fn mend(&mut self) {
+        // A page of the comic does not repeat like a tile.
+        self.pages.iter_mut().for_each(|p| p.wrap = None);
         // A pattern has no panels; what lies in one comes out, so that it shows.
         for p in self.patterns.iter_mut().map(|p| &mut p.page) {
             for l in std::mem::take(&mut p.panels).into_iter().flat_map(|k| k.layers) {
@@ -1937,6 +1955,18 @@ impl Project {
                 if let Kind::Image(i) = &mut o.kind {
                     within(&mut i.turn, -360.0, 360.0, 0.0);
                 }
+                if let Some(t) = &mut o.track {
+                    t.pts.retain(|p| p.iter().all(|v| good(*v)));
+                    within(&mut t.item, 0.3, 1000.0, 10.0);
+                    within(&mut t.gap, -1000.0, 1000.0, 1.5);
+                    within(&mut t.away, -1000.0, 1000.0, 0.0);
+                    t.home.iter_mut().for_each(|v| within(v, 0.1, 1e4, 10.0));
+                }
+                if let Kind::Stroke(s) = &mut o.kind {
+                    s.pts.retain(|p| p.iter().all(|v| good(*v)));
+                    s.area.iter_mut().for_each(|v| v.retain(|p| p.iter().all(|v| good(*v))));
+                    within(&mut s.width, 0.0, 200.0, 1.6);
+                }
                 if let Kind::Solid(s) = &mut o.kind {
                     s.dims.iter_mut().for_each(|v| within(v, 0.05, 20.0, 1.0));
                     s.turn.iter_mut().for_each(|v| within(v, -360.0, 360.0, 0.0));
@@ -1960,13 +1990,11 @@ impl Project {
         }
     }
     pub fn max_id(&self) -> u64 {
-        let all = self.pages.iter().chain(self.patterns.iter().map(|p| &p.page)).flat_map(|p| [p.id].into_iter().chain(p.panels.iter().map(|k| k.id)).chain(p.all_objects().map(|o| o.id)));
+        let all = self.every_page().flat_map(|p| [p.id].into_iter().chain(p.panels.iter().map(|k| k.id)).chain(p.all_objects().map(|o| o.id)));
         all.filter(|id| *id < BIG_ID).max().unwrap_or(0)
     }
     pub fn used_assets(&self) -> std::collections::BTreeSet<String> {
-        self.pages
-            .iter()
-            .chain(self.patterns.iter().map(|p| &p.page))
+        self.every_page()
             .flat_map(|p| p.objects.iter().chain(p.panels.iter().flat_map(|k| k.objects())).chain(p.spare.iter().flatten().flat_map(|l| &l.objects)))
             .flat_map(|o| match &o.kind {
                 Kind::Image(i) => [Some(i.asset.clone()), i.origin.clone()],

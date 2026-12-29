@@ -119,6 +119,7 @@ impl App {
 
     /// Moves a page to the slot `gap` (0 means the beginning).
     pub fn move_page(&mut self, from: usize, gap: usize) {
+        self.leave_pattern();
         let here = self.page().id;
         move_item(&mut self.project.pages, from, gap);
         self.page = self.project.pages.iter().position(|p| p.id == here).unwrap_or(0);

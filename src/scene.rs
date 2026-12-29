@@ -969,6 +969,9 @@ impl Svg<'_> {
         let (sm, ks) = if s.sharp {
             let v = crate::draw::even(&sm, (total / 40.0).max(0.3));
             let k = crate::draw::carry(&sm, &ks, &v);
+            if !thin {
+                return self.edges(&pts, &s.widths(pts.len()), s.width, &col);
+            }
             (v, k)
         } else {
             (sm, ks)
@@ -998,6 +1001,27 @@ impl Svg<'_> {
         }
         for (p, k) in dots {
             let _ = write!(self.out, r##"<circle cx="{:.3}" cy="{:.3}" r="{:.3}" fill="{col}"/>"##, p[0], p[1], s.width / 2.0 * k);
+        }
+    }
+
+    /// A shape with corners and an uneven line: every side is a piece of its own, and a dot in
+    /// each corner joins them round, as in an even line.
+    fn edges(&mut self, pts: &[P], ks: &[f32], width: f32, col: &str) {
+        let half = |i: usize| width / 2.0 * ks.get(i).copied().unwrap_or(1.0);
+        let mut d = String::new();
+        for i in 0..pts.len() - 1 {
+            let (a, b) = (pts[i], pts[i + 1]);
+            if geom::len(sub(b, a)) < 1e-4 {
+                continue;
+            }
+            let w = norm(sub(b, a));
+            let n = [-w[1], w[0]];
+            d += &path_d(&[add(a, mul(n, half(i))), add(b, mul(n, half(i + 1))), sub(b, mul(n, half(i + 1))), sub(a, mul(n, half(i)))]);
+        }
+        // All sides go around the same way, so where they overlap nothing is cut out.
+        let _ = write!(self.out, r##"<path d="{d}" fill="{col}"/>"##);
+        for (i, p) in pts.iter().enumerate() {
+            let _ = write!(self.out, r##"<circle cx="{:.3}" cy="{:.3}" r="{:.3}" fill="{col}"/>"##, p[0], p[1], half(i));
         }
     }
 

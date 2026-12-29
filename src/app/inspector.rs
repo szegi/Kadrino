@@ -1487,7 +1487,6 @@ enum LineAct {
     Leave,
 }
 
-/// Settings of a line along which the letters or pictures run.
 /// Settings of a three-dimensional figure.
 fn solid_props(ui: &mut Ui, s: &mut crate::solid::Solid) {
     use crate::solid::{Build, Figure, POSES};
@@ -1527,6 +1526,7 @@ fn solid_props(ui: &mut Ui, s: &mut crate::solid::Solid) {
     slider(ui, "outline", &mut s.line, 0.0..=3.0, " mm");
 }
 
+/// Settings of a line along which the letters or pictures run.
 fn track_part(ui: &mut Ui, track: &mut Option<crate::track::Track>, text: bool, act: &mut Option<LineAct>) {
     let on = track.is_some();
     let name = if text { "Text along a line" } else { "Pictures along a line" };

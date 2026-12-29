@@ -357,7 +357,7 @@ pub fn knife_keeping(page: &mut Page, a: P, b: P, size: &dyn Fn(&str) -> Option<
 }
 
 fn split_by_knife(o: &crate::model::Object) -> bool {
-    o.pop == crate::model::Pop::None && matches!(o.kind, Kind::Image(_) | Kind::Character(_) | Kind::Stroke(_))
+    o.pop == crate::model::Pop::None && matches!(o.kind, Kind::Image(_) | Kind::Character(_) | Kind::Stroke(_) | Kind::Solid(_))
 }
 
 /// What part of the object lies inside the outline.

@@ -175,7 +175,6 @@ fn monkey_fits() {
     assert!(bad.is_empty(), "too wide:\n{}", bad.join("\n"));
 }
 
-/// Laws that no click may break.
 /// Chance alone seldom gets to the tools for drawing, patterns, points of a line and figures.
 fn try_drawing(a: &mut App, r: &mut Rng) {
     if a.export.open || a.start || a.drag.is_some() {
@@ -215,6 +214,7 @@ fn try_drawing(a: &mut App, r: &mut Rng) {
     }
 }
 
+/// Laws that no click may break.
 fn check(a: &App) {
     assert!(!a.project.pages.is_empty(), "project without pages");
     assert!(a.page < a.project.pages.len(), "page number {} of {}", a.page, a.project.pages.len());
