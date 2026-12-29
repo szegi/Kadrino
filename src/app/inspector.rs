@@ -70,6 +70,7 @@ impl App {
             Kind::Character(_) => tr("Character"),
             Kind::Bubble(_) => tr("Balloon"),
             Kind::Text(_) => tr("Text"),
+            Kind::Stroke(s) if !s.area.is_empty() => tr("Poured colour"),
             Kind::Stroke(_) => tr("Stroke"),
             Kind::Tone(t) if matches!(t.kind, ToneKind::Focus | ToneKind::Speed) => tr("Effect"),
             Kind::Tone(_) => tr("Screentone"),
@@ -514,10 +515,16 @@ impl App {
                 self.save_person(ui, &spec, true);
                 o.dress(spec);
             }
+            Kind::Stroke(s) if !s.area.is_empty() => {
+                color(ui, "Colour", &mut s.color);
+            }
             Kind::Stroke(s) => {
+                pick(ui, "nib", tr("Brush"), &Nib::ALL, &mut s.nib);
                 slider(ui, "Thickness", &mut s.width, 0.1..=12.0, " mm");
                 color(ui, "Colour", &mut s.color);
-                super::widgets::tick(ui, &mut s.taper, tr("Tapered ends"));
+                if s.nib == Nib::Pen {
+                    super::widgets::tick(ui, &mut s.taper, tr("Tapered ends"));
+                }
             }
             Kind::Tone(t) => {
                 pick(ui, "kind", tr("Kind"), &ToneKind::ALL, &mut t.kind);

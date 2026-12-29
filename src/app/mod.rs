@@ -2,6 +2,7 @@
 mod multi;
 mod canvas;
 mod dialogs;
+mod drawing;
 mod inspector;
 #[cfg(test)]
 mod monkey;
@@ -17,6 +18,7 @@ mod texts;
 pub mod theme;
 mod widgets;
 
+use crate::draw::{Form, Mirror};
 use crate::assets::{self, CharSpec};
 use crate::bubble;
 use crate::fit;
@@ -151,8 +153,36 @@ pub struct Brush {
     pub width: f32,
     pub color: Rgb,
     pub taper: bool,
-    pub eraser: bool,
+    pub nib: Nib,
+    pub tool: Tool,
     pub layer: String,
+    pub form: Form,
+    pub rub: Rub,
+    /// The widest break in a line that keeps poured colour in, in mm.
+    pub gap: f32,
+    pub mirror: Mirror,
+    /// The middle of the symmetry on the page and the number of repetitions around it.
+    pub axis: P,
+    pub times: usize,
+    /// Lines keep to the perspective grid.
+    pub deep: bool,
+}
+
+/// Tools of the Draw tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    Pen,
+    Form,
+    Bucket,
+    Eraser,
+}
+
+/// How much the rubber takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rub {
+    Part,
+    Crossing,
+    Whole,
 }
 
 pub struct View {
@@ -569,7 +599,7 @@ impl App {
             guides: true,
             perspective: false,
             vanish: [0.5, 0.35],
-            brush: Brush { width: 1.6, color: BLACK, taper: true, eraser: false, layer: L_INK.into() },
+            brush: Brush { width: 1.6, color: BLACK, taper: true, nib: Nib::Pen, tool: Tool::Pen, layer: L_INK.into(), form: Form::Line, rub: Rub::Part, gap: 2.0, mirror: Mirror::None, axis: [0.0; 2], times: 6, deep: true },
             worker: Worker::new(store.clone(), wake(ctx.clone())),
             tex: None,
             drawn: None,
@@ -2378,7 +2408,7 @@ impl App {
                 *w = (*w * 1.25).min(12.0);
             }
             if hit(Key::E) {
-                self.brush.eraser = !self.brush.eraser;
+                self.brush.tool = if self.brush.tool == Tool::Eraser { Tool::Pen } else { Tool::Eraser };
             }
             if hit(Key::V) {
                 self.tab = self.back_tab;

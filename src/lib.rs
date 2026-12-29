@@ -7,6 +7,7 @@ pub mod bubble;
 pub mod clip;
 pub mod cmyk;
 pub mod contour;
+pub mod draw;
 pub mod drawings;
 pub mod convert;
 pub mod curve;

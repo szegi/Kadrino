@@ -669,6 +669,9 @@ impl Object {
             return (0..=n).map(|i| way.point(way.total() * i as f32 / n as f32)).any(|q| (q[0] - l[0]).hypot(q[1] - l[1]) < r);
         }
         let (x, y) = (l[0] / self.size[0] * 2.0, l[1] / self.size[1] * 2.0);
+        if matches!(&self.kind, Kind::Stroke(s) if !s.area.is_empty()) {
+            return crate::draw::within(&self.poured(), p);
+        }
         // The corners of a round balloon are empty and do not hide what is below.
         let round = matches!(&self.kind, Kind::Bubble(b) if matches!(b.shape, BubbleShape::Oval | BubbleShape::Whisper | BubbleShape::Cloud));
         x.abs() <= 1.0 && y.abs() <= 1.0 && (!round || x.hypot(y) <= 1.08)
@@ -1511,6 +1514,7 @@ impl TextObj {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct StrokeObj {
     /// Points in fractions of the object's size, from -0.5 to 0.5.
     pub pts: Vec<P>,
@@ -1518,7 +1522,65 @@ pub struct StrokeObj {
     pub color: Rgb,
     /// Thin ends as with a brush.
     pub taper: bool,
+    #[serde(skip_serializing_if = "Nib::is_pen")]
+    pub nib: Nib,
+    /// Straight between the points, for shapes with corners.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub sharp: bool,
+    /// Ends cut by the rubber do not get thin.
+    #[serde(skip_serializing_if = "uncut")]
+    pub cut: [bool; 2],
+    /// Outlines and holes of a poured colour, in fractions of the size. Then there is no line.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub area: Vec<Vec<P>>,
 }
+
+impl Default for StrokeObj {
+    fn default() -> Self {
+        StrokeObj { pts: vec![], width: 1.6, color: BLACK, taper: false, nib: Nib::Pen, sharp: false, cut: [false; 2], area: vec![] }
+    }
+}
+
+fn uncut(v: &[bool; 2]) -> bool {
+    *v == [false; 2]
+}
+
+/// What a line was drawn with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Nib {
+    #[default]
+    Pen,
+    Pencil,
+    Marker,
+    Chalk,
+    /// A flat nib: thick and thin depending on the direction.
+    Flat,
+    Hatch,
+    Dots,
+    Dashes,
+}
+
+impl Nib {
+    pub const ALL: [(Nib, &'static str); 8] = [(Nib::Pen, "Pen"), (Nib::Pencil, "Pencil"), (Nib::Marker, "Marker"), (Nib::Chalk, "Chalk"), (Nib::Flat, "Calligraphy"), (Nib::Hatch, "Hatching"), (Nib::Dots, "Dotted line"), (Nib::Dashes, "Dashed line")];
+
+    fn is_pen(&self) -> bool {
+        *self == Nib::Pen
+    }
+}
+
+/// Ready brushes: name, nib, thickness in mm, thin ends.
+pub const BRUSHES: [(&str, Nib, f32, bool); 10] = [
+    ("Fineliner", Nib::Pen, 0.5, false),
+    ("Ink", Nib::Pen, 1.6, true),
+    ("Brush", Nib::Pen, 4.0, true),
+    ("Calligraphy", Nib::Flat, 2.6, false),
+    ("Pencil", Nib::Pencil, 1.0, false),
+    ("Chalk", Nib::Chalk, 4.0, false),
+    ("Marker", Nib::Marker, 6.0, false),
+    ("Hatching", Nib::Hatch, 7.0, false),
+    ("Dotted line", Nib::Dots, 1.2, false),
+    ("Dashed line", Nib::Dashes, 0.8, false),
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ToneKind {

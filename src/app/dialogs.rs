@@ -194,7 +194,7 @@ impl App {
                     self.drawn = None;
                 }
                 if self.tab == Tab::Draw {
-                    let what = if self.brush.eraser { tr("Eraser").to_string() } else { tf("Drawing: {} mm", &[&super::widgets::number(self.brush.width as f64, 0..=1)]) };
+                    let what = if self.brush.tool == Tool::Eraser { tr("Eraser").to_string() } else if self.brush.tool == Tool::Bucket { tr("Bucket").to_string() } else { tf("Drawing: {} mm", &[&super::widgets::number(self.brush.width as f64, 0..=1)]) };
                     if super::widgets::chip(ui, true, what).on_hover_text(tr("Esc ends drawing")).clicked() {
                         self.tab = self.back_tab;
                     }

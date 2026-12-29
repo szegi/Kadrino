@@ -1122,43 +1122,6 @@ impl App {
 
     // ----------------------------------------------------------------- drawing
 
-    fn draw_tab(&mut self, ui: &mut Ui) {
-        title(ui, "Draw", tr("Nothing snaps while you draw. A stroke is clipped to the panel where it started."));
-        switch(ui, &[(false, tr("Brush")), (true, tr("Eraser"))], &mut self.brush.eraser);
-        switch(ui, &[(0.7, "Thin"), (1.6, "Medium"), (4.0, "Thick")], &mut self.brush.width);
-        slider(ui, "Thickness", &mut self.brush.width, 0.1..=12.0, " mm");
-        ui.label(RichText::new(tr("Keys: [ and ] thickness, E eraser, Alt + click takes a colour, Esc ends drawing.")).size(12.0).color(theme::muted()));
-        color(ui, "Colour", &mut self.brush.color);
-        ui.horizontal(|ui| {
-            for c in [BLACK, WHITE, [229, 50, 45], [44, 120, 220], [255, 214, 0], [64, 170, 84], [255, 122, 26], [130, 130, 138]] {
-                let (r, resp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
-                ui.painter().rect(r, 5, Color32::from_rgb(c[0], c[1], c[2]), Stroke::new(if self.brush.color == c { 2.5 } else { 1.0 }, if self.brush.color == c { theme::accent() } else { theme::muted() }), egui::StrokeKind::Inside);
-                if resp.clicked() {
-                    self.brush.color = c;
-                }
-            }
-        });
-        super::widgets::tick(ui, &mut self.brush.taper, tr("Tapered ends, like ink"));
-        section(ui, "Layer");
-        let all = [(L_SKETCH, "Sketch"), (L_INK, "Ink"), (L_COLOR, "Colour"), (L_BG, "Background")];
-        let mut on = all.iter().map(|a| a.0).find(|n| self.brush.layer == *n).unwrap_or_default();
-        if switch(ui, &all, &mut on) {
-            self.brush.layer = on.into();
-        }
-        if on == L_SKETCH {
-            ui.label(RichText::new(tr("The sketch is not exported.")).size(12.0).color(theme::muted()));
-        }
-        section(ui, "Perspective");
-        super::widgets::tick(ui, &mut self.perspective, tr("Show the perspective grid"));
-        if self.perspective {
-            let mut v = self.vanish.map(|v| v * 100.0);
-            slider(ui, "vanishing point", &mut v[0], -50.0..=150.0, " %");
-            slider(ui, "horizon", &mut v[1], 0.0..=100.0, " %");
-            self.vanish = v.map(|v| v / 100.0);
-            ui.label(RichText::new(tr("The grid helps you draw backgrounds. It is never printed or exported.")).size(12.0).color(theme::muted()));
-        }
-    }
-
     // ------------------------------------------------------------------ script
 
     fn script_tab(&mut self, ui: &mut Ui) {

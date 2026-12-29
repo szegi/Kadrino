@@ -87,6 +87,14 @@ impl Robot {
                     (1..num.len() / 2).for_each(|i| steps.push_back(Step::Move(at(i * 2))));
                     steps.push_back(Step::Button(at((num.len() / 2 - 1) * 2), false, mods));
                 }
+                // The same, with the pointer held still before the end.
+                "hold" => {
+                    steps.push_back(Step::Move(at(0)));
+                    steps.push_back(Step::Button(at(0), true, mods));
+                    (1..num.len() / 2).for_each(|i| steps.push_back(Step::Move(at(i * 2))));
+                    steps.push_back(Step::Wait(80));
+                    steps.push_back(Step::Button(at((num.len() / 2 - 1) * 2), false, mods));
+                }
                 "wheel" => steps.push_back(Step::Wheel(num[0])),
                 "text" => steps.push_back(Step::Text(rest.replace("\\n", "\n"))),
                 "key" => {

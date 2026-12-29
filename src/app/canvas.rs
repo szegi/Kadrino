@@ -44,8 +44,13 @@ pub enum Drag {
     Focus { id: u64, start: P, from: P, size: P, half: P },
     /// Moving the grid of tiles.
     Tiles { id: u64, start: P, from: P },
-    Draw { pts: Vec<P> },
-    Erase,
+    /// `still` is when the pointer last moved; `even` is the shape made after holding it.
+    Draw { pts: Vec<P>, still: std::time::Instant, even: Option<bool> },
+    Form { from: P, pts: Vec<P>, sharp: bool },
+    Erase { last: P },
+    Pour,
+    /// The middle of the symmetry.
+    Axis,
 }
 
 /// How far from the middle of a handle a click still takes it: a target of 24 points, 32 for a finger or a pen.
@@ -82,7 +87,7 @@ impl Map {
         let c = self.rect.center();
         [self.center[0] + (s.x - c.x) / self.zoom, self.center[1] + (s.y - c.y) / self.zoom]
     }
-    fn rect(&self, r: R) -> egui::Rect {
+    pub(super) fn rect(&self, r: R) -> egui::Rect {
         egui::Rect::from_min_max(self.s([r.x0, r.y0]), self.s([r.x1, r.y1]))
     }
 }
@@ -323,6 +328,9 @@ impl App {
                 && *id == self.page().id {
                     painter.image(t.id(), m.rect(*r), egui::Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
                 }
+            if self.tab == Tab::Draw {
+                self.show_axis(&painter, &m);
+            }
             if self.perspective && self.tab == Tab::Draw {
                 self.draw_perspective(&painter, &m);
             }
@@ -668,8 +676,8 @@ impl App {
             if let Some(c) = self.color_at(at) {
                 self.brush.color = c;
             }
-        } else if resp.clicked() && self.tab == Tab::Draw && !self.brush.eraser {
-            self.commit_stroke(vec![at]);
+        } else if resp.clicked() && self.tab == Tab::Draw && self.line_pen.is_none() {
+            self.click_drawing(m, at);
         }
         if resp.double_clicked() {
             self.double_click(m, ptr);
@@ -844,7 +852,7 @@ impl App {
             return Some(Drag::DrawLine { pts: vec![p] });
         }
         if self.tab == Tab::Draw {
-            return Some(if self.brush.eraser { Drag::Erase } else { Drag::Draw { pts: vec![p] } });
+            return Some(self.begin_drawing(m, s));
         }
         if self.layout_mode() && !(self.stamping_pictures() && self.grab_picture(m, s)) {
             match self.tool {
@@ -1163,7 +1171,7 @@ impl App {
                     i.focus = [(from[0] - d[0] / size[0]).clamp(half[0], 1.0 - half[0]), (from[1] - d[1] / size[1]).clamp(half[1], 1.0 - half[1])];
                 }
             }
-            Drag::Draw { pts } | Drag::DrawBubble { pts } | Drag::DrawTone { pts } | Drag::DrawLine { pts } => {
+            Drag::DrawBubble { pts } | Drag::DrawTone { pts } | Drag::DrawLine { pts } => {
                 if pts.last().is_none_or(|l| len(sub(*l, at)) > 1.2 / m.zoom.max(1.0)) {
                     pts.push(at);
                 }
@@ -1174,7 +1182,17 @@ impl App {
                     t.center = [((at[0] - r.x0) / r.w()).clamp(-0.3, 1.3), ((at[1] - r.y0) / r.h()).clamp(-0.3, 1.3)];
                 }
             }
-            Drag::Erase => self.erase(at, 3.0 / m.zoom.max(0.5) + self.brush.width),
+            Drag::Draw { pts, still, even } => self.draw_on(m, pts, still, even, at),
+            Drag::Form { from, pts, sharp } => (*pts, *sharp) = self.form_to(*from, at, shift),
+            Drag::Erase { last } => {
+                let n = (len(sub(at, *last)) / (self.brush.width / 2.0).max(1.0 / m.zoom)).ceil().clamp(1.0, 200.0);
+                for i in 1..=n as usize {
+                    self.erase(m, lerp(*last, at, i as f32 / n));
+                }
+                *last = at;
+            }
+            Drag::Axis => self.brush.axis = at,
+            Drag::Pour => {}
             Drag::Stamp(row) => self.drag_stamps(row, at),
             Drag::Knife { .. } | Drag::NewPanel { .. } | Drag::Marquee { .. } => {}
         }
@@ -1209,7 +1227,9 @@ impl App {
                 }
             }
             (Drag::Stamp(row), _) => self.finish_stamps(&row),
-            (Drag::Draw { pts }, _) => self.commit_stroke(pts),
+            (Drag::Draw { pts, even, .. }, _) => self.commit_stroke(&pts, even.unwrap_or(false)),
+            (Drag::Form { pts, sharp, .. }, _) => self.commit_stroke(&pts, sharp),
+            (Drag::Pour, Some(p)) => self.pour_at(p),
             (Drag::DrawTone { pts }, _) => self.tone_on(pts),
             (Drag::DrawLine { pts }, _) => self.use_line(&pts),
             (Drag::DrawBubble { pts }, _) => match bubble::from_drawing(&pts) {
@@ -1369,38 +1389,6 @@ impl App {
         pos
     }
 
-    fn commit_stroke(&mut self, pts: Vec<P>) {
-        let b = geom::bbox(&pts);
-        let size = [b.w().max(0.2), b.h().max(0.2)];
-        let c = b.center();
-        // The panel is chosen where the stroke began.
-        let panel = self.page().panel_at(pts[0]);
-        let rel = pts.iter().map(|p| [(p[0] - c[0]) / size[0], (p[1] - c[1]) / size[1]]).collect();
-        let s = StrokeObj { pts: rel, width: self.brush.width, color: self.brush.color, taper: self.brush.taper };
-        let layer = self.brush.layer.clone();
-        if panel.and_then(|id| self.page().panel(id)).and_then(|k| k.layers.iter().find(|l| l.name == layer)).is_some_and(|l| l.locked || !l.visible) {
-            return self.fail(tf("The {layer} layer is locked or hidden. Use the lock or the eye in the Layers tab", &[&layer]));
-        }
-        self.page_mut().insert(panel, &layer, Object::new("Stroke", c, size, Kind::Stroke(s)));
-    }
-
-    fn erase(&mut self, at: P, r: f32) {
-        let layer = self.brush.layer.clone();
-        let near = |o: &Object| match &o.kind {
-            Kind::Stroke(s) => {
-                let l = o.to_local(at);
-                let q: Vec<P> = s.pts.iter().map(|p| [p[0] * o.size[0], p[1] * o.size[1]]).collect();
-                len(sub(q[0], l)) < r || q.windows(2).any(|w| geom::dist_to_segment(l, w[0], w[1]) < r)
-            }
-            _ => false,
-        };
-        let page = self.page_mut();
-        page.objects.retain(|o| o.loose != layer || !near(o));
-        for l in page.panels.iter_mut().flat_map(|k| &mut k.layers).filter(|l| l.name == layer && !l.locked) {
-            l.objects.retain(|o| !near(o));
-        }
-    }
-
     // --------------------------------------------------------------- handles
 
     fn draw_handles(&self, p: &egui::Painter, m: &Map, ctx: &Context, resp: &egui::Response) {
@@ -1537,11 +1525,7 @@ impl App {
                 p.add(Shape::closed_line(ring.iter().map(|q| pos2(q[0], q[1])).collect(), acc));
                 p.text(r.center(), Align2::CENTER_CENTER, format!("{:.0} × {:.0} mm", r.width() / m.zoom, r.height() / m.zoom), FontId::proportional(14.0), INK);
             }
-            Some(Drag::Draw { pts }) => {
-                let c = self.brush.color;
-                let s = Stroke::new((self.brush.width * m.zoom).max(1.0), Color32::from_rgb(c[0], c[1], c[2]));
-                p.add(Shape::line(pts.iter().map(|q| m.s(*q)).collect(), s));
-            }
+            Some(Drag::Draw { pts, .. } | Drag::Form { pts, .. }) => self.show_drawing(m, p, pts),
             Some(Drag::DrawBubble { pts } | Drag::DrawTone { pts }) => {
                 let line: Vec<Pos2> = pts.iter().map(|q| m.s(*q)).collect();
                 // A dashed line announces how the outline will close.
@@ -1553,7 +1537,9 @@ impl App {
             }
             _ if self.layout_mode() && self.tool == PanelTool::Stamp && resp.hovered() => self.show_stamp(m, p, at),
             _ if self.tab == Tab::Draw && resp.hovered() => {
-                p.circle_stroke(ptr, (self.brush.width * m.zoom / 2.0).max(2.0), Stroke::new(1.0, theme::muted()));
+                if matches!(self.brush.tool, Tool::Pen | Tool::Eraser) {
+                    p.circle_stroke(ptr, (self.brush.width * m.zoom / 2.0).max(2.0), Stroke::new(1.0, theme::muted()));
+                }
             }
             _ => {}
         }
