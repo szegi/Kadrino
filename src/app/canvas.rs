@@ -55,6 +55,8 @@ pub enum Drag {
     Pour,
     /// The middle of the symmetry.
     Axis,
+    /// Leaning the axis of the symmetry.
+    Lean,
 }
 
 /// How far from the middle of a handle a click still takes it: a target of 24 points, 32 for a finger or a pen.
@@ -1262,6 +1264,7 @@ impl App {
                 *last = at;
             }
             Drag::Axis => self.brush.axis = at,
+            Drag::Lean => self.lean_axis(at, shift),
             Drag::Pour => {}
             Drag::Stamp(row) => self.drag_stamps(row, at),
             Drag::Knife { .. } | Drag::NewPanel { .. } | Drag::Marquee { .. } => {}

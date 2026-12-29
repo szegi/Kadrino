@@ -313,31 +313,59 @@ pub enum Mirror {
     Both,
     /// Around a point, like a snowflake.
     Round,
+    /// Around a point, and every arm has two alike halves.
+    Snow,
 }
 
 impl Mirror {
-    pub const ALL: [(Mirror, &'static str); 5] = [(Mirror::None, "None"), (Mirror::Sides, "Left and right"), (Mirror::Up, "Top and bottom"), (Mirror::Both, "Four sides"), (Mirror::Round, "Around")];
+    pub const ALL: [(Mirror, &'static str); 6] = [(Mirror::None, "None"), (Mirror::Sides, "Left and right"), (Mirror::Up, "Top and bottom"), (Mirror::Both, "Four sides"), (Mirror::Round, "Around"), (Mirror::Snow, "Snowflake")];
 
-    /// The line and all its reflections; the line itself comes first.
-    pub fn images(self, c: P, times: usize, v: &[P]) -> Vec<Vec<P>> {
-        let flip = |x: f32, y: f32| v.iter().map(|p| [c[0] + (p[0] - c[0]) * x, c[1] + (p[1] - c[1]) * y]).collect::<Vec<P>>();
-        match self {
-            Mirror::None => vec![v.to_vec()],
-            Mirror::Sides => vec![v.to_vec(), flip(-1.0, 1.0)],
-            Mirror::Up => vec![v.to_vec(), flip(1.0, -1.0)],
-            Mirror::Both => vec![v.to_vec(), flip(-1.0, 1.0), flip(1.0, -1.0), flip(-1.0, -1.0)],
-            Mirror::Round => (0..times.clamp(2, 24))
-                .map(|i| {
-                    let (s, k) = (i as f32 / times.clamp(2, 24) as f32 * TAU).sin_cos();
-                    v.iter()
-                        .map(|p| {
-                            let d = sub(*p, c);
-                            [c[0] + d[0] * k - d[1] * s, c[1] + d[0] * s + d[1] * k]
-                        })
-                        .collect()
+    /// The line and all its reflections; the line itself comes first. `turn` leans the axis, in degrees.
+    pub fn images(self, c: P, turn: f32, times: usize, v: &[P]) -> Vec<Vec<P>> {
+        let times = times.clamp(2, 24);
+        let around = |i: usize| i as f32 / times as f32 * TAU;
+        // How the line is reflected, when it is, and then how far it goes around.
+        let ways: Vec<([f32; 2], f32)> = match self {
+            Mirror::None => vec![],
+            Mirror::Sides => vec![([-1.0, 1.0], 0.0)],
+            Mirror::Up => vec![([1.0, -1.0], 0.0)],
+            Mirror::Both => vec![([-1.0, 1.0], 0.0), ([1.0, -1.0], 0.0), ([-1.0, -1.0], 0.0)],
+            Mirror::Round => (1..times).map(|i| ([1.0, 1.0], around(i))).collect(),
+            Mirror::Snow => (1..times * 2).map(|i| ([if i % 2 == 1 { -1.0 } else { 1.0 }, 1.0], around(i / 2))).collect(),
+        };
+        let rot = |d: P, a: f32| {
+            let (s, k) = a.sin_cos();
+            [d[0] * k - d[1] * s, d[0] * s + d[1] * k]
+        };
+        let lean = turn.to_radians();
+        let copy = |(f, a): ([f32; 2], f32)| {
+            v.iter()
+                .map(|p| {
+                    let d = rot(sub(*p, c), -lean);
+                    add(c, rot([d[0] * f[0], d[1] * f[1]], a + lean))
                 })
-                .collect(),
-        }
+                .collect()
+        };
+        std::iter::once(v.to_vec()).chain(ways.into_iter().map(copy)).collect()
+    }
+
+    /// The directions of the lines shown on the page, as parts of a full turn from the right.
+    pub fn axes(self, turn: f32, times: usize) -> Vec<f32> {
+        let star = |n: usize| (0..n).map(|i| i as f32 / n as f32 - 0.25).collect();
+        let v: Vec<f32> = match self {
+            Mirror::None => vec![],
+            Mirror::Sides => vec![-0.25, 0.25],
+            Mirror::Up => vec![0.0, 0.5],
+            Mirror::Both => star(4),
+            Mirror::Round => return star(times),
+            Mirror::Snow => star(times * 2),
+        };
+        v.into_iter().map(|w| w + turn / 360.0).collect()
+    }
+
+    /// Whether the angle of the axis changes anything.
+    pub fn leans(self) -> bool {
+        !matches!(self, Mirror::None | Mirror::Round)
     }
 }
 
@@ -619,9 +647,25 @@ mod tests {
     #[test]
     fn reflections_and_perspective() {
         let v = [[2.0, 3.0], [4.0, 5.0]];
-        assert_eq!(Mirror::Sides.images([10.0, 0.0], 0, &v)[1], vec![[18.0, 3.0], [16.0, 5.0]]);
-        assert_eq!(Mirror::Both.images([0.0; 2], 0, &v).len(), 4);
-        let r = Mirror::Round.images([0.0; 2], 6, &v);
+        assert_eq!(Mirror::Sides.images([10.0, 0.0], 0.0, 0, &v)[1], vec![[18.0, 3.0], [16.0, 5.0]]);
+        assert_eq!(Mirror::Both.images([0.0; 2], 0.0, 0, &v).len(), 4);
+        // An axis leaning by 45 degrees swaps the two directions, one lying flat works like top and bottom.
+        let near = |a: &[P], b: &[P]| a.len() == b.len() && a.iter().zip(b).all(|(p, q)| len(sub(*p, *q)) < 0.001);
+        assert!(near(&Mirror::Sides.images([0.0; 2], 45.0, 0, &[[3.0, 0.0]])[1], &[[0.0, -3.0]]));
+        assert!(near(&Mirror::Sides.images([1.0, 2.0], 90.0, 0, &v)[1], &Mirror::Up.images([1.0, 2.0], 0.0, 0, &v)[1]));
+        // In a snowflake a line has a partner on the other side of every axis.
+        let all = Mirror::Snow.images([5.0, 5.0], 20.0, 6, &[[9.0, 4.0]]);
+        assert_eq!(all.len(), 12);
+        for w in Mirror::Snow.axes(20.0, 6) {
+            let (s, k) = (w * TAU).sin_cos();
+            assert!(all.iter().all(|a| {
+                let d = sub(a[0], [5.0, 5.0]);
+                let along = d[0] * k + d[1] * s;
+                let q = [5.0 + 2.0 * along * k - d[0], 5.0 + 2.0 * along * s - d[1]];
+                all.iter().any(|b| len(sub(b[0], q)) < 0.001)
+            }));
+        }
+        let r = Mirror::Round.images([0.0; 2], 0.0, 6, &v);
         assert!(r.len() == 6 && r.iter().all(|x| (len(x[0]) - len(v[0])).abs() < 1e-3) && r[0] == v);
         let q = in_perspective([0.0, 0.0], [20.0, 9.0], [100.0, 50.0]);
         assert!((q[1] / q[0] - 0.5).abs() < 1e-3);

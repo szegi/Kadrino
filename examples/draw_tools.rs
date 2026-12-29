@@ -72,7 +72,7 @@ fn main() {
             4 => {
                 for (wide, turn, color) in [(7.0, 0.0, [44, 120, 220]), (-6.0, 0.39, [229, 50, 45])] {
                     let pts: Vec<P> = (0..=24).map(|k| k as f32 / 24.0).map(|t| (4.0 + t * 22.0, (t * 3.1).sin() * wide)).map(|(up, side)| [c[0] + side * f32::cos(turn) + up * f32::sin(turn), c[1] + side * f32::sin(turn) - up * f32::cos(turn)]).collect();
-                    v.extend(Mirror::Round.images(c, 8, &pts).iter().map(|q| line(StrokeObj { color, taper: true, ..pen(1.6) }, q)));
+                    v.extend(Mirror::Snow.images(c, 0.0, 4, &pts).iter().map(|q| line(StrokeObj { color, taper: true, ..pen(1.6) }, q)));
                 }
             }
             _ => {

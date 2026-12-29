@@ -175,6 +175,8 @@ pub struct Brush {
     /// The middle of the symmetry on the page and the number of repetitions around it.
     pub axis: P,
     pub times: usize,
+    /// How the axis leans, in degrees.
+    pub turn: f32,
     /// Lines keep to the perspective grid.
     pub deep: bool,
 }
@@ -617,7 +619,7 @@ impl App {
             guides: true,
             perspective: false,
             vanish: [0.5, 0.35],
-            brush: Brush { width: 1.6, color: BLACK, taper: true, nib: Nib::Pen, tool: Tool::Pen, layer: L_INK.into(), form: Form::Line, rub: Rub::Part, gap: 2.0, mirror: Mirror::None, axis: [0.0; 2], times: 6, deep: true },
+            brush: Brush { width: 1.6, color: BLACK, taper: true, nib: Nib::Pen, tool: Tool::Pen, layer: L_INK.into(), form: Form::Line, rub: Rub::Part, gap: 2.0, mirror: Mirror::None, axis: [0.0; 2], times: 6, turn: 0.0, deep: true },
             worker: Worker::new(store.clone(), wake(ctx.clone())),
             tex: None,
             drawn: None,

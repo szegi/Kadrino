@@ -1878,6 +1878,12 @@ impl Project {
     }
     /// Repairs a file damaged or edited by hand: impossible sizes and repeated numbers.
     pub fn mend(&mut self) {
+        // A pattern has no panels; what lies in one comes out, so that it shows.
+        for p in self.patterns.iter_mut().map(|p| &mut p.page) {
+            for l in std::mem::take(&mut p.panels).into_iter().flat_map(|k| k.layers) {
+                p.objects.extend(l.objects.into_iter().map(|o| Object { loose: l.name.clone(), ..o }));
+            }
+        }
         let good = |v: f32| v.is_finite() && v.abs() < 1e5;
         let within = |v: &mut f32, lo: f32, hi: f32, other: f32| *v = if v.is_finite() { v.clamp(lo, hi) } else { other };
         let mut seen = std::collections::HashSet::new();

@@ -83,15 +83,20 @@ impl App {
             let was = self.brush.mirror;
             pick(ui, "mirror", tr("Repeat"), &Mirror::ALL, &mut self.brush.mirror);
             if was == Mirror::None && self.brush.mirror != was {
-                self.brush.axis = self.axis_home();
+                (self.brush.axis, self.brush.turn) = (self.axis_home(), 0.0);
             }
-            if self.brush.mirror == Mirror::Round {
+            if matches!(self.brush.mirror, Mirror::Round | Mirror::Snow) {
                 let mut n = self.brush.times as f32;
                 slider(ui, "how many times", &mut n, 2.0..=24.0, "");
                 self.brush.times = n.round() as usize;
             }
             if self.brush.mirror != Mirror::None {
-                small(ui, "Drag the round handle on the page to move the middle.");
+                if self.brush.mirror.leans() {
+                    slider(ui, "axis angle", &mut self.brush.turn, -180.0..=180.0, "°");
+                    small(ui, "Drag the round handle on the page to move the middle, and the full one to lean the axis. Shift leans it in even steps.");
+                } else {
+                    small(ui, "Drag the round handle on the page to move the middle.");
+                }
                 if ui.button(tr("To the middle of the panel")).clicked() {
                     self.brush.axis = self.axis_home();
                 }
@@ -139,13 +144,16 @@ impl App {
     }
 
     fn images(&self, v: &[P]) -> Vec<Vec<P>> {
-        self.brush.mirror.images(self.brush.axis, self.brush.times, v)
+        self.brush.mirror.images(self.brush.axis, self.brush.turn, self.brush.times, v)
     }
 
     pub(super) fn begin_drawing(&mut self, m: &Map, s: Pos2) -> Drag {
         let p = m.p(s);
         if self.brush.mirror != Mirror::None && !matches!(self.brush.tool, Tool::Bucket | Tool::Points) && m.s(self.brush.axis).distance(s) < 11.0 {
             return Drag::Axis;
+        }
+        if self.brush.mirror.leans() && !matches!(self.brush.tool, Tool::Bucket | Tool::Points) && self.lean_grip(m).distance(s) < 11.0 {
+            return Drag::Lean;
         }
         match self.brush.tool {
             Tool::Pen => Drag::Draw { pts: vec![p], still: std::time::Instant::now(), even: None },
@@ -204,6 +212,28 @@ impl App {
         }
     }
 
+    /// The handle that leans the axis; it lies on the axis, a fixed way from the middle on the screen.
+    fn lean_grip(&self, m: &Map) -> Pos2 {
+        let b = &self.brush;
+        let w = b.mirror.axes(b.turn, b.times).first().copied().unwrap_or_default();
+        let (s, k) = (w * std::f32::consts::TAU).sin_cos();
+        m.s(b.axis) + vec2(k, s) * 64.0
+    }
+
+    pub(super) fn lean_axis(&mut self, at: P, steps: bool) {
+        let d = sub(at, self.brush.axis);
+        if len(d) < 0.01 {
+            return;
+        }
+        let home = if self.brush.mirror == Mirror::Up { 0.0 } else { -90.0 };
+        let t = d[1].atan2(d[0]).to_degrees() - home;
+        // Shift goes in steps; without it only the straight and the diagonal axis hold on lightly.
+        let (step, near) = if steps { (15.0, 90.0) } else { (45.0, 2.5) };
+        let even = (t / step).round() * step;
+        let t = if (t - even).abs() < near { even } else { t };
+        self.brush.turn = (t + 180.0).rem_euclid(360.0) - 180.0;
+    }
+
     /// The lines of the symmetry with a handle in the middle.
     pub(super) fn show_axis(&self, p: &egui::Painter, m: &Map) {
         let (b, page) = (&self.brush, m.rect(self.page().trim()));
@@ -212,17 +242,19 @@ impl App {
         }
         let c = m.s(b.axis);
         let far = page.width() + page.height();
-        let ways: Vec<f32> = match b.mirror {
-            Mirror::None => return,
-            Mirror::Sides => vec![0.25, 0.75],
-            Mirror::Up => vec![0.0, 0.5],
-            Mirror::Both => vec![0.0, 0.25, 0.5, 0.75],
-            Mirror::Round => (0..b.times).map(|i| i as f32 / b.times as f32 - 0.25).collect(),
-        };
+        if b.mirror == Mirror::None {
+            return;
+        }
         let clip = p.with_clip_rect(page.intersect(p.clip_rect()));
-        for w in ways {
+        for w in b.mirror.axes(b.turn, b.times) {
             let (s, k) = (w * std::f32::consts::TAU).sin_cos();
             clip.extend(Shape::dashed_line(&[c, c + vec2(k, s) * far], Stroke::new(1.5, super::GUIDE), 7.0, 5.0));
+        }
+        if b.mirror.leans() {
+            let h = self.lean_grip(m);
+            p.line_segment([c, h], Stroke::new(1.5, super::GUIDE));
+            p.circle_filled(h, 6.0, super::GUIDE);
+            p.circle_stroke(h, 6.0, Stroke::new(1.5, Color32::WHITE));
         }
         p.circle_filled(c, 7.0, Color32::WHITE);
         p.circle_stroke(c, 7.0, Stroke::new(2.0, super::GUIDE));
@@ -556,6 +588,18 @@ mod tests {
         assert!(two.iter().any(|o| matches!(&o.kind, Kind::Stroke(s) if s.cut == [true; 2] && s.pts.len() > 40)));
         assert_eq!(drawings(&a).len(), 4);
         assert!(drawings(&a).iter().any(|o| len(sub(o.pos, [80.0, 65.0])) < 0.01));
+        // The handle leans the axis, and holds on to the straight one.
+        a.brush.mirror = Mirror::Sides;
+        a.lean_axis([70.0, 20.5], false);
+        assert_eq!(a.brush.turn, 45.0);
+        a.lean_axis([60.0, 38.0], false);
+        assert!((a.brush.turn - 78.7).abs() < 0.1, "{}", a.brush.turn);
+        a.lean_axis([60.0, 38.0], true);
+        assert_eq!(a.brush.turn, 75.0);
+        (a.brush.mirror, a.brush.turn) = (Mirror::Snow, 10.0);
+        let was = drawings(&a).len();
+        a.commit_stroke(&[[45.0, 30.0], [48.0, 25.0]], false);
+        assert_eq!(drawings(&a).len(), was + 12);
         for nib in Nib::ALL {
             a.brush.nib = nib.0;
             a.commit_stroke(&[[10.0, 10.0]], false);

@@ -189,6 +189,7 @@ fn try_drawing(a: &mut App, r: &mut Rng) {
             a.brush.rub = *r.pick(&[Rub::Part, Rub::Crossing, Rub::Whole]);
             a.brush.form = *r.pick(&[Form::Line, Form::Box, Form::Oval, Form::Triangle]);
             a.brush.mirror = r.pick(&Mirror::ALL).0;
+            a.brush.turn = r.f(-180.0, 180.0);
             a.brush.layer = (*r.pick(&[L_INK, L_COLOR, L_SKETCH])).into();
             a.perspective = r.n(3) == 0;
         }

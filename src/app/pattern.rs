@@ -8,7 +8,7 @@ impl App {
     pub(super) fn new_pattern(&mut self) {
         let home = self.panels.first().copied();
         let n = self.project.patterns.len() + 1;
-        let p = Page { bleed: 0.0, margin: 0.0, wrap: Some(Wrap::default()), ..Page::print(&tf("Pattern {n}", &[&n]), 40.0, 40.0) };
+        let p = Page { bleed: 0.0, margin: 0.0, panels: vec![], wrap: Some(Wrap::default()), ..Page::print(&tf("Pattern {n}", &[&n]), 40.0, 40.0) };
         let id = p.id;
         self.project.patterns.push(Pattern { page: p, asset: String::new() });
         self.edit_pattern(id);
@@ -190,6 +190,10 @@ mod tests {
         assert_eq!(a.page().objects.len(), 1);
         let p = a.page().objects[0].pos;
         assert!((0.0..40.0).contains(&p[0]) && (p[1] - 10.0).abs() < 0.01, "{p:?}");
+        // Also in the middle of the tile, and with reflections.
+        a.commit_stroke(&[[18.0, 18.0], [22.0, 24.0]], false);
+        assert_eq!((a.page().objects.len(), a.page().panels.len()), (2, 0));
+        a.page_mut().objects.pop();
         let page = a.page().clone();
         let pm = a.store.render(&page, page.trim(), 4.0, true).unwrap();
         let dark = |x: u32, y: u32| pm.pixel(x, y).unwrap().red() < 60;
