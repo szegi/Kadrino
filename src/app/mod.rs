@@ -124,6 +124,10 @@ pub enum Drop {
     Sfx(usize),
     /// A sound effect style with one's own word.
     OwnSfx(usize, String),
+    /// Letters in a ready look or in one of one's own.
+    Letters(Box<Letters>),
+    /// A ready inscription: a title, a place, the end.
+    Inscription(usize),
     Person(CharSpec),
     Elem(usize),
     Tone(ToneObj),
@@ -369,6 +373,10 @@ pub struct App {
     pub last_bubble: Option<Drop>,
     /// The name typed for a look of a balloon.
     pub look_name: String,
+    /// The chosen group of sounds, counted from 1; 0 is all of them.
+    pub sounds: usize,
+    /// The open part of the Text tab: sounds, letters or inscriptions.
+    pub text_part: u8,
     /// The window with faces was open in the previous frame.
     pub look_open: bool,
     /// The character whose window with faces and poses is open.
@@ -545,6 +553,8 @@ impl App {
             find: false,
             last_bubble: None,
             look_name: String::new(),
+            sounds: 0,
+            text_part: 0,
             look_open: false,
             look_for: None,
             snap: true,
@@ -1282,8 +1292,14 @@ impl App {
 
     pub fn add_sfx(&mut self, i: usize, text: Option<&str>, at: Option<P>) {
         let s = &assets::sfx()[i];
+        self.add_letters(&s.letters(), s.rot, text, at);
+    }
+
+    /// Puts letters of a given look on the page, by default with the word of the look.
+    pub fn add_letters(&mut self, s: &Letters, rot: f32, text: Option<&str>, at: Option<P>) {
         let panel = self.target(at);
-        let k = (self.room(panel)[0] * 0.6 / s.size[0]).min(1.4);
+        // Ordinary text keeps the size of its letters.
+        let k = if s.obj.stretch { (self.room(panel)[0] * 0.6 / s.size[0]).min(1.4) } else { 1.0 };
         let mut t = s.obj.clone();
         let mut size = [s.size[0] * k, s.size[1] * k];
         if let Some(x) = text {
@@ -1298,9 +1314,38 @@ impl App {
             Some(k) if at.is_none() => aim::free_spot(k, size, None),
             _ => self.spot(panel, at),
         };
-        let mut o = Object::new(text.unwrap_or(s.text), place, size, Kind::Text(t));
-        o.rot = s.rot;
+        let name = t.text.text.clone();
+        let mut o = Object::new(&name, place, size, Kind::Text(t));
+        o.rot = rot;
         o.pop = Pop::Full;
+        refit(&mut o);
+        self.put(panel, L_TEXT, o);
+        self.write_here();
+    }
+
+    /// A title, a place, "to be continued": each has its usual place in the panel.
+    pub fn add_inscription(&mut self, i: usize, at: Option<P>) {
+        let panel = self.target(at);
+        let r = panel.and_then(|id| self.page().panel(id)).map_or(self.page().trim(), |k| k.bbox());
+        let r = self.page().open_part(r);
+        let pt = self.usual_letters().unwrap_or(11.0);
+        let mut o = crate::starters::inscription(i, r, pt);
+        if let Some(p) = at {
+            o.pos = p;
+        } else if let Some(k) = panel.and_then(|id| self.page().panel(id)) {
+            // It steps aside for words that already stand there.
+            let up = o.pos[1] > r.center()[1];
+            let taken: Vec<Rect> = k.objects().filter(|x| x.visible && matches!(x.kind, Kind::Bubble(_) | Kind::Text(_))).map(|x| geom::bbox(&x.corners())).collect();
+            let start = o.pos;
+            for _ in 0..12 {
+                let me = geom::bbox(&o.corners());
+                let Some(b) = taken.iter().find(|b| b.intersects(&me)) else { break };
+                o.pos[1] = if up { b.y0 - o.size[1] / 2.0 - 1.0 } else { b.y1 + o.size[1] / 2.0 + 1.0 };
+            }
+            if o.pos[1] - o.size[1] / 2.0 < r.y0 || o.pos[1] + o.size[1] / 2.0 > r.y1 {
+                o.pos = start;
+            }
+        }
         self.put(panel, L_TEXT, o);
         self.write_here();
     }
@@ -1762,6 +1807,8 @@ impl App {
             }
             Drop::Sfx(i) => self.add_sfx(i, None, at),
             Drop::OwnSfx(i, t) => self.add_sfx(i, Some(&t), at),
+            Drop::Letters(l) => self.add_letters(&l, 0.0, None, at),
+            Drop::Inscription(i) => self.add_inscription(i, at),
             Drop::Person(c) => self.add_person(c, at),
             Drop::Elem(i) => self.add_elem(i, at),
             Drop::Tone(t) => self.add_tone(t, at),
@@ -1824,6 +1871,16 @@ impl App {
                 if let (Some(old), Some(new)) = (old, self.page().object(o.id).cloned()) {
                     self.share_look(&old, &new);
                 }
+                return true;
+            }
+            (Kind::Text(t), Drop::Sfx(_) | Drop::OwnSfx(..) | Drop::Letters(_)) => {
+                let like = match d {
+                    Drop::Sfx(i) | Drop::OwnSfx(i, _) => assets::sfx()[*i].letters(),
+                    Drop::Letters(l) => (**l).clone(),
+                    _ => return false,
+                };
+                t.wear(&like, o.size);
+                self.retext(o);
                 return true;
             }
             (Kind::Image(_), Drop::Elem(i)) => {

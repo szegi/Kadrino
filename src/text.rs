@@ -120,6 +120,61 @@ pub fn to_d(cmds: &[Cmd]) -> String {
     s
 }
 
+/// Contours of one glyph as ranges of commands, each with its corners and signed area.
+fn rings(c: &[Cmd]) -> Vec<(std::ops::Range<usize>, Vec<P>, f32)> {
+    let mut all: Vec<(std::ops::Range<usize>, Vec<P>, f32)> = vec![];
+    for (i, x) in c.iter().enumerate() {
+        if matches!(x, Cmd::M(_)) {
+            all.push((i..i, vec![], 0.0));
+        }
+        let Some(r) = all.last_mut() else { continue };
+        r.0.end = i + 1;
+        match *x {
+            Cmd::M(a) | Cmd::L(a) | Cmd::Q(_, a) | Cmd::C(_, _, a) => r.1.push(a),
+            Cmd::Z => {}
+        }
+    }
+    for r in &mut all {
+        r.2 = (0..r.1.len()).map(|i| (r.1[i], r.1[(i + 1) % r.1.len()])).map(|(a, b)| a[0] * b[1] - a[1] * b[0]).sum::<f32>() / 2.0;
+    }
+    all
+}
+
+/// Contours that run like a hole although they stick out of the letter.
+fn stray(c: &[Cmd]) -> Vec<std::ops::Range<usize>> {
+    let all = rings(c);
+    let Some(main) = all.iter().map(|r| r.2).max_by(|a, b| a.abs().total_cmp(&b.abs())) else { return vec![] };
+    let solid: Vec<&Vec<P>> = all.iter().filter(|r| r.2 * main > 0.0).map(|r| &r.1).collect();
+    all.iter()
+        .filter(|r| r.2 * main < 0.0 && r.1.iter().filter(|p| !solid.iter().any(|s| crate::geom::contains(s, **p))).count() * 4 > r.1.len())
+        .map(|r| r.0.clone())
+        .collect()
+}
+
+/// Some fonts draw the tail of "ę" the other way round, and where it meets the letter there is a hole.
+fn mend(c: &mut [Cmd]) {
+    for r in stray(c) {
+        let part = &mut c[r];
+        let mut pts = vec![];
+        for x in part.iter() {
+            match *x {
+                Cmd::M(a) | Cmd::L(a) | Cmd::Q(_, a) | Cmd::C(_, _, a) => pts.push(a),
+                Cmd::Z => {}
+            }
+        }
+        let n = pts.len();
+        let mut new = vec![Cmd::M(pts[n - 1])];
+        for (i, x) in part[1..n].iter().enumerate().rev() {
+            new.push(match *x {
+                Cmd::Q(a, _) => Cmd::Q(a, pts[i]),
+                Cmd::C(a, b, _) => Cmd::C(b, a, pts[i]),
+                _ => Cmd::L(pts[i]),
+            });
+        }
+        part[..n].copy_from_slice(&new);
+    }
+}
+
 struct Pen<'a> {
     out: &'a mut Vec<Cmd>,
     k: f32,
@@ -159,6 +214,8 @@ pub struct Fonts {
     gap: f32,
     /// Typefaces of single words and their sizes compared with the rest.
     words: Vec<(Files, f32)>,
+    /// How unevenly the letters stand (0 to 1) and the number of the draw.
+    pub wild: (f32, u32),
 }
 
 /// A stronger weight of the typeface.
@@ -173,7 +230,7 @@ impl Fonts {
     pub fn get(name: &str) -> Self {
         let r = registry().read().unwrap();
         let fallback = r["Comic Neue Bold"].clone();
-        Fonts { main: r.get(name).cloned().unwrap_or_else(|| fallback.clone()), fallback, strong: r.get(&heavier(name)).cloned(), gap: 0.0, words: vec![] }
+        Fonts { main: r.get(name).cloned().unwrap_or_else(|| fallback.clone()), fallback, strong: r.get(&heavier(name)).cloned(), gap: 0.0, words: vec![], wild: (0.0, 0) }
     }
 
     pub fn of(st: &TextStyle) -> Self {
@@ -204,6 +261,7 @@ impl Fonts {
         let mut cur = (0, None);
         let mut strong = false;
         let mut word: Option<usize> = None;
+        let mut count = 0u32;
         let mut flush = |run: &mut String, (fi, own): (usize, Option<usize>), strong: bool, word: Option<usize>, x: &mut f32| {
             if run.is_empty() {
                 return;
@@ -221,8 +279,19 @@ impl Fonts {
                     let o = [*x + p.x_offset as f32 * k, -p.y_offset as f32 * k];
                     let from = out.len();
                     face.outline_glyph(GlyphId(i.glyph_id as u16), &mut Pen { out, k, o });
+                    mend(&mut out[from..]);
                     if strong && slant > 0.0 {
                         map(&mut out[from..], |p| [p[0] - p[1] * slant, p[1]]);
+                    }
+                    if self.wild.0 > 0.0 && out.len() > from {
+                        count += 1;
+                        let n = |k: u32| (crate::geom::noise(count * 4 + k, self.wild.1.wrapping_add(text.len() as u32)) - 0.5) * 2.0 * self.wild.0;
+                        let (turn, grow, up) = ((n(0) * 0.2).sin_cos(), 1.0 + n(1) * 0.16, n(2) * size_mm * 0.1);
+                        let mid = [*x + p.x_advance as f32 * k / 2.0, -size_mm * 0.35];
+                        map(&mut out[from..], |p| {
+                            let q = [(p[0] - mid[0]) * grow, (p[1] - mid[1]) * grow];
+                            [mid[0] + q[0] * turn.1 - q[1] * turn.0, mid[1] + q[0] * turn.0 + q[1] * turn.1 + up]
+                        });
                     }
                 }
                 *x += p.x_advance as f32 * k + if p.x_advance != 0 { self.gap * size_mm } else { 0.0 };
@@ -535,6 +604,17 @@ pub fn layout_in(st: &TextStyle, size_pt: f32, w: f32) -> Option<Layout> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn polish_letters_have_no_accidental_holes() {
+        for (font, _) in BUNDLED {
+            for c in "ąćęłńóśźżĄĆĘŁŃÓŚŹŻaeQ8%".chars() {
+                let mut out = vec![];
+                Fonts::get(font).line(&c.to_string(), 10.0, Some(&mut out));
+                assert!(stray(&out).is_empty(), "{font} {c}");
+            }
+        }
+    }
 
     #[test]
     fn emoji_have_shapes() {

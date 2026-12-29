@@ -82,6 +82,7 @@ impl App {
         let mut whole = None;
         let (mut press, mut away) = (false, None);
         let mut save: Option<(String, BubbleObj)> = None;
+        let mut save_text: Option<(String, Letters)> = None;
         let mut restyle = None;
         let mut shot = None;
         let owner = self.page().owner(o.id);
@@ -284,21 +285,75 @@ impl App {
                     fit |= slider(ui, "text on an arc", &mut t.text.arc, -1.0..=1.0, "");
                 }
                 fit |= super::widgets::tick(ui, &mut t.stretch, tr("Effect lettering (stretches)")).changed();
-                section(ui, "Outline");
-                slider(ui, "inner", &mut t.outline_w, 0.0..=5.0, " mm");
-                color(ui, "Inner outline colour", &mut t.outline);
-                slider(ui, "outer", &mut t.outline2_w, 0.0..=5.0, " mm");
-                color(ui, "Outer outline colour", &mut t.outline2);
-                if t.stretch {
-                    section(ui, "Distortion");
-                    slider(ui, "arc", &mut t.arc, -1.0..=1.0, "");
-                    slider(ui, "letters grow", &mut t.grow, -1.0..=1.0, "");
-                    slider(ui, "slant", &mut t.slant, -40.0..=40.0, "°");
-                    super::widgets::tick(ui, &mut t.burst, tr("Burst behind"));
-                    if t.burst {
-                        color(ui, "Burst colour", &mut t.burst_color);
-                    }
+                section(ui, "Look");
+                if ui.button(tr("Change the look…")).on_hover_text(tr("Choose ready or your own letters on the left. The words stay")).clicked() {
+                    self.open_tab(Tab::Text);
+                    self.text_part = 1;
+                    self.swap = true;
                 }
+                let letter = t.letter(o.size);
+                super::widgets::part(ui, tr("Outline"), |ui| {
+                    slider(ui, "inner", &mut t.outline_w, 0.0..=5.0, " mm");
+                    color(ui, "Inner outline colour", &mut t.outline);
+                    slider(ui, "outer", &mut t.outline2_w, 0.0..=5.0, " mm");
+                    color(ui, "Outer outline colour", &mut t.outline2);
+                    super::widgets::tick(ui, &mut t.deco.hollow, tr("See-through letters")).on_hover_text(tr("Outlines only, so a big word does not hide the picture"));
+                });
+                let x = &mut t.deco;
+                super::widgets::part(ui, tr("Filling"), |ui| {
+                    if pick(ui, "filling", tr("Kind"), &Fill::ALL, &mut x.fill) && x.fill2 == WHITE {
+                        x.fill2 = t.text.color.map(|v| (v as f32 * 0.6) as u8);
+                    }
+                    if x.fill != Fill::Solid {
+                        color(ui, "Second colour", &mut x.fill2);
+                    }
+                });
+                super::widgets::part(ui, tr("Shadow and 3D"), |ui| {
+                    if pick(ui, "depth", tr("Behind"), &Depth::ALL, &mut x.depth) {
+                        (x.depth_color, x.depth_size) = match x.depth {
+                            Depth::Block => (t.text.color.map(|v| (v as f32 * 0.5) as u8), letter * 0.15),
+                            Depth::Glow => ([255, 214, 90], letter * 0.15),
+                            _ => (BLACK, letter * 0.08),
+                        };
+                        x.depth_size = x.depth_size.max(0.3);
+                    }
+                    if x.depth != Depth::None {
+                        slider(ui, "how far", &mut x.depth_size, 0.2..=20.0, " mm");
+                        if x.depth != Depth::Glow {
+                            slider(ui, "direction", &mut x.depth_dir, -180.0..=180.0, "°");
+                        }
+                        color(ui, "Colour behind", &mut x.depth_color);
+                    }
+                });
+                super::widgets::part(ui, tr("Shape of the letters"), |ui| {
+                    pick(ui, "warp", tr("Bend"), &Warp::ALL, &mut x.warp);
+                    if x.warp != Warp::None {
+                        slider(ui, "strength", &mut x.warp_k, -1.0..=1.0, "");
+                    }
+                    slider(ui, "uneven letters", &mut x.wild, 0.0..=1.0, "");
+                    slider(ui, "frayed edges", &mut x.rough, 0.0..=1.0, "");
+                    if (x.wild > 0.0 || x.rough > 0.0) && ui.button(tr("Draw again")).on_hover_text(tr("Other random letters")).clicked() {
+                        x.seed = x.seed.wrapping_mul(31).wrapping_add(17) % 9973;
+                    }
+                    if t.stretch {
+                        slider(ui, "arc", &mut t.arc, -1.0..=1.0, "");
+                        slider(ui, "letters grow", &mut t.grow, -1.0..=1.0, "");
+                        slider(ui, "slant", &mut t.slant, -40.0..=40.0, "°");
+                        super::widgets::tick(ui, &mut t.burst, tr("Burst behind"));
+                        if t.burst {
+                            color(ui, "Burst colour", &mut t.burst_color);
+                        }
+                    }
+                });
+                super::widgets::part(ui, tr("Save the look"), |ui| {
+                    ui.horizontal(|ui| {
+                        let name = &mut self.look_name;
+                        ui.add(egui::TextEdit::singleline(name).hint_text(tr("Name of the look")).desired_width(128.0));
+                        if ui.add_enabled(!name.trim().is_empty(), egui::Button::new(tr("Save"))).on_hover_text(tr("It will wait in the Text tab, in every comic. The same name replaces the old one")).clicked() {
+                            save_text = Some((std::mem::take(name).trim().to_string(), Letters { obj: TextObj { fit: None, ..t.clone() }, size: o.size }));
+                        }
+                    });
+                });
             }
             Kind::Image(i) => {
                 if let Some(a) = self.store.get(&i.asset) {
@@ -616,6 +671,12 @@ impl App {
         }
         if let Some(i) = away {
             aim::send_away(self.page_mut(), orig.id, i);
+        }
+        if let Some((name, like)) = save_text {
+            match self.library.add_letters(&name, like) {
+                Ok(()) => self.say(tf("Look {name} saved", &[&name])),
+                Err(e) => self.fail(tf("Could not save the look: {e:#}", &[&format!("{:#}", e)])),
+            }
         }
         if let Some((name, like)) = save {
             match self.library.add_balloon(&name, like) {
@@ -1548,6 +1609,41 @@ mod tests {
             assert_eq!((b.shape, b.text.size_pt, b.air, b.tails[0].kind, b.tails[0].width), (BubbleShape::Rect, 15.0, 2.0, TailKind::Bolt, 6.0));
         }
         assert_eq!(a.page().all_objects().filter(|o| matches!(o.kind, Kind::Bubble(_))).count(), 2);
+    }
+
+    #[test]
+    fn letters_change_their_look_but_not_their_word() {
+        let mut a = App::new(&egui::Context::default(), None);
+        a.add_sfx(1, Some("MY WORD"), None);
+        let now = |a: &App| a.object.and_then(|i| a.page().object(i)).cloned().unwrap();
+        let old = now(&a);
+        let like = assets::looks()[0].1.clone();
+        assert!(a.replace_with(&Drop::Letters(Box::new(like.clone()))));
+        let new = now(&a);
+        let Kind::Text(t) = &new.kind else { unreachable!() };
+        assert_eq!((t.text.text.as_str(), new.size, t.deco.depth, t.burst), ("MY WORD", old.size, Depth::Block, false));
+        // Widths keep their proportion to the letters.
+        assert!((t.deco.depth_size / new.size[1] - like.obj.deco.depth_size / like.size[1]).abs() < 1e-3);
+        // Ordinary text stays ordinary text.
+        a.accept_drop(Drop::Text, None);
+        assert!(a.replace_with(&Drop::Sfx(0)));
+        assert!(matches!(&now(&a).kind, Kind::Text(t) if !t.stretch && !t.burst && t.text.font == "Bangers"));
+    }
+
+    #[test]
+    fn inscriptions_stay_in_the_panel_and_step_aside() {
+        let mut a = App::new(&egui::Context::default(), None);
+        let mut p = Page::print("", 120.0, 100.0);
+        p.panels = vec![Panel::new(p.trim().poly())];
+        let r = p.trim();
+        a.project.pages = vec![p];
+        for i in 0..crate::starters::INSCRIPTIONS.len() {
+            a.add_inscription(i, None);
+            let b = geom::bbox(&a.object.and_then(|i| a.page().object(i)).unwrap().corners());
+            assert!(b.x0 > r.x0 - 0.1 && b.x1 < r.x1 + 0.1 && b.y0 > r.y0 - 0.1 && b.y1 < r.y1 + 0.1, "{i} {b:?}");
+        }
+        let all: Vec<Rect> = a.page().all_objects().map(|o| geom::bbox(&o.corners())).collect();
+        assert!(!all[2].intersects(&all[3]) && !all[3].intersects(&all[4]));
     }
 
     #[test]

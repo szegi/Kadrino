@@ -4,7 +4,7 @@
 //! The drawings (shape and colour data) are not under the Apache License: all rights
 //! reserved, see LICENSE-ARTWORK.md. The code around them is under the Apache License 2.0.
 use crate::geom::noise;
-use crate::model::{Rgb, TextObj, TextStyle};
+use crate::model::{Deco, Depth, Fill, Letters, Rgb, TextObj, TextStyle, Warp};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write;
 use std::sync::OnceLock;
@@ -1222,12 +1222,58 @@ pub struct Sfx {
     pub obj: TextObj,
     pub size: [f32; 2],
     pub rot: f32,
+    /// Which of `SOUNDS` it is.
+    pub group: usize,
+}
+
+impl Sfx {
+    pub fn letters(&self) -> Letters {
+        Letters { obj: self.obj.clone(), size: self.size }
+    }
+}
+
+/// What happens in the picture and the sounds that go with it.
+pub const SOUNDS: [(&str, &[&str]); 8] = [
+    ("Hits and explosions", &["BOOM!", "THUMP!", "CRACK!", "BANG!", "BADABOOM!", "POW!", "BAM!", "CRASH!", "PEW PEW!", "RATATATA", "SLASH!", "CLANG", "THUD", "RUMBLE"]),
+    ("Movement", &["SWOOSH", "WHOOSH", "SWISH", "STOMP STOMP", "SHUFFLE", "POOF!", "SKID!", "BOING!"]),
+    ("Machines", &["RING!", "CLICK", "ZZZT!", "VROOM", "VRRROOM!", "SCREECH!", "ZAP!", "TICK TOCK", "BEEP BEEP", "HONK!"]),
+    ("Water and nature", &["SPLASH!", "PLOP", "DRIP DRIP", "SIZZLE", "RUSTLE"]),
+    ("Animals", &["GRRR", "WOOF WOOF", "MEOW", "BUZZ", "HISS", "TWEET"]),
+    ("People", &["AAAA!", "HAHAHA!", "BOO-HOO", "SNORE", "ACHOO!", "SMOOCH", "SNAP", "GASP!", "SIGH", "CLAP CLAP"]),
+    ("Food", &["CRUNCH", "YUM", "CHOMP", "GULP", "SLURP"]),
+    ("Quiet and moods", &["SILENCE…", "KNOCK KNOCK", "CREAK", "THUMP THUMP", "TA-DA!"]),
+];
+
+/// Ready looks of letters.
+pub fn looks() -> &'static [(&'static str, Letters)] {
+    static S: [OnceLock<Vec<(&'static str, Letters)>>; 2] = [const { OnceLock::new() }; 2];
+    S[crate::i18n::now() as usize].get_or_init(|| {
+        let (w, k): (Rgb, Rgb) = ([255; 3], [17; 3]);
+        let mk = |name, font: &str, fill: Rgb, (outline, outline_w): (Rgb, f32), (outline2, outline2_w): (Rgb, f32), deco: Deco| {
+            let text = TextStyle { color: fill, ..TextStyle::new(crate::i18n::tr("WOW!"), font, 36.0) };
+            (name, Letters { obj: TextObj { text, outline, outline_w, outline2, outline2_w, stretch: true, deco, ..TextObj::plain("") }, size: [52.0, 22.0] })
+        };
+        let d = Deco::default();
+        vec![
+            mk("Comic title", "Bangers", [255, 230, 60], (k, 0.9), (k, 0.0), Deco { depth: Depth::Block, depth_color: [170, 30, 30], depth_size: 3.4, fill: Fill::Fade, fill2: [255, 122, 26], ..d }),
+            mk("Hero", "Titan One", [229, 50, 45], (w, 0.8), (k, 0.7), Deco { depth: Depth::Block, depth_color: [44, 120, 220], depth_size: 3.0, depth_dir: 60.0, warp: Warp::Arch, warp_k: 0.5, ..d }),
+            mk("Old print", "Titan One", [255, 226, 90], (k, 0.8), (w, 0.6), Deco { fill: Fill::Dots, fill2: [236, 70, 60], ..d }),
+            mk("Poster", "Anton", [250, 240, 214], (k, 0.5), (k, 0.0), Deco { depth: Depth::Shadow, depth_color: [214, 60, 40], depth_size: 1.8, fill: Fill::Stripes, fill2: [240, 214, 160], ..d }),
+            mk("Neon", "Titan One", w, ([236, 60, 160], 0.6), (k, 0.0), Deco { depth: Depth::Glow, depth_color: [255, 60, 190], depth_size: 2.6, ..d }),
+            mk("Horror", "Bangers", [150, 200, 60], (k, 1.0), (k, 0.0), Deco { rough: 0.8, wild: 0.45, ..d }),
+            mk("See-through", "Anton", w, (w, 0.45), (k, 0.6), Deco { hollow: true, ..d }),
+            mk("Song", "Bangers", [130, 70, 180], (w, 0.7), (k, 0.3), Deco { warp: Warp::Ripple, warp_k: 0.6, ..d }),
+            mk("Clumsy", "Titan One", [64, 170, 84], (w, 0.7), (k, 0.6), Deco { wild: 1.0, seed: 3, ..d }),
+            mk("From afar", "Anton", [255, 214, 0], (k, 0.7), (k, 0.0), Deco { warp: Warp::Distance, warp_k: 0.9, ..d }),
+        ]
+    })
 }
 
 pub fn sfx() -> &'static [Sfx] {
     static S: [OnceLock<Vec<Sfx>>; 2] = [const { OnceLock::new() }; 2];
     S[crate::i18n::now() as usize].get_or_init(|| {
         let mk = |text: &'static str, tags, font: &str, fill: Rgb, o1: Rgb, o2: Rgb, arc, grow, slant, burst: Option<Rgb>, rot| {
+            let group = SOUNDS.iter().position(|g| g.1.contains(&text)).unwrap_or(0);
             let text = crate::i18n::tr(text);
             let n = text.chars().count() as f32;
             Sfx {
@@ -1235,6 +1281,7 @@ pub fn sfx() -> &'static [Sfx] {
                 tags,
                 size: [(n * 9.0).clamp(26.0, 74.0), if n > 6.0 { 16.0 } else { 20.0 }],
                 rot,
+                group,
                 obj: TextObj {
                     text: TextStyle { color: fill, ..TextStyle::new(text, font, 36.0) },
                     outline: o1,
@@ -1248,6 +1295,7 @@ pub fn sfx() -> &'static [Sfx] {
                     burst_color: burst.unwrap_or([255, 214, 0]),
                     stretch: true,
                     fit: None,
+                    deco: Deco::default(),
                 },
             }
         };
@@ -1303,6 +1351,21 @@ pub fn sfx() -> &'static [Sfx] {
             mk("SHUFFLE", "steps sweeping leaves", li, [120, 130, 100], w, k, 0.0, 0.0, -6.0, None, 0.0),
             mk("TA-DA!", "surprise success", bg, y, v, w, -0.4, 0.0, 0.0, Some(v), 0.0),
             mk("POOF!", "smoke vanish magic", li, w, v, k, 0.0, 0.0, 0.0, Some([200, 180, 235]), 0.0),
+            mk("THUD", "fall heavy hit", li, [90, 90, 100], w, k, 0.0, 0.0, 0.0, None, 3.0),
+            mk("RUMBLE", "earthquake storm thunder", li, [120, 90, 70], w, k, 0.0, 0.5, 0.0, None, 0.0),
+            mk("SKID!", "slip brakes slide", bg, o, w, k, 0.0, -0.5, 18.0, None, 0.0),
+            mk("BOING!", "spring jump bounce", li, g, w, k, -0.5, 0.0, 0.0, None, 0.0),
+            mk("HONK!", "horn car traffic", bg, y, k, w, 0.0, 0.5, 0.0, None, -4.0),
+            mk("SIZZLE", "frying pan fire", bg, r, y, k, 0.0, 0.0, 8.0, None, 0.0),
+            mk("RUSTLE", "leaves bushes paper", li, [90, 140, 70], w, k, 0.0, 0.0, -6.0, None, 0.0),
+            mk("BUZZ", "bee fly mosquito", bg, y, k, w, 0.0, -0.4, 0.0, None, -6.0),
+            mk("HISS", "snake cat steam", bg, g, w, k, 0.0, -0.6, 10.0, None, 0.0),
+            mk("TWEET", "bird singing", li, [90, 200, 230], w, k, 0.4, 0.0, 0.0, None, 0.0),
+            mk("GASP!", "fright surprise breath", bg, w, b, k, 0.0, 0.4, 0.0, None, 0.0),
+            mk("SIGH", "breath relief sadness", li, [110, 140, 210], w, k, 0.0, -0.6, 0.0, None, 0.0),
+            mk("CLAP CLAP", "applause hands bravo", li, o, w, k, 0.0, 0.0, 0.0, None, -4.0),
+            mk("GULP", "swallow drink fear", li, b, w, k, 0.3, 0.0, 0.0, None, 0.0),
+            mk("SLURP", "soup drink noodles", li, g, w, k, 0.0, -0.5, 0.0, None, 0.0),
         ]
     })
 }
@@ -1310,6 +1373,15 @@ pub fn sfx() -> &'static [Sfx] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_sound_has_a_group() {
+        let words: usize = SOUNDS.iter().map(|g| g.1.len()).sum();
+        assert_eq!(words, sfx().len());
+        for (i, g) in SOUNDS.iter().enumerate() {
+            assert_eq!(sfx().iter().filter(|s| s.group == i).count(), g.1.len(), "{}", g.0);
+        }
+    }
 
     #[test]
     fn outlines_have_no_colours_and_lose_nothing() {

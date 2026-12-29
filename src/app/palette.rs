@@ -126,6 +126,10 @@ const PICKED: &[(&str, &str, &str, When, Act)] = &[
     ("Replace…", "swap change", "", |a| kind(a, |k| matches!(k, Kind::Character(_))), |a, _| replace(a, Tab::People)),
     ("Replace…", "swap change", "", |a| kind(a, |k| matches!(k, Kind::Image(_))), |a, _| replace(a, Tab::Elements)),
     ("Change the look…", "balloon style swap replace", "", |a| kind(a, |k| matches!(k, Kind::Bubble(_))), |a, _| replace(a, Tab::Bubbles)),
+    ("Change the look…", "text letters style swap replace", "", |a| kind(a, |k| matches!(k, Kind::Text(_))), |a, _| {
+        a.text_part = 1;
+        replace(a, Tab::Text);
+    }),
     ("Press against the panel’s border", "balloon edge flat stick", "", |a| kind(a, |k| matches!(k, Kind::Bubble(_))), |a, _| a.press_balloon()),
     ("Speaker outside the panel", "balloon tail off", "", |a| kind(a, |k| matches!(k, Kind::Bubble(b) if b.shape.has_tail())), |a, _| a.speaker_away()),
     ("Duplicate", "copy", "Ctrl+D", any, |a, _| a.duplicate_all(&a.picked_objects(), 5.0)),

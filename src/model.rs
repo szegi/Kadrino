@@ -676,7 +676,12 @@ impl Object {
         }
         let pad = match &self.kind {
             Kind::Bubble(b) if b.aura != Aura::None => 3.0 + b.aura_size * 1.5,
-            Kind::Text(t) => 3.0 + t.outline_w + t.outline2_w + if t.burst { self.size[0] * 0.3 } else { 0.0 },
+            Kind::Text(t) => {
+                let x = &t.deco;
+                let depth = if x.depth == Depth::None { 0.0 } else { x.depth_size * 1.5 };
+                let bend = if x.warp == Warp::None { 0.0 } else { x.warp_k.abs() * self.size[1].max(self.size[0] * 0.3) * 0.7 };
+                3.0 + t.outline_w + t.outline2_w + depth + bend + (x.wild + x.rough) * t.letter(self.size) * 0.3 + if t.burst { self.size[0] * 0.3 } else { 0.0 }
+            }
             _ => 3.0,
         };
         crate::geom::bbox(&pts).grow(pad)
@@ -704,6 +709,7 @@ impl Object {
                 t.text.size_pt *= k;
                 t.outline_w *= k;
                 t.outline2_w *= k;
+                t.deco.depth_size *= k;
                 if let Some(f) = &mut t.fit {
                     (f.most_pt, f.height) = (f.most_pt * k, f.height * k);
                 }
@@ -1330,6 +1336,93 @@ pub struct TextObj {
     /// Letters as big as the room allows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fit: Option<Fit>,
+    #[serde(default, skip_serializing_if = "Deco::none")]
+    pub deco: Deco,
+}
+
+/// Ornaments of letters.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Deco {
+    pub depth: Depth,
+    pub depth_color: Rgb,
+    /// In mm.
+    pub depth_size: f32,
+    /// Direction in degrees: 0 is right, 90 is down.
+    pub depth_dir: f32,
+    pub fill: Fill,
+    /// The second colour of a gradient or pattern.
+    pub fill2: Rgb,
+    /// Outlines only, so that the picture shows through.
+    pub hollow: bool,
+    pub warp: Warp,
+    /// From -1 to 1.
+    pub warp_k: f32,
+    /// How unevenly the letters stand, from 0 to 1.
+    pub wild: f32,
+    /// Frayed edges, from 0 to 1.
+    pub rough: f32,
+    pub seed: u32,
+}
+
+impl Default for Deco {
+    fn default() -> Self {
+        Deco { depth: Depth::None, depth_color: BLACK, depth_size: 1.0, depth_dir: 45.0, fill: Fill::Solid, fill2: WHITE, hollow: false, warp: Warp::None, warp_k: 0.5, wild: 0.0, rough: 0.0, seed: 1 }
+    }
+}
+
+impl Deco {
+    fn none(&self) -> bool {
+        *self == Deco::default()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Depth {
+    None,
+    Shadow,
+    Block,
+    Glow,
+}
+
+impl Depth {
+    pub const ALL: [(Depth, &'static str); 4] = [(Depth::None, "None"), (Depth::Shadow, "Shadow"), (Depth::Block, "3D block"), (Depth::Glow, "Glow")];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Fill {
+    Solid,
+    Fade,
+    Dots,
+    Stripes,
+}
+
+impl Fill {
+    pub const ALL: [(Fill, &'static str); 4] = [(Fill::Solid, "One colour"), (Fill::Fade, "Gradient"), (Fill::Dots, "Print dots"), (Fill::Stripes, "Stripes")];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Warp {
+    None,
+    Wave,
+    /// Many small waves, as in a song.
+    Ripple,
+    Bulge,
+    Rise,
+    Arch,
+    Distance,
+}
+
+impl Warp {
+    pub const ALL: [(Warp, &'static str); 7] =
+        [(Warp::None, "None"), (Warp::Wave, "Wave"), (Warp::Ripple, "Small waves"), (Warp::Bulge, "Bulge"), (Warp::Rise, "Uphill"), (Warp::Arch, "Arch"), (Warp::Distance, "Into the distance")];
+}
+
+/// A look of letters: an example of them together with its size, to which all widths belong.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Letters {
+    pub obj: TextObj,
+    pub size: P,
 }
 
 /// The room of a caption that chooses the size of its letters by itself.
@@ -1349,6 +1442,25 @@ pub enum Hold {
 }
 
 impl TextObj {
+    /// Roughly how high one letter is, in mm.
+    pub fn letter(&self, size: P) -> f32 {
+        let lines = self.text.text.lines().count().max(1) as f32;
+        (if self.stretch { size[1] / lines } else { self.text.size_pt * crate::text::PT * 0.7 }).max(0.1)
+    }
+
+    /// Takes over the look of other letters. The words, their size and place stay.
+    pub fn wear(&mut self, like: &Letters, size: P) {
+        let k = self.letter(size) / like.obj.letter(like.size);
+        let mut t = like.obj.clone();
+        t.text = TextStyle { text: std::mem::take(&mut self.text.text), size_pt: self.text.size_pt, align: self.text.align, vertical: self.text.vertical, arc: self.text.arc, line_h: self.text.line_h, ..t.text };
+        (t.stretch, t.fit) = (self.stretch, self.fit);
+        t.burst &= t.stretch;
+        for w in [&mut t.outline_w, &mut t.outline2_w, &mut t.deco.depth_size] {
+            *w *= k;
+        }
+        *self = t;
+    }
+
     pub fn plain(text: &str) -> Self {
         TextObj {
             text: TextStyle { caps: false, ..TextStyle::new(text, "Comic Neue Bold", 14.0) },
@@ -1363,6 +1475,7 @@ impl TextObj {
             burst_color: [255, 214, 0],
             stretch: false,
             fit: None,
+            deco: Deco::default(),
         }
     }
 }
@@ -1600,7 +1713,15 @@ impl Project {
                 match &o.kind {
                     Kind::Character(c) => [c.top, c.bottom, c.hair_color].into_iter().for_each(&mut add),
                     Kind::Bubble(b) => [b.fill, b.stroke, b.text.color].into_iter().for_each(&mut add),
-                    Kind::Text(t) => [t.text.color, t.outline].into_iter().for_each(&mut add),
+                    Kind::Text(t) => {
+                        [t.text.color, t.outline].into_iter().for_each(&mut add);
+                        if t.deco.fill != Fill::Solid {
+                            add(t.deco.fill2);
+                        }
+                        if t.deco.depth != Depth::None {
+                            add(t.deco.depth_color);
+                        }
+                    }
                     Kind::Stroke(s) => add(s.color),
                     _ => {}
                 }

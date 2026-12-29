@@ -191,6 +191,57 @@ pub fn label(text: &str, r: Rect, head: Option<[f32; 3]>) -> Object {
     Object { name: "Label".into(), ..caption(text, at, w, em * 2.6, em, Hold::Bottom) }
 }
 
+/// Ready inscriptions and what stands in them.
+pub const INSCRIPTIONS: [(&str, &str); 7] = [
+    ("Story title", "Story title"),
+    ("Authors", "Story and art: first and last name"),
+    ("Place and time", "Old town, 8 in the morning"),
+    ("Meanwhile", "Meanwhile…"),
+    ("Later", "Three hours later…"),
+    ("To be continued", "To be continued…"),
+    ("The End", "The End"),
+];
+
+/// A ready inscription in its usual place in the rectangle `r`; `pt` is the size of ordinary letters.
+pub fn inscription(i: usize, r: Rect, pt: f32) -> Object {
+    let (name, text) = INSCRIPTIONS[i];
+    let text = tr(text);
+    let gap = (r.w().min(r.h()) * 0.05).clamp(1.0, 6.0);
+    let mut o = match i {
+        0 | 6 => {
+            let mut l = assets::looks()[0].1.clone();
+            let n = text.chars().count() as f32;
+            let w = (r.w() * 0.86).min(r.h() * 0.3 * n * 0.42);
+            let size = [w, w / (n * 0.42)];
+            let k = size[1] / l.size[1];
+            l.obj.text.text = text.into();
+            l.obj.outline_w *= k;
+            l.obj.deco.depth_size *= k;
+            let y = if i == 0 { r.y0 + gap + size[1] * 0.55 } else { r.y1 - gap - size[1] * 0.65 };
+            Object::new(name, [r.center()[0], y], size, Kind::Text(l.obj))
+        }
+        1 => {
+            let mut t = TextObj::plain(text);
+            t.text = TextStyle { size_pt: pt, align: Align::Center, ..t.text };
+            (t.outline_w, t.outline) = (pt * 0.03, WHITE);
+            let mut o = Object::new(name, r.center(), [r.w() * 0.9, 1.0], Kind::Text(t));
+            crate::app::refit(&mut o);
+            o.pos = [r.center()[0], r.y1 - gap - o.size[1] / 2.0];
+            o
+        }
+        _ => {
+            let mut b = BubbleObj::new(Caption, text);
+            b.text.size_pt = pt;
+            let size = crate::bubble::size_within(&b, r.w() * 0.8);
+            let half = [size[0] / 2.0 + gap, size[1] / 2.0 + gap];
+            let at = if i == 5 { [r.x1 - half[0], r.y1 - half[1]] } else { [r.x0 + half[0], r.y0 + half[1]] };
+            Object::new(name, at, size, Kind::Bubble(b))
+        }
+    };
+    o.pop = Pop::Full;
+    o
+}
+
 fn webtoon() -> (Page, bool) {
     let mut p = Page::webtoon("Episode 1", 430.0);
     let mut y = 12.0;

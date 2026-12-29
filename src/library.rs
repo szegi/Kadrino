@@ -45,6 +45,8 @@ pub struct Library {
     pub people: Vec<(String, crate::assets::CharSpec)>,
     /// Looks of balloons under names of one's own.
     pub balloons: Vec<(String, crate::model::BubbleObj)>,
+    /// Looks of letters under names of one's own.
+    pub letters: Vec<(String, crate::model::Letters)>,
     /// Things cut out of pictures, for stamping the edges of panels.
     pub stamps: Vec<Asset>,
 }
@@ -55,13 +57,14 @@ impl Library {
     }
 
     pub fn at(dir: Option<PathBuf>) -> Self {
-        let mut l = Library { dir, items: vec![], layouts: vec![], people: vec![], balloons: vec![], stamps: vec![] };
+        let mut l = Library { dir, items: vec![], layouts: vec![], people: vec![], balloons: vec![], letters: vec![], stamps: vec![] };
         if let Some(d) = &l.dir {
             let _ = std::fs::create_dir_all(d.join("fonts"));
             l.items = std::fs::read(d.join("index.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
             l.layouts = std::fs::read(d.join("layouts.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
             l.people = std::fs::read(d.join("characters.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
             l.balloons = std::fs::read(d.join("balloons.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+            l.letters = std::fs::read(d.join("letters.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
             l.stamps = std::fs::read(d.join("stamps.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
             // A font is a set of files "Name.0.ttf", "Name.1.ttf".
             let mut fonts: std::collections::BTreeMap<String, Vec<PathBuf>> = Default::default();
@@ -150,6 +153,26 @@ impl Library {
     fn save_balloons(&self) -> Result<()> {
         let d = self.dir.as_ref().context(crate::i18n::tr("No data folder"))?;
         std::fs::write(d.join("balloons.json"), serde_json::to_vec_pretty(&self.balloons)?)?;
+        Ok(())
+    }
+
+    /// Adds a look of letters; the same name replaces the previous one.
+    pub fn add_letters(&mut self, name: &str, b: crate::model::Letters) -> Result<()> {
+        self.letters.retain(|x| x.0 != name);
+        self.letters.insert(0, (name.into(), b));
+        self.save_letters()
+    }
+
+    pub fn remove_letters(&mut self, i: usize) -> Result<()> {
+        if i < self.letters.len() {
+            self.letters.remove(i);
+        }
+        self.save_letters()
+    }
+
+    fn save_letters(&self) -> Result<()> {
+        let d = self.dir.as_ref().context(crate::i18n::tr("No data folder"))?;
+        std::fs::write(d.join("letters.json"), serde_json::to_vec_pretty(&self.letters)?)?;
         Ok(())
     }
 

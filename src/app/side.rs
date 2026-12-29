@@ -368,24 +368,39 @@ impl App {
 
     fn text_tab(&mut self, ui: &mut Ui) {
         title(ui, "Text and sounds", SHAPE_HINT);
+        let one = self.more.is_empty() && self.object.and_then(|id| self.page().object(id)).is_some_and(|o| matches!(o.kind, Kind::Text(_)));
+        self.swap_row(ui, one);
         let r = ui.add_sized(vec2(ui.available_width(), 34.0), egui::Button::new(tr("Add plain text")).sense(Sense::click_and_drag()));
         self.offer(&r, Drop::Text);
-        if ui.add_sized(vec2(ui.available_width(), 28.0), egui::Button::new(tr("Meme text, top and bottom"))).on_hover_text(tr("Big white letters with a black outline")).clicked() {
-            self.add_meme_text();
-        }
-        if ui.add_sized(vec2(ui.available_width(), 28.0), egui::Button::new(tr("Label for a person or a thing"))).on_hover_text(tr("A short caption over the selected character, as in memes")).clicked() {
-            self.add_label();
-        }
         ui.add_space(4.0);
+        switch(ui, &[(0, "Sounds"), (1, "Letters"), (2, "Inscriptions")], &mut self.text_part);
+        ui.add_space(4.0);
+        match self.text_part {
+            1 => return self.letters_part(ui),
+            2 => return self.inscriptions_part(ui),
+            _ => {}
+        }
         self.search_field(ui, tr("Search, e.g. explosion, water, steps"));
         let q = self.search.trim().to_lowercase();
-        let list: Vec<usize> = (0..assets::sfx().len()).filter(|&i| q.is_empty() || assets::found(&q, assets::sfx()[i].tags) || assets::sfx()[i].text.to_lowercase().contains(&q)).collect();
+        if q.is_empty() {
+            let all: Vec<(usize, &str)> = std::iter::once((0, "All")).chain(assets::SOUNDS.iter().enumerate().map(|(i, g)| (i + 1, g.0))).collect();
+            chips(ui, &all, &mut self.sounds);
+            ui.add_space(4.0);
+        }
+        let group = self.sounds;
+        let list: Vec<usize> = (0..assets::sfx().len())
+            .filter(|&i| {
+                let x = &assets::sfx()[i];
+                if q.is_empty() { group == 0 || x.group + 1 == group } else { assets::found(&q, x.tags) || x.text.to_lowercase().contains(&q) }
+            })
+            .collect();
         // One's own word: the same styles, but with the typed text.
         let own = self.search.trim().to_uppercase();
         let custom = list.is_empty() && own.chars().count() <= 16;
         let list = if custom { (0..assets::sfx().len()).collect() } else { list };
         if custom {
             ui.label(tf("Not in the set. Choose a style for “{own}”.", &[&own]));
+            self.letter_cards(ui, Some(&own));
         } else if list.is_empty() {
             ui.label(tr("Nothing found. For your own sound effect type up to 16 characters."));
         }
@@ -400,6 +415,70 @@ impl App {
             let r = card(ui, size, t.as_ref(), "", false).on_hover_text(if custom { &own } else { x.text });
             s.offer(&r, if custom { Drop::OwnSfx(i, own.clone()) } else { Drop::Sfx(i) });
         });
+    }
+
+    /// Ready looks of letters; `own` is a word typed in the search field.
+    fn letter_cards(&mut self, ui: &mut Ui, own: Option<&str>) {
+        let all = assets::looks();
+        self.cards(ui, 120.0, 100.0, all.len(), |s, ui, i, size| {
+            let (name, l) = &all[i];
+            let t = s.thumb(ui.ctx(), &format!("letters{i}"), || letters_picture(l));
+            let r = card(ui, size, t.as_ref(), name, false);
+            let mut l = l.clone();
+            if let Some(w) = own {
+                l.size[0] = (l.size[0] * super::wide(&l.obj.text, w)).max(8.0);
+                l.obj.text.text = w.into();
+            }
+            s.offer(&r, Drop::Letters(Box::new(l)));
+        });
+    }
+
+    /// Looks of letters: one's own and ready ones.
+    fn letters_part(&mut self, ui: &mut Ui) {
+        let mine = self.library.letters.clone();
+        if !mine.is_empty() {
+            section(ui, "My looks");
+            let mut gone = None;
+            self.cards(ui, 120.0, 100.0, mine.len(), |s, ui, i, size| {
+                let (name, l) = &mine[i];
+                let t = s.thumb(ui.ctx(), &format!("my letters {l:?}"), || letters_picture(l));
+                let r = card(ui, size, t.as_ref(), name, false).on_hover_text(tr("Right mouse button: delete"));
+                r.context_menu(|ui| {
+                    if ui.button(tr("Delete the look")).clicked() {
+                        gone = Some(i);
+                        ui.close();
+                    }
+                });
+                s.offer(&r, Drop::Letters(Box::new(l.clone())));
+            });
+            if let Some(i) = gone
+                && let Err(e) = self.library.remove_letters(i)
+            {
+                self.fail(tf("Could not delete the look: {e:#}", &[&format!("{:#}", e)]));
+            }
+            section(ui, "Decorative letters");
+        }
+        self.letter_cards(ui, None);
+    }
+
+    /// Titles, places and other ready words.
+    fn inscriptions_part(&mut self, ui: &mut Ui) {
+        let all = &crate::starters::INSCRIPTIONS;
+        self.cards(ui, 120.0, 100.0, all.len(), |s, ui, i, size| {
+            let t = s.thumb(ui.ctx(), &format!("inscription{i}"), || {
+                let r = Rect::new(0.0, 0.0, 46.0, 25.0);
+                (vec![crate::starters::inscription(i, r, if i == 1 { 7.5 } else { 11.0 })], [r.x1, r.y1])
+            });
+            let r = card(ui, size, t.as_ref(), all[i].0, false);
+            s.offer(&r, Drop::Inscription(i));
+        });
+        ui.add_space(4.0);
+        if ui.add_sized(vec2(ui.available_width(), 28.0), egui::Button::new(tr("Meme text, top and bottom"))).on_hover_text(tr("Big white letters with a black outline")).clicked() {
+            self.add_meme_text();
+        }
+        if ui.add_sized(vec2(ui.available_width(), 28.0), egui::Button::new(tr("Label for a person or a thing"))).on_hover_text(tr("A short caption over the selected character, as in memes")).clicked() {
+            self.add_label();
+        }
     }
 
     // ------------------------------------------------------------ characters
@@ -1469,4 +1548,11 @@ pub fn person_look(ui: &mut Ui, c: &mut CharSpec, id: &str) -> bool {
         super::widgets::tick(ui, &mut c.glasses, tr("Glasses"));
     });
     *c != before
+}
+
+/// A picture of letters for a card.
+fn letters_picture(l: &Letters) -> (Vec<Object>, P) {
+    let far = l.obj.deco.depth_size.min(l.size[1]) + 6.0;
+    let room = [l.size[0] + far * 2.0, l.size[1] * 1.3 + far];
+    (vec![Object::new("", [room[0] / 2.0, room[1] / 2.0], l.size, Kind::Text(l.obj.clone()))], room)
 }

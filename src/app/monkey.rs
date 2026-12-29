@@ -129,6 +129,10 @@ fn monkey_fits() {
                 b.tails.push(Tail { tip: [-20.0, 20.0], width: 4.0, kind, ..Tail::default() });
                 layer.objects.push(Object::new("pressed", [90.0, 40.0], [30.0, 15.0], Kind::Bubble(b)));
             }
+            for (i, (fill, _)) in Fill::ALL.into_iter().enumerate() {
+                let deco = Deco { fill, depth: Depth::ALL[i].0, warp: Warp::ALL[i + 1].0, wild: 0.5, rough: 0.5, ..Deco::default() };
+                layer.objects.push(Object::new("ornament", [60.0, 20.0], [40.0, 15.0], Kind::Text(TextObj { deco, stretch: i % 2 == 0, burst: i == 0, ..TextObj::plain("Ornament") })));
+            }
             p.pages[0].panels[0].sketch = Some(Sketch::default());
             app.reset(p, None);
             app.tab = tab.0;

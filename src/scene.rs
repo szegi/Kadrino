@@ -4,6 +4,7 @@ use crate::assets::{frame, hex};
 use crate::bubble;
 use crate::geom::{self, add, bbox, lerp, mul, noise, norm, sub};
 use crate::model::*;
+use crate::ornament;
 use crate::sketch::Hand;
 use crate::text::{self, Fonts};
 use std::collections::HashMap;
@@ -795,7 +796,9 @@ impl Svg<'_> {
     }
 
     fn text(&mut self, t: &TextObj, size: P) {
-        let fonts = Fonts::of(&t.text);
+        let (x, letter) = (&t.deco, t.letter(size));
+        let mut fonts = Fonts::of(&t.text);
+        fonts.wild = (x.wild.clamp(0.0, 1.0), x.seed);
         let wrap = if t.stretch { f32::MAX } else { size[0] };
         let Some(l) = text::layout_in(&t.text, t.text.size_pt, wrap) else {
             return;
@@ -804,7 +807,16 @@ impl Svg<'_> {
         if t.stretch {
             stretch(&mut c, t, size);
         }
-        let d = text::to_d(&c);
+        // Only ornaments need letters made of short pieces.
+        let fine = x.warp != Warp::None || x.rough > 0.0;
+        let mut lines = if fine || x.depth == Depth::Block || x.fill != Fill::Solid { ornament::contours(&c, letter * 0.045) } else { vec![] };
+        if fine {
+            let r = ornament::area(&lines);
+            for p in lines.iter_mut().flatten() {
+                *p = ornament::fray(ornament::warp(x.warp, x.warp_k, *p, r, letter), x.rough, letter, x.seed);
+            }
+        }
+        let d = if fine { lines.iter().map(|l| path_d(l)).collect() } else { text::to_d(&c) };
         if t.burst {
             let n = 13;
             let star: Vec<P> = (0..n * 2)
@@ -816,12 +828,56 @@ impl Svg<'_> {
                 .collect();
             let _ = write!(self.out, r##"<path d="{}" fill="{}" stroke="{}" stroke-width="0.9"/>"##, path_d(&star), hex(t.burst_color), hex(t.outline2));
         }
-        for (w, col) in [(t.outline_w + t.outline2_w, t.outline2), (t.outline_w, t.outline)] {
-            if w > 0.0 {
-                let _ = write!(self.out, r##"<path d="{d}" fill="{0}" stroke="{0}" stroke-width="{1}" stroke-linejoin="round"/>"##, hex(col), w * 2.0);
+        // See-through letters without any outline would vanish.
+        let bare = x.hollow && t.outline_w + t.outline2_w <= 0.0;
+        let edge = if bare { letter * 0.03 } else { t.outline_w + t.outline2_w };
+        let layer = |w: f32, col: Rgb| format!(r##"fill="{}" stroke="{}" stroke-width="{:.3}" stroke-linejoin="round""##, if x.hollow { "none".into() } else { hex(col) }, hex(col), w * 2.0);
+        let (sn, cs) = x.depth_dir.to_radians().sin_cos();
+        let far = [cs * x.depth_size, sn * x.depth_size];
+        match x.depth {
+            Depth::None => {}
+            Depth::Block if !x.hollow => {
+                let sides = ornament::sides(&lines, far);
+                let back = if t.outline2_w > 0.0 { vec![(edge, t.outline2), (t.outline_w, x.depth_color)] } else { vec![(edge, x.depth_color)] };
+                for (w, col) in back {
+                    let how = layer(w, col);
+                    let _ = write!(self.out, r##"<path d="{sides}" {how}/><path d="{d}" transform="translate({:.3} {:.3})" {how}/>"##, far[0], far[1]);
+                }
+            }
+            Depth::Shadow | Depth::Block => {
+                let _ = write!(self.out, r##"<path d="{d}" transform="translate({:.3} {:.3})" {}/>"##, far[0], far[1], layer(edge, x.depth_color));
+            }
+            Depth::Glow => {
+                for i in (1..=6).rev() {
+                    let _ = write!(self.out, r##"<path d="{d}" fill="none" stroke="{}" stroke-opacity="0.16" stroke-linejoin="round" stroke-width="{:.3}"/>"##, hex(x.depth_color), (edge + x.depth_size * i as f32 / 6.0) * 2.0);
+                }
             }
         }
-        let _ = write!(self.out, r##"<path d="{d}" fill="{}"/>"##, hex(t.text.color));
+        for (w, col) in [(t.outline_w + t.outline2_w, t.outline2), (t.outline_w, t.outline)] {
+            if w > 0.0 {
+                let _ = write!(self.out, r##"<path d="{d}" {}/>"##, layer(w, col));
+            }
+        }
+        if x.hollow {
+            if bare {
+                let _ = write!(self.out, r##"<path d="{d}" {}/>"##, layer(edge, t.text.color));
+            }
+            return;
+        }
+        let ink = hex(t.text.color);
+        if x.fill == Fill::Solid || lines.is_empty() {
+            let _ = write!(self.out, r##"<path d="{d}" fill="{ink}"/>"##);
+            return;
+        }
+        let (r, ink2) = (ornament::area(&lines), hex(x.fill2));
+        if x.fill == Fill::Fade {
+            let id = self.id();
+            let _ = write!(self.out, r##"<linearGradient id="{id}" gradientUnits="userSpaceOnUse" x1="0" y1="{:.3}" x2="0" y2="{:.3}"><stop offset="0" stop-color="{ink}"/><stop offset="1" stop-color="{ink2}"/></linearGradient><path d="{d}" fill="url(#{id})"/>"##, r.y0, r.y1);
+        } else {
+            let marks = if x.fill == Fill::Dots { ornament::dots(r, letter) } else { ornament::stripes(r, letter) };
+            let id = self.clip(&d);
+            let _ = write!(self.out, r##"<path d="{d}" fill="{ink}"/><g clip-path="url(#{id})"><path d="{marks}" fill="{ink2}"/></g>"##);
+        }
     }
 
     fn stroke(&mut self, s: &StrokeObj, size: P) {
@@ -1150,6 +1206,37 @@ fn smooth(p: &[P]) -> Vec<P> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ornaments_of_letters_draw_with_every_text() {
+        let mut all = vec![];
+        for (warp, _) in Warp::ALL {
+            for (n, (depth, _)) in Depth::ALL.into_iter().enumerate() {
+                let fill = Fill::ALL[n].0;
+                all.extend([false, true].map(|hollow| Deco { warp, depth, fill, hollow, rough: n as f32 / 3.0, wild: 0.5, ..Deco::default() }));
+            }
+        }
+        for deco in all {
+            for (words, stretch) in [("BOOM!", true), ("Two\nlines", true), ("Ordinary text", false), ("", true), (" ", false), (".", true)] {
+                let t = TextObj { deco, stretch, outline_w: 0.5, ..TextObj::plain(words) };
+                let o = Object::new("", [50.0, 50.0], [40.0, 15.0], Kind::Text(t.clone()));
+                // Old programs did not have ornaments, and a plain text does not mention them.
+                let copy: Object = serde_json::from_str(&serde_json::to_string(&o).unwrap()).unwrap();
+                assert_eq!(copy, o);
+                let mut p = Page::print("", 100.0, 100.0);
+                p.panels.clear();
+                p.objects = vec![o.clone()];
+                let r = o.bounds();
+                let pm = crate::render::Store::default().render(&p, Rect::new(0.0, 0.0, 100.0, 100.0), 2.0, true).unwrap();
+                let back = pm.pixel(1, 1).unwrap();
+                for (i, px) in pm.pixels().iter().enumerate() {
+                    let at = [(i % pm.width() as usize) as f32 / 2.0, (i / pm.width() as usize) as f32 / 2.0];
+                    assert!(*px == back || (at[0] > r.x0 - 1.0 && at[0] < r.x1 + 1.0 && at[1] > r.y0 - 1.0 && at[1] < r.y1 + 1.0), "{deco:?} {words} {at:?} {r:?}");
+                }
+            }
+        }
+        assert!(!serde_json::to_string(&TextObj::plain("x")).unwrap().contains("deco"));
+    }
 
     #[test]
     fn cover_always_covers_and_centres_focus() {

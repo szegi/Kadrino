@@ -22,6 +22,7 @@ pub mod library;
 pub mod model;
 pub mod numbers;
 pub mod online;
+pub mod ornament;
 pub mod pets;
 pub mod photo;
 pub mod render;
