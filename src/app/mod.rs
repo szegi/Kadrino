@@ -140,6 +140,13 @@ pub enum Drop {
     Stamp(Arc<crate::stamp::Cut>),
 }
 
+/// What the line drawn next on the page is for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LinePen {
+    NewText,
+    For(u64),
+}
+
 pub struct Brush {
     pub width: f32,
     pub color: Rgb,
@@ -426,6 +433,7 @@ pub struct App {
     /// The next drag on the canvas draws a balloon outline.
     pub texts: texts::Texts,
     pub bubble_pen: bool,
+    pub line_pen: Option<LinePen>,
     /// The next outline in the Tones tab marks where the tone goes.
     pub tone_pen: bool,
     /// The name typed when saving one's own layout.
@@ -617,6 +625,7 @@ impl App {
             show_help: false,
             texts: Default::default(),
             bubble_pen: false,
+            line_pen: None,
             tone_pen: false,
             layout_name: String::new(),
             roomy: false,
@@ -1056,7 +1065,7 @@ impl App {
     pub fn retext(&mut self, mut new: Object) {
         let Some(old) = self.page().object(new.id).cloned() else { return };
         if let (Kind::Text(a), Kind::Text(b)) = (&old.kind, &new.kind)
-            && b.stretch && a.stretch && a.text.text != b.text.text && !b.text.text.trim().is_empty() && !a.text.text.trim().is_empty()
+            && new.track.is_none() && b.stretch && a.stretch && a.text.text != b.text.text && !b.text.text.trim().is_empty() && !a.text.text.trim().is_empty()
         {
             new.size[0] = (new.size[0] * wide(&a.text, &b.text.text)).clamp(3.0, 2000.0);
         }
@@ -1112,6 +1121,71 @@ impl App {
         self.aim_tail(id, None);
         self.bubble_pen = false;
         self.write_here();
+    }
+
+    /// The next line drawn on the page will lead a text or a picture.
+    pub fn take_line_pen(&mut self, what: LinePen) {
+        (self.bubble_pen, self.tone_pen) = (false, false);
+        self.editing = None;
+        self.line_pen = Some(what);
+        self.say("Draw a line on the page. Escape cancels");
+    }
+
+    /// A line drawn on the page gets its text or picture.
+    pub fn use_line(&mut self, drawn: &[P]) {
+        let Some(pen) = self.line_pen else { return };
+        let pts = crate::track::few(drawn);
+        if pts.windows(2).map(|w| geom::len(sub(w[1], w[0]))).sum::<f32>() < 5.0 {
+            return self.say("This line is too short. Draw a longer one");
+        }
+        self.line_pen = None;
+        match pen {
+            LinePen::NewText => {
+                let mut o = Object::new("Text", pts[0], [60.0, 8.0], Kind::Text(TextObj::plain(tr("Type text"))));
+                o.lay_along(&pts);
+                if let Kind::Text(t) = &mut o.kind {
+                    // Readable on any background, and smaller when the line is short.
+                    (t.text.size_pt, t.outline_w) = (20.0, 0.8);
+                }
+                o.pop = Pop::Full;
+                self.put(self.page().panel_at(pts[pts.len() / 2]), L_TEXT, o);
+                self.write_here();
+            }
+            LinePen::For(id) => {
+                if let Some(o) = self.page_mut().object_mut(id) {
+                    o.lay_along(&pts);
+                }
+                self.line_home(id);
+            }
+        }
+    }
+
+    /// A thing goes to the panel of its line, and a line through several panels runs above their borders.
+    pub fn line_home(&mut self, id: u64) {
+        let Some(o) = self.page().object(id) else { return };
+        let mut under: Vec<Option<u64>> = o.track_points().iter().map(|p| self.page().panel_at(*p)).collect();
+        under.dedup();
+        if under.len() > 1
+            && let Some(o) = self.page_mut().object_mut(id)
+            && o.pop == Pop::None
+        {
+            o.pop = Pop::Full;
+        }
+        self.settle(&[id]);
+    }
+
+    /// Lays an object along one of the ready lines, where it stands now.
+    pub fn ready_line(&mut self, id: u64, kind: usize) {
+        let Some(o) = self.page().object(id) else { return };
+        let area = self.page().owner(id).and_then(|k| self.page().panel(k)).map_or(self.page().trim(), |k| k.bbox());
+        let r = area.grow(-area.w().min(area.h()) * 0.12);
+        let w = if o.track.is_some() && !o.fills_panel() { o.size[0].max(o.size[1]) } else { r.w() * if kind > 2 { 0.6 } else { 0.8 } };
+        let w = w.min(if kind > 2 { r.w().min(r.h()) } else { r.w() }).max(8.0);
+        let at = if o.fills_panel() { r.center() } else { o.pos };
+        let at = [at[0].clamp(r.x0 + w / 2.0, (r.x1 - w / 2.0).max(r.x0 + w / 2.0)), at[1].clamp(r.y0, r.y1)];
+        if let Some(o) = self.page_mut().object_mut(id) {
+            o.lay_along(&crate::track::ready(kind, at, w));
+        }
     }
 
     /// Copies the lettering and line of the selected balloon to all balloons of the project.
@@ -2136,7 +2210,7 @@ impl App {
                 }
             }
             // With nothing to interrupt, Escape clears the selection.
-            if self.editing.is_none() && self.drag.is_none() && self.tool == PanelTool::Edit && !self.bubble_pen && !self.tone_pen {
+            if self.editing.is_none() && self.drag.is_none() && self.tool == PanelTool::Edit && !self.bubble_pen && !self.tone_pen && self.line_pen.is_none() {
                 if self.object.is_none() && self.panels.is_empty() {
                     self.page_asked = false;
                 }
@@ -2153,6 +2227,7 @@ impl App {
                 self.tab = self.back_tab;
             }
             self.bubble_pen = false;
+            self.line_pen = None;
             self.tone_pen = false;
             self.tool = PanelTool::Edit;
         }
@@ -2861,6 +2936,10 @@ fn wide(t: &TextStyle, new: &str) -> f32 {
 
 /// Fits the object's size to the text after it changed.
 pub fn refit(o: &mut Object) {
+    // The size of a text on a line is the size of the line.
+    if o.track.is_some() {
+        return;
+    }
     match &mut o.kind {
         // An empty balloon stays as it was: it waits for words, for example in a worksheet.
         Kind::Bubble(b) if b.text.text.trim().is_empty() => {}

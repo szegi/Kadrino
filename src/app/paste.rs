@@ -413,10 +413,16 @@ impl App {
         };
         if !fill {
             let k = (o.size[0] / a.w).min(o.size[1] / a.h);
-            o.size = [a.w * k, a.h * k];
+            // Pictures on a line keep the line and their width.
+            if let Some(t) = &mut o.track {
+                t.home = [t.home[0], t.home[0] * a.h / a.w.max(0.001)];
+            } else {
+                o.size = [a.w * k, a.h * k];
+            }
         }
         if !matches!(o.kind, Kind::Image(_)) {
             (o.rot, o.flip) = (0.0, false);
+            o.leave_track();
             o.spots.clear();
         }
         o.kind = Kind::Image(ImageObj { asset: a.id.clone(), fill, focus: a.focus, zoom: 1.0, tile, recolor: Default::default(), photo: Default::default(), origin: None, turn: 0.0, shift: [0.0; 2] });
@@ -801,6 +807,29 @@ mod tests {
         let Kind::Image(i) = &o.kind else { panic!("not a drawing") };
         assert_eq!((a.store.get(&i.asset).unwrap().ext.as_str(), o.pos), ("svg", [20.0, 70.0]));
         assert!(svg_code("I like <svg> tags").is_none());
+    }
+
+    #[test]
+    fn a_line_drawn_elsewhere_takes_its_pictures_along() {
+        let mut a = app();
+        let o = Object::new("", [50.0, 20.0], [20.0, 8.0], Kind::Text(TextObj::plain("Hey")));
+        let (id, first) = (o.id, a.page().panels[0].id);
+        a.page_mut().insert(Some(first), L_TEXT, o);
+        let to = a.page().panels.iter().find(|k| Some(k.id) != a.page().owner(id)).map(|k| (k.id, k.bbox())).unwrap();
+        let y = to.1.center()[1];
+        a.take_line_pen(super::super::LinePen::For(id));
+        a.use_line(&[[to.1.x0 + 5.0, y], [to.1.x1 - 5.0, y]]);
+        assert_eq!((a.line_pen, a.page().owner(id), a.page().object(id).unwrap().pop), (None, Some(to.0), Pop::None));
+        // Through several panels it runs above their borders.
+        let (p, q) = (a.page().panels[0].bbox().center(), a.page().panels.last().unwrap().bbox().center());
+        a.take_line_pen(super::super::LinePen::For(id));
+        a.use_line(&[p, crate::geom::lerp(p, q, 0.5), q]);
+        assert_eq!(a.page().object(id).unwrap().pop, Pop::Full);
+        // A click instead of a line changes nothing and keeps the pen.
+        let was = a.page().object(id).cloned();
+        a.take_line_pen(super::super::LinePen::For(id));
+        a.use_line(&[p]);
+        assert!(a.line_pen.is_some() && a.page().object(id).cloned() == was);
     }
 
     #[test]

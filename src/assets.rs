@@ -1045,6 +1045,9 @@ fn build() -> Vec<Elem> {
     add("pr-cloud", "Cloud", "Props", "cloud sky weather", 240.0, 140.0, ink(r##"<path d="M50 126Q8 126 12 90Q16 62 50 62Q56 22 98 20Q136 18 148 50Q188 38 200 70Q232 74 228 100Q224 126 190 126z" fill="#ffffff"/>"##.into(), 5.0));
     add("pr-moon", "Moon", "Props", "moon night", 150.0, 170.0, ink(r##"<path d="M108 14Q30 30 40 92Q50 148 128 146Q92 172 50 152Q6 128 12 76Q24 12 108 14z" fill="#ffe88a"/>"##.into(), 5.0));
     add("pr-umbrella", "Umbrella", "Props", "umbrella rain", 220.0, 230.0, ink(r##"<path d="M110 70V196Q110 220 90 218Q74 216 76 198" fill="none" stroke-width="9"/><path d="M8 110Q14 14 110 12Q206 14 212 110Q196 90 178 110Q160 90 144 110Q126 90 110 110Q94 90 76 110Q60 90 42 110Q24 90 8 110z" fill="#3c8ee0"/><path d="M110 12Q70 40 76 110M110 12Q150 40 144 110" fill="none"/>"##.into(), 5.0));
+    // Prints point to the right, the way a line on the page usually runs.
+    add("pr-shoe", "Shoe print", "Props", "footprint step track foot walk", 200.0, 90.0, r##"<g fill="#3a3438"><path d="M80 24C110 6 162 4 182 22C200 40 192 70 166 76C136 82 104 74 80 66Q74 45 80 24z"/><path d="M62 24C36 16 10 24 8 45C10 66 36 72 62 64Q56 44 62 24z"/></g><path d="M104 20L98 66M126 14L120 72M148 12L143 74M168 16L164 72M38 24L36 64" fill="none" stroke="#fff" stroke-width="5"/>"##.into());
+    add("pr-paw", "Paw print", "Props", "footprint step track animal walk", 120.0, 120.0, r##"<g fill="#3a3438"><path d="M14 60C14 34 40 30 54 40C70 50 70 70 54 80C40 90 14 86 14 60z"/><ellipse cx="48" cy="18" rx="15" ry="11"/><ellipse cx="86" cy="38" rx="17" ry="11" transform="rotate(-14 86 38)"/><ellipse cx="86" cy="82" rx="17" ry="11" transform="rotate(14 86 82)"/><ellipse cx="48" cy="102" rx="15" ry="11"/></g>"##.into());
 
     // --- paper: seamless tiles
     let paper = |base: &str, spot: &str, n: u32, seed: u32| {

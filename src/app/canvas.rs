@@ -34,6 +34,10 @@ pub enum Drag {
     /// Freehand outline of a new balloon.
     DrawBubble { pts: Vec<P> },
     DrawTone { pts: Vec<P> },
+    /// A line for a text or pictures.
+    DrawLine { pts: Vec<P> },
+    /// A point of such a line.
+    Track { id: u64, index: usize },
     /// Centre of the effect's rays.
     RayCenter { id: u64 },
     /// Moving the picture inside its panel.
@@ -248,7 +252,7 @@ impl App {
 
     /// An empty panel offers the first things to put in it.
     fn empty_panel(&mut self, ui: &Ui, m: &Map, resp: &egui::Response) {
-        if self.drag.is_some() || self.tab == Tab::Draw || self.bubble_pen || self.tone_pen || self.tool != PanelTool::Edit || self.start || self.export.open || self.palette.is_some() || resp.dnd_hover_payload::<Drop>().is_some() {
+        if self.drag.is_some() || self.tab == Tab::Draw || self.bubble_pen || self.tone_pen || self.line_pen.is_some() || self.tool != PanelTool::Edit || self.start || self.export.open || self.palette.is_some() || resp.dnd_hover_payload::<Drop>().is_some() {
             return;
         }
         let empty = |k: &&Panel| k.layers.iter().all(|l| l.objects.is_empty());
@@ -726,7 +730,7 @@ impl App {
 
     /// The cursor tells what a press will do.
     fn object_cursor(&self, m: &Map, s: Pos2) -> CursorIcon {
-        if self.bubble_pen || self.tone_pen {
+        if self.bubble_pen || self.tone_pen || self.line_pen.is_some() {
             return CursorIcon::Crosshair;
         }
         if self.drag.is_some() {
@@ -836,6 +840,9 @@ impl App {
 
     fn begin(&mut self, m: &Map, s: Pos2, shift: bool, copy: bool) -> Option<Drag> {
         let p = m.p(s);
+        if self.line_pen.is_some() {
+            return Some(Drag::DrawLine { pts: vec![p] });
+        }
         if self.tab == Tab::Draw {
             return Some(if self.brush.eraser { Drag::Erase } else { Drag::Draw { pts: vec![p] } });
         }
@@ -884,6 +891,9 @@ impl App {
         // Handles of the selected object come first.
         if let Some(o) = self.object.and_then(|id| self.page().object(id)).filter(|o| !self.page().fixed(o.id)).cloned()
             && !o.fills_panel() && self.more.is_empty() {
+                if let Some(index) = o.track_points().iter().position(|p| m.s(*p).distance(s) < reach()) {
+                    return Some(Drag::Track { id: o.id, index });
+                }
                 if let Kind::Bubble(b) = &o.kind
                     && b.shape.has_tail() {
                         let near = |p: P| m.s(o.to_page(p)).distance(s) < reach();
@@ -1111,6 +1121,19 @@ impl App {
                         }
                 }
             }
+            Drag::Track { id, index } => {
+                if let Some(o) = self.page_mut().object_mut(*id) {
+                    let closed = o.track.as_ref().is_some_and(|t| t.closed());
+                    let mut pts = o.track_points();
+                    if let Some(p) = pts.get_mut(*index) {
+                        *p = at;
+                    }
+                    if closed && *index == 0 {
+                        *pts.last_mut().unwrap() = at;
+                    }
+                    o.set_track_points(&pts);
+                }
+            }
             Drag::Spot { id, index, size } => {
                 if let Some(o) = self.page_mut().object_mut(*id)
                     && let Some(old) = o.spots.get(*index).copied()
@@ -1140,7 +1163,7 @@ impl App {
                     i.focus = [(from[0] - d[0] / size[0]).clamp(half[0], 1.0 - half[0]), (from[1] - d[1] / size[1]).clamp(half[1], 1.0 - half[1])];
                 }
             }
-            Drag::Draw { pts } | Drag::DrawBubble { pts } | Drag::DrawTone { pts } => {
+            Drag::Draw { pts } | Drag::DrawBubble { pts } | Drag::DrawTone { pts } | Drag::DrawLine { pts } => {
                 if pts.last().is_none_or(|l| len(sub(*l, at)) > 1.2 / m.zoom.max(1.0)) {
                     pts.push(at);
                 }
@@ -1188,6 +1211,7 @@ impl App {
             (Drag::Stamp(row), _) => self.finish_stamps(&row),
             (Drag::Draw { pts }, _) => self.commit_stroke(pts),
             (Drag::DrawTone { pts }, _) => self.tone_on(pts),
+            (Drag::DrawLine { pts }, _) => self.use_line(&pts),
             (Drag::DrawBubble { pts }, _) => match bubble::from_drawing(&pts) {
                 Some((custom, c, size)) => self.add_drawn_bubble(custom, c, size),
                 None => self.say("Outline the balloon in one stroke, for example a circle"),
@@ -1198,6 +1222,7 @@ impl App {
             }
             (Drag::MovePanel { ids, orig, .. }, Some(p)) if ids.len() == 1 && !alt => self.swap_panels(ids[0], &orig, p),
             (Drag::Marquee { start, keep }, Some(p)) => self.pick_in(R::new(start[0].min(p[0]), start[1].min(p[1]), start[0].max(p[0]), start[1].max(p[1])), keep),
+            (Drag::Track { id, .. }, _) => self.line_home(id),
             (Drag::Tail { id, index, mid: None }, Some(p)) => self.pin_tail(id, index, p),
             _ => {}
         }
@@ -1421,7 +1446,7 @@ impl App {
             }
         }
         // A thin outline announces what a click will grab.
-        if !self.layout_mode() && self.tab != Tab::Draw && self.drag.is_none() && !self.bubble_pen && !self.tone_pen
+        if !self.layout_mode() && self.tab != Tab::Draw && self.drag.is_none() && !self.bubble_pen && !self.tone_pen && self.line_pen.is_none()
             && let Some(o) = resp.hover_pos().filter(|_| resp.hovered()).and_then(|s| self.hit_object(m.p(s))).filter(|id| !self.picked().contains(id)).and_then(|id| self.page().object(id))
         {
             p.add(Shape::closed_line(o.corners().iter().map(|v| m.s(*v)).collect(), Stroke::new(1.2, GUIDE)));
@@ -1460,6 +1485,15 @@ impl App {
                         let s = m.s(o.to_page(t.tip));
                         p.circle_filled(s, 6.0, GUIDE);
                         p.circle_stroke(s, 6.0, Stroke::new(2.0, Color32::WHITE));
+                    }
+                }
+                if let Some(t) = &o.track {
+                    let way = t.way(o.size);
+                    let line: Vec<Pos2> = (0..=160).map(|i| m.s(o.to_page(way.point(way.total() * i as f32 / 160.001)))).collect();
+                    p.extend(Shape::dashed_line(&line, Stroke::new(1.5, GUIDE), 5.0, 4.0));
+                    for q in o.track_points() {
+                        p.circle_filled(m.s(q), 5.0, Color32::WHITE);
+                        p.circle_stroke(m.s(q), 5.0, Stroke::new(2.0, GUIDE));
                     }
                 }
                 if o.pop == Pop::Part {
@@ -1513,6 +1547,9 @@ impl App {
                 // A dashed line announces how the outline will close.
                 p.extend(Shape::dashed_line(&[*line.last().unwrap_or(&ptr), line[0]], Stroke::new(1.5, GUIDE), 5.0, 4.0));
                 p.add(Shape::line(line, Stroke::new(2.5, INK)));
+            }
+            Some(Drag::DrawLine { pts }) => {
+                p.add(Shape::line(pts.iter().map(|q| m.s(*q)).collect(), Stroke::new(2.5, GUIDE)));
             }
             _ if self.layout_mode() && self.tool == PanelTool::Stamp && resp.hovered() => self.show_stamp(m, p, at),
             _ if self.tab == Tab::Draw && resp.hovered() => {
@@ -1570,7 +1607,7 @@ impl App {
 
     /// The actions used most often, right above the selected thing.
     fn quick_bar(&mut self, ui: &Ui, m: &Map) {
-        if self.drag.is_some() || self.editing.is_some() || self.tab == Tab::Draw || self.bubble_pen || self.tone_pen || self.look_for.is_some() || self.start || self.export.open || self.show_webtoon || self.show_help {
+        if self.drag.is_some() || self.editing.is_some() || self.tab == Tab::Draw || self.bubble_pen || self.tone_pen || self.line_pen.is_some() || self.look_for.is_some() || self.start || self.export.open || self.show_webtoon || self.show_help {
             return;
         }
         let all = self.picked_objects();

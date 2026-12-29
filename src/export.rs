@@ -562,7 +562,7 @@ pub fn check(project: &Project, store: &Store) -> Vec<Issue> {
                     }
                     (Some(&b.text), l.map_or(b.text.size_pt, |l| l.size_mm / crate::text::PT))
                 }
-                Kind::Text(t) if !t.stretch => (Some(&t.text), t.text.size_pt),
+                Kind::Text(t) if !t.stretch => (Some(&t.text), t.text.size_pt * o.track.as_ref().map_or(1.0, |x| x.squeeze(&t.text, o.size))),
                 Kind::Text(t) => (Some(&t.text), 99.0),
                 _ => (None, 99.0),
             };
@@ -593,7 +593,7 @@ pub fn check(project: &Project, store: &Store) -> Vec<Issue> {
             }
             if let Kind::Image(i) = &o.kind {
                 let Some(a) = store.get(&i.asset).filter(|a| a.ext != "svg") else { continue };
-                let mm = match (i.tile, i.fill, panel) {
+                let mm = match (i.tile.or(o.track.as_ref().map(|t| t.item)), i.fill, panel) {
                     (Some(t), ..) => t,
                     (None, true, Some(k)) => crate::scene::cover(crate::scene::tilted(k.bbox(), i.turn), [a.w, a.h], i.focus, i.zoom).w(),
                     _ => o.size[0],

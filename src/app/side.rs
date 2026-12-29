@@ -372,6 +372,10 @@ impl App {
         self.swap_row(ui, one);
         let r = ui.add_sized(vec2(ui.available_width(), 34.0), egui::Button::new(tr("Add plain text")).sense(Sense::click_and_drag()));
         self.offer(&r, Drop::Text);
+        let on = self.line_pen == Some(LinePen::NewText);
+        if ui.add_sized(vec2(ui.available_width(), 28.0), egui::Button::new(tr("Text along a drawn line")).selected(on)).on_hover_text(tr("Draw a line on the page and the letters will run along it")).clicked() {
+            if on { self.line_pen = None } else { self.take_line_pen(LinePen::NewText) }
+        }
         ui.add_space(4.0);
         switch(ui, &[(0, "Sounds"), (1, "Letters"), (2, "Inscriptions")], &mut self.text_part);
         ui.add_space(4.0);

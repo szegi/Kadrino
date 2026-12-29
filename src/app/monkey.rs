@@ -133,6 +133,13 @@ fn monkey_fits() {
                 let deco = Deco { fill, depth: Depth::ALL[i].0, warp: Warp::ALL[i + 1].0, wild: 0.5, rough: 0.5, ..Deco::default() };
                 layer.objects.push(Object::new("ornament", [60.0, 20.0], [40.0, 15.0], Kind::Text(TextObj { deco, stretch: i % 2 == 0, burst: i == 0, ..TextObj::plain("Ornament") })));
             }
+            for kind in 0..2 {
+                let picture = layer.objects.iter().find(|o| matches!(o.kind, Kind::Image(_))).cloned();
+                let mut o = picture.filter(|_| kind == 1).unwrap_or_else(|| Object::new("line", [60.0, 40.0], [40.0, 10.0], Kind::Text(TextObj::plain("Along a line"))));
+                (o.id, o.locked) = (crate::model::new_id(), false);
+                o.lay_along(&crate::track::ready(kind + 2, [60.0, 60.0], 40.0));
+                layer.objects.push(o);
+            }
             p.pages[0].panels[0].sketch = Some(Sketch::default());
             app.reset(p, None);
             app.tab = tab.0;

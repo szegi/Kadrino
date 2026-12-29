@@ -561,6 +561,9 @@ pub struct Object {
     /// The drawing of a stamp: it goes with the outline of the panel when that is stretched.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub edge: bool,
+    /// A line along which the text or copies of the picture run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track: Option<crate::track::Track>,
     pub kind: Kind,
 }
 
@@ -584,6 +587,7 @@ impl Object {
             loose: String::new(),
             sketch: None,
             edge: false,
+            track: None,
             id: new_id(),
             name: name.into(),
             pos,
@@ -636,7 +640,7 @@ impl Object {
     }
     /// Whether the picture is drawn mirrored.
     pub fn mirrored(&self) -> bool {
-        self.flip && matches!(self.kind, Kind::Image(_) | Kind::Character(_) | Kind::Stroke(_))
+        self.flip && self.track.is_none() && matches!(self.kind, Kind::Image(_) | Kind::Character(_) | Kind::Stroke(_))
     }
     /// Centre on the page and radius of a circle that sticks out.
     pub fn spot(&self, s: &[f32; 3]) -> (P, f32) {
@@ -659,10 +663,24 @@ impl Object {
     }
     pub fn hit(&self, p: P) -> bool {
         let l = self.to_local(p);
+        if let Some(t) = &self.track {
+            let (way, r) = (t.way(self.size), self.track_reach());
+            let n = (way.total() / (r * 0.4).max(0.3)).ceil().clamp(2.0, 400.0) as usize;
+            return (0..=n).map(|i| way.point(way.total() * i as f32 / n as f32)).any(|q| (q[0] - l[0]).hypot(q[1] - l[1]) < r);
+        }
         let (x, y) = (l[0] / self.size[0] * 2.0, l[1] / self.size[1] * 2.0);
         // The corners of a round balloon are empty and do not hide what is below.
         let round = matches!(&self.kind, Kind::Bubble(b) if matches!(b.shape, BubbleShape::Oval | BubbleShape::Whisper | BubbleShape::Cloud));
         x.abs() <= 1.0 && y.abs() <= 1.0 && (!round || x.hypot(y) <= 1.08)
+    }
+    /// How far from its line the text or the pictures reach.
+    fn track_reach(&self) -> f32 {
+        let Some(t) = &self.track else { return 0.0 };
+        let one = match &self.kind {
+            Kind::Text(x) => x.letter(self.size) * 1.5,
+            _ => t.item * (0.5 + 0.5 * t.home[1] / t.home[0].max(0.1)).min(6.0) * if t.steps { 1.5 } else { 1.0 } * 0.8,
+        };
+        one * (1.0 + t.grow.abs() * 0.7) + t.away.abs()
     }
     /// Drawing range with tails and outline.
     pub fn bounds(&self) -> Rect {
@@ -684,6 +702,12 @@ impl Object {
             }
             _ => 3.0,
         };
+        let pad = pad + self.track_reach() * 1.6;
+        if let Some(t) = &self.track {
+            // A smooth line bulges a little beyond its points.
+            let way = t.way(self.size);
+            pts.extend((0..=60).map(|i| self.to_page(way.point(way.total() * i as f32 / 60.0))));
+        }
         crate::geom::bbox(&pts).grow(pad)
     }
     /// Whether the image fills the whole panel and crops itself.
@@ -693,6 +717,12 @@ impl Object {
     /// Scales the object along with line widths and text.
     pub fn scale(&mut self, k: f32) {
         self.size = self.size.map(|v| v * k);
+        if let Some(t) = &mut self.track {
+            t.home = t.home.map(|v| v * k);
+            for v in [&mut t.item, &mut t.gap, &mut t.away] {
+                *v *= k;
+            }
+        }
         match &mut self.kind {
             Kind::Bubble(b) => {
                 b.stroke_w *= k.sqrt();

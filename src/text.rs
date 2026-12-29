@@ -245,7 +245,16 @@ impl Fonts {
     }
 
     /// Draws a line from point (0, 0) on the baseline; returns its width in mm.
-    pub fn line(&self, text: &str, size_mm: f32, mut out: Option<&mut Vec<Cmd>>) -> f32 {
+    pub fn line(&self, text: &str, size_mm: f32, out: Option<&mut Vec<Cmd>>) -> f32 {
+        self.run(text, size_mm, out, None)
+    }
+
+    /// The same with the start, middle and width of every letter.
+    pub fn glyphs(&self, text: &str, size_mm: f32, out: &mut Vec<Cmd>, marks: &mut Vec<(usize, f32, f32)>) -> f32 {
+        self.run(text, size_mm, Some(out), Some(marks))
+    }
+
+    fn run(&self, text: &str, size_mm: f32, mut out: Option<&mut Vec<Cmd>>, mut marks: Option<&mut Vec<(usize, f32, f32)>>) -> f32 {
         let faces: Vec<Face> =
             self.main.iter().chain(self.fallback.iter()).chain(emoji()).filter_map(|f| Face::from_slice(f, 0)).collect();
         let plain = faces.len();
@@ -280,6 +289,13 @@ impl Fonts {
                     let from = out.len();
                     face.outline_glyph(GlyphId(i.glyph_id as u16), &mut Pen { out, k, o });
                     mend(&mut out[from..]);
+                    if let Some(m) = marks.as_deref_mut().filter(|_| out.len() > from) {
+                        let wide = p.x_advance as f32 * k;
+                        // A mark over a letter has no width of its own and goes with the letter.
+                        if wide > 0.0 || m.is_empty() {
+                            m.push((from, *x + wide / 2.0, wide));
+                        }
+                    }
                     if strong && slant > 0.0 {
                         map(&mut out[from..], |p| [p[0] - p[1] * slant, p[1]]);
                     }

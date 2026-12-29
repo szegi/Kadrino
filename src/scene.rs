@@ -594,6 +594,17 @@ impl Svg<'_> {
         let [w, h] = o.size;
         let area = Rect::new(-w / 2.0, -h / 2.0, w / 2.0, h / 2.0);
         match &o.kind {
+            Kind::Image(i) if o.track.is_some() => {
+                let href = Self::href(i, how);
+                let t = o.track.as_ref().expect("a line");
+                let s = self.v.sizes.get(&i.asset).copied().unwrap_or(t.home);
+                let (w, h) = (t.item, t.item * s[1] / s[0].max(0.01));
+                for x in t.spots(o.size) {
+                    let _ = write!(self.out, r##"<g transform="translate({:.4} {:.4}) rotate({:.3}) scale({:.4} {:.4})">"##, x.at[0], x.at[1], x.angle, if o.flip != x.other { -x.scale } else { x.scale }, x.scale);
+                    self.image(&href, Rect::new(-w / 2.0, -h / 2.0, w / 2.0, h / 2.0));
+                    self.out.push_str("</g>");
+                }
+            }
             Kind::Image(i) => self.image(&Self::href(i, how), if o.loose == L_BG { area.grow(sway(w.max(h), how)) } else { area }),
             Kind::Character(c) => {
                 let (fw, fh) = frame(c);
@@ -610,7 +621,7 @@ impl Svg<'_> {
             Kind::Text(t) => {
                 // Marker strokes would make a title pale, so it gets them only when asked by itself.
                 let calm = how.filter(|_| t.stretch && o.sketch.is_none()).map(|s| Sketch { fill: crate::model::Hatch::Solid, ..s.clone() });
-                self.by_hand(calm.as_ref().or(how.filter(|_| t.stretch)), area, |s| s.text(t, o.size))
+                self.by_hand(calm.as_ref().or(how.filter(|_| t.stretch)), area, |s| s.text(t, o.size, o.track.as_ref()))
             }
             Kind::Stroke(s) => self.by_hand(how, area, |me| me.stroke(s, o.size)),
             Kind::Tone(_) => {}
@@ -795,16 +806,29 @@ impl Svg<'_> {
         true
     }
 
-    fn text(&mut self, t: &TextObj, size: P) {
+    fn text(&mut self, t: &TextObj, size: P, track: Option<&crate::track::Track>) {
+        let mut small = t.clone();
+        if let Some(k) = track.map(|x| x.squeeze(&t.text, size)) {
+            // Letters that have to fit on a short line shrink together with their outlines.
+            for v in [&mut small.text.size_pt, &mut small.outline_w, &mut small.outline2_w, &mut small.deco.depth_size] {
+                *v *= k;
+            }
+            small.burst = false;
+            small.deco.warp = Warp::None;
+        }
+        let t = &small;
         let (x, letter) = (&t.deco, t.letter(size));
         let mut fonts = Fonts::of(&t.text);
         fonts.wild = (x.wild.clamp(0.0, 1.0), x.seed);
         let wrap = if t.stretch { f32::MAX } else { size[0] };
-        let Some(l) = text::layout_in(&t.text, t.text.size_pt, wrap) else {
+        let mut c = if let Some(x) = track {
+            x.letters(&t.text, &fonts, size)
+        } else if let Some(l) = text::layout_in(&t.text, t.text.size_pt, wrap) {
+            l.paths(&fonts, t.text.align, if t.stretch { l.width() } else { size[0] })
+        } else {
             return;
         };
-        let mut c = l.paths(&fonts, t.text.align, if t.stretch { l.width() } else { size[0] });
-        if t.stretch {
+        if t.stretch && track.is_none() {
             stretch(&mut c, t, size);
         }
         // Only ornaments need letters made of short pieces.

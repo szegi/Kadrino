@@ -474,7 +474,14 @@ pub fn fold<R>(ui: &mut Ui, text: &str, open: bool, add: impl FnOnce(&mut Ui) ->
 
 /// A smaller part that starts folded.
 pub fn part(ui: &mut Ui, text: impl Into<egui::WidgetText>, add: impl FnOnce(&mut Ui)) {
-    egui::CollapsingHeader::new(text).icon(theme::fold_icon).show(ui, add);
+    part_open(ui, text, false, add);
+}
+
+/// The same, unfolded from the start when `open` says so.
+pub fn part_open(ui: &mut Ui, text: impl Into<egui::WidgetText>, open: bool, add: impl FnOnce(&mut Ui)) {
+    let text = text.into();
+    let id = (text.text().to_owned(), open);
+    egui::CollapsingHeader::new(text).id_salt(id).default_open(open).icon(theme::fold_icon).show(ui, add);
 }
 
 /// Bold letters. Where the window has no bold face, the letters are drawn a second time beside.

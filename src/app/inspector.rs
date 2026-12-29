@@ -82,6 +82,7 @@ impl App {
         let mut whole = None;
         let (mut press, mut away) = (false, None);
         let mut save: Option<(String, BubbleObj)> = None;
+        let mut line = None;
         let mut save_text: Option<(String, Letters)> = None;
         let mut restyle = None;
         let mut shot = None;
@@ -281,10 +282,15 @@ impl App {
             Kind::Text(t) => {
                 fit |= text_box(ui, &mut t.text, &mut self.focus_text);
                 fit |= text_style(ui, &mut t.text);
-                if !t.stretch {
-                    fit |= slider(ui, "text on an arc", &mut t.text.arc, -1.0..=1.0, "");
+                if let Some(x) = &mut o.track {
+                    slider(ui, "move along the line", &mut x.shift, -1.0..=1.0, "");
+                } else {
+                    if !t.stretch {
+                        fit |= slider(ui, "text on an arc", &mut t.text.arc, -1.0..=1.0, "");
+                    }
+                    fit |= super::widgets::tick(ui, &mut t.stretch, tr("Effect lettering (stretches)")).changed();
                 }
-                fit |= super::widgets::tick(ui, &mut t.stretch, tr("Effect lettering (stretches)")).changed();
+                track_part(ui, &mut o.track, true, &mut line);
                 section(ui, "Look");
                 if ui.button(tr("Change the look…")).on_hover_text(tr("Choose ready or your own letters on the left. The words stay")).clicked() {
                     self.open_tab(Tab::Text);
@@ -326,8 +332,10 @@ impl App {
                     }
                 });
                 super::widgets::part(ui, tr("Shape of the letters"), |ui| {
-                    pick(ui, "warp", tr("Bend"), &Warp::ALL, &mut x.warp);
-                    if x.warp != Warp::None {
+                    if o.track.is_none() {
+                        pick(ui, "warp", tr("Bend"), &Warp::ALL, &mut x.warp);
+                    }
+                    if x.warp != Warp::None && o.track.is_none() {
                         slider(ui, "strength", &mut x.warp_k, -1.0..=1.0, "");
                     }
                     slider(ui, "uneven letters", &mut x.wild, 0.0..=1.0, "");
@@ -350,7 +358,7 @@ impl App {
                         let name = &mut self.look_name;
                         ui.add(egui::TextEdit::singleline(name).hint_text(tr("Name of the look")).desired_width(128.0));
                         if ui.add_enabled(!name.trim().is_empty(), egui::Button::new(tr("Save"))).on_hover_text(tr("It will wait in the Text tab, in every comic. The same name replaces the old one")).clicked() {
-                            save_text = Some((std::mem::take(name).trim().to_string(), Letters { obj: TextObj { fit: None, ..t.clone() }, size: o.size }));
+                            save_text = Some((std::mem::take(name).trim().to_string(), Letters { obj: TextObj { fit: None, ..t.clone() }, size: o.track.as_ref().map_or(o.size, |x| x.home) }));
                         }
                     });
                 });
@@ -364,7 +372,7 @@ impl App {
                     }
                     let mut mode = if i.tile.is_some() { 2 } else { i.fill as u8 };
                     let all = [(0u8, tr("Free")), (1, tr("Fills the panel")), (2, tr("Tiles"))];
-                    if owner.is_some() && pick(ui, "mode", tr("Fit mode"), &all, &mut mode) {
+                    if owner.is_some() && o.track.is_none() && pick(ui, "mode", tr("Fit mode"), &all, &mut mode) {
                         // Rotation moves from the picture to the object and back.
                         let was = if i.fill { i.turn } else { o.rot };
                         i.fill = mode == 1;
@@ -384,7 +392,8 @@ impl App {
                             Ok(new) => {
                                 let _ = self.library.add(&new);
                                 // The same width, the height follows the new proportions.
-                                o.size[1] = o.size[0] * new.h / new.w.max(0.001);
+                                let size = o.track.as_mut().map_or(&mut o.size, |t| &mut t.home);
+                                size[1] = size[0] * new.h / new.w.max(0.001);
                                 (i.asset, i.origin) = (new.id.clone(), None);
                                 i.recolor.clear();
                                 o.name = new.name.clone();
@@ -399,6 +408,7 @@ impl App {
                             Err(e) => self.fail(format!("{name}: {e:#}")),
                         }
                     }
+                    track_part(ui, &mut o.track, false, &mut line);
                     if let Some(t) = &mut i.tile {
                         slider(ui, "tile width", t, 3.0..=200.0, " mm");
                         slider(ui, "rotation", &mut i.turn, -180.0..=180.0, "°");
@@ -671,6 +681,24 @@ impl App {
         }
         if let Some(i) = away {
             aim::send_away(self.page_mut(), orig.id, i);
+        }
+        match line {
+            Some(LineAct::Draw) => self.take_line_pen(LinePen::For(orig.id)),
+            Some(LineAct::Ready(i)) => self.ready_line(orig.id, i),
+            Some(LineAct::Turn) => {
+                if let Some(x) = self.page_mut().object_mut(orig.id) {
+                    let mut p = x.track_points();
+                    p.reverse();
+                    x.set_track_points(&p);
+                }
+            }
+            Some(LineAct::Leave) => {
+                if let Some(x) = self.page_mut().object_mut(orig.id) {
+                    x.leave_track();
+                    refit(x);
+                }
+            }
+            None => {}
         }
         if let Some((name, like)) = save_text {
             match self.library.add_letters(&name, like) {
@@ -1409,6 +1437,57 @@ fn text_box(ui: &mut Ui, t: &mut TextStyle, focus: &mut bool) -> bool {
         super::canvas::select_all(ui.ctx(), e.id, &t.text);
     }
     ui.horizontal(|ui| super::widgets::word_tools(ui, e.id, t)).inner | e.changed()
+}
+
+/// What to do with the line of a text or picture.
+enum LineAct {
+    Draw,
+    Ready(usize),
+    Turn,
+    Leave,
+}
+
+/// Settings of a line along which the letters or pictures run.
+fn track_part(ui: &mut Ui, track: &mut Option<crate::track::Track>, text: bool, act: &mut Option<LineAct>) {
+    let on = track.is_some();
+    let name = if text { "Text along a line" } else { "Pictures along a line" };
+    super::widgets::part_open(ui, tr(name), on, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(tr(if on { "Draw the line again" } else { "Draw a line" })).on_hover_text(tr("Draw it on the page with the mouse held down")).clicked() {
+                *act = Some(LineAct::Draw);
+            }
+        });
+        ui.label(tr("Or take a ready line:"));
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
+            for (i, n) in crate::track::LINES.iter().enumerate() {
+                if super::widgets::chip(ui, false, tr(n)).clicked() {
+                    *act = Some(LineAct::Ready(i));
+                }
+            }
+        });
+        let Some(t) = track else { return };
+        ui.label(RichText::new(tr("Drag the white points on the page to change the line.")).size(12.0).color(theme::muted()));
+        if !text {
+            slider(ui, "picture width", &mut t.item, 1.0..=100.0, " mm");
+            slider(ui, "distance", &mut t.gap, -20.0..=100.0, " mm");
+        }
+        slider(ui, "above the line", &mut t.away, -30.0..=30.0, " mm");
+        slider(ui, "growing", &mut t.grow, -1.0..=1.0, "");
+        if !text {
+            slider(ui, "rotation of each", &mut t.turn, -180.0..=180.0, "°");
+            super::widgets::tick(ui, &mut t.upright, tr("Always upright"));
+            super::widgets::tick(ui, &mut t.steps, tr("Left and right in turn")).on_hover_text(tr("Every second one lies on the other side and is mirrored, like footprints"));
+        }
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(tr("Turn the line around")).clicked() {
+                *act = Some(LineAct::Turn);
+            }
+            if ui.button(tr("Take off the line")).clicked() {
+                *act = Some(LineAct::Leave);
+            }
+        });
+    });
 }
 
 pub(super) fn text_style(ui: &mut Ui, t: &mut TextStyle) -> bool {

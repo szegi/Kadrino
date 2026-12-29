@@ -87,6 +87,7 @@ const COMMANDS: &[(&str, &str, &str, Act)] = &[
         a.open_tab(Tab::Text);
         a.accept_drop(Drop::Text, None);
     }),
+    ("Text along a drawn line", "path curve write", "", |a, _| a.take_line_pen(LinePen::NewText)),
     ("Meme text, top and bottom", "letters", "", |a, _| a.add_meme_text()),
     ("Draw your own balloon", "speech outline", "", |a, _| {
         a.open_tab(Tab::Bubbles);
@@ -126,6 +127,11 @@ const PICKED: &[(&str, &str, &str, When, Act)] = &[
     ("Replace…", "swap change", "", |a| kind(a, |k| matches!(k, Kind::Character(_))), |a, _| replace(a, Tab::People)),
     ("Replace…", "swap change", "", |a| kind(a, |k| matches!(k, Kind::Image(_))), |a, _| replace(a, Tab::Elements)),
     ("Change the look…", "balloon style swap replace", "", |a| kind(a, |k| matches!(k, Kind::Bubble(_))), |a, _| replace(a, Tab::Bubbles)),
+    ("Along a drawn line", "path curve text picture repeat", "", |a| kind(a, |k| matches!(k, Kind::Text(_) | Kind::Image(_))), |a, _| {
+        if let Some(id) = a.object {
+            a.take_line_pen(LinePen::For(id));
+        }
+    }),
     ("Change the look…", "text letters style swap replace", "", |a| kind(a, |k| matches!(k, Kind::Text(_))), |a, _| {
         a.text_part = 1;
         replace(a, Tab::Text);
