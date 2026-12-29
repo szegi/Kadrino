@@ -77,6 +77,9 @@ pub struct Project {
     /// Page numbers; none means there are no numbers.
     #[serde(default)]
     pub numbers: Option<crate::numbers::Numbers>,
+    /// Patterns without seams; they are not pages of the comic.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub patterns: Vec<Pattern>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,9 +115,27 @@ pub struct Page {
     /// They come back with the next layout that has an empty panel.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spare: Vec<Vec<Layer>>,
+    /// The page is a tile of a pattern without seams: it repeats in all directions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrap: Option<Wrap>,
     /// The part of a spread shown in the export; in the project always the whole.
     #[serde(skip)]
     pub half: Half,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Wrap {
+    /// No background behind the pattern.
+    #[serde(default)]
+    pub clear: bool,
+}
+
+/// A pattern drawn by the person, with the picture last made of it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Pattern {
+    pub page: Page,
+    #[serde(default)]
+    pub asset: String,
 }
 
 /// From `y` on the background fades to `color` over `len` mm and stays so.
@@ -154,6 +175,7 @@ impl Page {
             spread: false,
             fades: vec![],
             spare: vec![],
+            wrap: None,
             half: Half::Whole,
         };
         p.panels.push(Panel::new(p.safe().poly()));
@@ -186,6 +208,10 @@ impl Page {
     }
     pub fn trim(&self) -> Rect {
         Rect::new(0.0, 0.0, self.w, self.h)
+    }
+    /// The same place in the first tile of a pattern; on a plain page nothing changes.
+    pub fn wrapped(&self, p: P) -> P {
+        if self.wrap.is_some() { [p[0].rem_euclid(self.w), p[1].rem_euclid(self.h)] } else { p }
     }
     pub fn bleed_rect(&self) -> Rect {
         self.trim().grow(self.bleed)
@@ -570,7 +596,9 @@ pub struct Object {
 impl Object {
     /// Stretches the drawing of a stamp like the outline around it, from `a` to `b`.
     pub fn follow_edge(&mut self, a: Rect, b: Rect) {
-        let k = [b.w() / a.w().max(0.1), b.h() / a.h().max(0.1)];
+        // A part of the outline that is or becomes straight has no height, and the drawing must not vanish with it.
+        let part = |from: f32, to: f32| if from < 0.1 || to < 0.1 { 1.0 } else { to / from };
+        let k = [part(a.w(), b.w()), part(a.h(), b.h())];
         let (s, c) = self.rot.to_radians().sin_cos();
         self.pos = [b.x0 + (self.pos[0] - a.x0) * k[0], b.y0 + (self.pos[1] - a.y0) * k[1]];
         self.size = [self.size[0] * (c * k[0]).hypot(s * k[1]), self.size[1] * (s * k[0]).hypot(c * k[1])];
@@ -640,7 +668,7 @@ impl Object {
     }
     /// Whether the picture is drawn mirrored.
     pub fn mirrored(&self) -> bool {
-        self.flip && self.track.is_none() && matches!(self.kind, Kind::Image(_) | Kind::Character(_) | Kind::Stroke(_))
+        self.flip && self.track.is_none() && matches!(self.kind, Kind::Image(_) | Kind::Character(_) | Kind::Stroke(_) | Kind::Solid(_))
     }
     /// Centre on the page and radius of a circle that sticks out.
     pub fn spot(&self, s: &[f32; 3]) -> (P, f32) {
@@ -703,6 +731,7 @@ impl Object {
                 let bend = if x.warp == Warp::None { 0.0 } else { x.warp_k.abs() * self.size[1].max(self.size[0] * 0.3) * 0.7 };
                 3.0 + t.outline_w + t.outline2_w + depth + bend + (x.wild + x.rough) * t.letter(self.size) * 0.3 + if t.burst { self.size[0] * 0.3 } else { 0.0 }
             }
+            Kind::Stroke(s) => 1.0 + s.width * 0.8 * s.wide.iter().fold(1.0, |a: f32, b| a.max(*b)),
             _ => 3.0,
         };
         let pad = pad + self.track_reach() * 1.6;
@@ -748,6 +777,7 @@ impl Object {
                 }
             }
             Kind::Stroke(s) => s.width *= k,
+            Kind::Solid(s) => s.line *= k.sqrt(),
             _ => {}
         }
     }
@@ -761,6 +791,8 @@ pub enum Kind {
     Text(TextObj),
     Stroke(StrokeObj),
     Tone(ToneObj),
+    /// A three-dimensional figure.
+    Solid(crate::solid::Solid),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1533,11 +1565,33 @@ pub struct StrokeObj {
     /// Outlines and holes of a poured colour, in fractions of the size. Then there is no line.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub area: Vec<Vec<P>>,
+    /// Thickness in each point as a part of `width`; empty when it is even.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub wide: Vec<f32>,
+    /// `pts` are the few points of a corrected line.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub knots: bool,
+}
+
+impl StrokeObj {
+    /// The thickness in `n` places spread evenly over the points; empty when it is the same everywhere.
+    pub fn widths(&self, n: usize) -> Vec<f32> {
+        let m = self.wide.len();
+        if m == 0 || n == 0 {
+            return vec![];
+        }
+        (0..n)
+            .map(|i| i as f32 / (n - 1).max(1) as f32 * (m - 1) as f32)
+            .map(|x| (x as usize, x.fract()))
+            .map(|(i, t)| self.wide[i] + (self.wide[(i + 1).min(m - 1)] - self.wide[i]) * t)
+            .map(|k| if k.is_finite() { k.clamp(0.0, 20.0) } else { 1.0 })
+            .collect()
+    }
 }
 
 impl Default for StrokeObj {
     fn default() -> Self {
-        StrokeObj { pts: vec![], width: 1.6, color: BLACK, taper: false, nib: Nib::Pen, sharp: false, cut: [false; 2], area: vec![] }
+        StrokeObj { pts: vec![], width: 1.6, color: BLACK, taper: false, nib: Nib::Pen, sharp: false, cut: [false; 2], area: vec![], wide: vec![], knots: false }
     }
 }
 
@@ -1837,7 +1891,7 @@ impl Project {
                 seen.insert(*id);
             }
         };
-        for p in &mut self.pages {
+        for p in self.pages.iter_mut().chain(self.patterns.iter_mut().map(|p| &mut p.page)) {
             own(&mut p.id);
             within(&mut p.w, 10.0, 5000.0, 210.0);
             within(&mut p.h, 10.0, 60000.0, 297.0);
@@ -1877,6 +1931,12 @@ impl Project {
                 if let Kind::Image(i) = &mut o.kind {
                     within(&mut i.turn, -360.0, 360.0, 0.0);
                 }
+                if let Kind::Solid(s) = &mut o.kind {
+                    s.dims.iter_mut().for_each(|v| within(v, 0.05, 20.0, 1.0));
+                    s.turn.iter_mut().for_each(|v| within(v, -360.0, 360.0, 0.0));
+                    within(&mut s.depth, 0.0, 1.0, 0.3);
+                    within(&mut s.line, 0.0, 20.0, 0.5);
+                }
             }
         }
     }
@@ -1890,21 +1950,24 @@ impl Project {
             used_lines: vec![],
             rtl: false,
             numbers: None,
+            patterns: vec![],
         }
     }
     pub fn max_id(&self) -> u64 {
-        let all = self.pages.iter().flat_map(|p| [p.id].into_iter().chain(p.panels.iter().map(|k| k.id)).chain(p.all_objects().map(|o| o.id)));
+        let all = self.pages.iter().chain(self.patterns.iter().map(|p| &p.page)).flat_map(|p| [p.id].into_iter().chain(p.panels.iter().map(|k| k.id)).chain(p.all_objects().map(|o| o.id)));
         all.filter(|id| *id < BIG_ID).max().unwrap_or(0)
     }
     pub fn used_assets(&self) -> std::collections::BTreeSet<String> {
         self.pages
             .iter()
+            .chain(self.patterns.iter().map(|p| &p.page))
             .flat_map(|p| p.objects.iter().chain(p.panels.iter().flat_map(|k| k.objects())).chain(p.spare.iter().flatten().flat_map(|l| &l.objects)))
             .flat_map(|o| match &o.kind {
                 Kind::Image(i) => [Some(i.asset.clone()), i.origin.clone()],
                 _ => [None, None],
             })
             .flatten()
+            .chain(self.patterns.iter().map(|p| p.asset.clone()).filter(|a| !a.is_empty()))
             .collect()
     }
 }
@@ -1964,6 +2027,13 @@ mod tests {
         p.mend();
         let k = &p.pages[0].panels[0];
         assert_eq!((k.layers[0].name.as_str(), k.layers[0].objects[0].name.as_str()), ("Background", "Balloon"));
+    }
+
+    #[test]
+    fn a_stamp_does_not_vanish_when_its_edge_becomes_straight() {
+        let mut o = Object::new("stamp", [20.0, 4.0], [10.0, 8.0], Kind::Stroke(StrokeObj::default()));
+        o.follow_edge(Rect::new(10.0, 0.0, 30.0, 8.0), Rect::new(10.0, 0.0, 50.0, 0.0));
+        assert_eq!((o.pos, o.size), ([30.0, 4.0], [20.0, 8.0]));
     }
 
     #[test]

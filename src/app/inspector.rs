@@ -41,7 +41,7 @@ impl App {
 
     /// Beside the selected thing, the page or nothing.
     pub fn inspector_panel(&mut self, ui: &mut Ui) {
-        let any = self.page_shown() || !self.panels.is_empty() || self.object.is_some_and(|id| self.page().object(id).is_some());
+        let any = self.page_shown() || self.pattern.is_some() || !self.panels.is_empty() || self.object.is_some_and(|id| self.page().object(id).is_some());
         let mut open = any && !self.roomy;
         egui::Panel::right("properties").exact_size(WIDTH).resizable(false).show_collapsible(ui, &mut open, |ui| {
             let _room = ui.available_width();
@@ -53,6 +53,8 @@ impl App {
                     self.object_props(ui, o);
                 } else if !self.panels.is_empty() {
                     self.panel_props(ui);
+                } else if self.pattern.is_some() {
+                    self.pattern_props(ui);
                 } else {
                     self.page_props(ui);
                 }
@@ -72,6 +74,7 @@ impl App {
             Kind::Text(_) => tr("Text"),
             Kind::Stroke(s) if !s.area.is_empty() => tr("Poured colour"),
             Kind::Stroke(_) => tr("Stroke"),
+            Kind::Solid(_) => tr("3D figure"),
             Kind::Tone(t) if matches!(t.kind, ToneKind::Focus | ToneKind::Speed) => tr("Effect"),
             Kind::Tone(_) => tr("Screentone"),
         }, "");
@@ -84,6 +87,7 @@ impl App {
         let (mut press, mut away) = (false, None);
         let mut save: Option<(String, BubbleObj)> = None;
         let mut line = None;
+        let mut under = false;
         let mut save_text: Option<(String, Letters)> = None;
         let mut restyle = None;
         let mut shot = None;
@@ -526,6 +530,14 @@ impl App {
                     super::widgets::tick(ui, &mut s.taper, tr("Tapered ends"));
                 }
             }
+            Kind::Solid(s) => {
+                let mut new = s.clone();
+                solid_props(ui, &mut new);
+                if ui.button(tr("Draw over it")).on_hover_text(tr("The figure goes to the Sketch layer, half see-through, and is not exported. You draw on the Ink layer")).clicked() {
+                    under = true;
+                }
+                o.reshape(new);
+            }
             Kind::Tone(t) => {
                 pick(ui, "kind", tr("Kind"), &ToneKind::ALL, &mut t.kind);
                 if t.kind == ToneKind::Focus {
@@ -626,7 +638,7 @@ impl App {
         if !o.fills_panel() {
             slider(ui, "rotation", &mut o.rot, -180.0..=180.0, "°");
         }
-        if matches!(o.kind, Kind::Image(_) | Kind::Character(_) | Kind::Stroke(_)) {
+        if matches!(o.kind, Kind::Image(_) | Kind::Character(_) | Kind::Stroke(_) | Kind::Solid(_)) {
             super::widgets::tick(ui, &mut o.flip, tr("Mirror image"));
         }
         super::widgets::tick(ui, &mut o.locked, tr("Locked"));
@@ -675,6 +687,12 @@ impl App {
                 *x = o.clone();
                 self.share_look(&orig, &o);
             }
+        if self.tab != Tab::Draw && self.page().object(orig.id).is_some_and(|x| x.is_line() && !self.page().fixed(x.id)) {
+            self.nodes_part(ui, orig.id);
+        }
+        if under {
+            self.draw_over(orig.id);
+        }
         if let Some(top) = order
             && let Some((v, i)) = self.page_mut().siblings_mut(orig.id) {
                 let x = v.remove(i);
@@ -732,6 +750,21 @@ impl App {
         if gone {
             self.delete_selection();
         }
+    }
+
+    /// A figure becomes a guide to draw over.
+    fn draw_over(&mut self, id: u64) {
+        let page = self.page_mut();
+        let owner = page.owner(id);
+        let Some((v, i)) = page.siblings_mut(id) else { return };
+        let mut o = v.remove(i);
+        o.opacity = 0.45;
+        page.insert(owner, L_SKETCH, o);
+        self.select_object(None);
+        self.panels = owner.into_iter().collect();
+        self.open_tab(Tab::Draw);
+        (self.brush.tool, self.brush.layer) = (Tool::Pen, L_INK.into());
+        self.say("The figure is on the Sketch layer. Draw over it, it will not be exported");
     }
 
     /// Joined balloons are drawn as one shape, so a change of the look of one changes them all.
@@ -1455,6 +1488,45 @@ enum LineAct {
 }
 
 /// Settings of a line along which the letters or pictures run.
+/// Settings of a three-dimensional figure.
+fn solid_props(ui: &mut Ui, s: &mut crate::solid::Solid) {
+    use crate::solid::{Build, Figure, POSES};
+    let was = s.figure;
+    pick(ui, "figure", tr("Figure"), &Figure::ALL, &mut s.figure);
+    if s.figure != was {
+        s.color = crate::solid::Solid::new(s.figure).color;
+    }
+    if s.figure == Figure::Person {
+        let all: Vec<(usize, &str)> = POSES.iter().map(|p| p.name).enumerate().collect();
+        pick(ui, "solid-pose", tr("Pose"), &all, &mut s.pose);
+        pick(ui, "build", tr("Build"), &Build::ALL, &mut s.build);
+    } else {
+        for (i, n) in ["width", "height", "depth"].into_iter().enumerate() {
+            slider(ui, n, &mut s.dims[i], 0.1..=5.0, "");
+        }
+    }
+    section(ui, "Turn");
+    ui.label(RichText::new(tr("Drag the ring in the middle of the figure. With Shift it leans to the side. The corners change its size.")).size(12.0).color(theme::muted()));
+    ui.horizontal_wrapped(|ui| {
+        for (n, t) in [("Front", [0.0, 0.0]), ("Side", [90.0, 0.0]), ("Back", [180.0, 0.0]), ("From above", [-30.0, 50.0]), ("From below", [-30.0, -40.0])] {
+            if ui.button(tr(n)).clicked() {
+                s.turn = [t[0], t[1], 0.0];
+            }
+        }
+    });
+    slider(ui, "to the side", &mut s.turn[0], -180.0..=180.0, "°");
+    slider(ui, "up and down", &mut s.turn[1], -180.0..=180.0, "°");
+    slider(ui, "lean", &mut s.turn[2], -180.0..=180.0, "°");
+    let mut pc = s.depth * 100.0;
+    if slider(ui, "perspective", &mut pc, 0.0..=100.0, " %") {
+        s.depth = pc / 100.0;
+    }
+    section(ui, "Look");
+    color(ui, "Colour", &mut s.color);
+    super::widgets::tick(ui, &mut s.shade, tr("Shadow"));
+    slider(ui, "outline", &mut s.line, 0.0..=3.0, " mm");
+}
+
 fn track_part(ui: &mut Ui, track: &mut Option<crate::track::Track>, text: bool, act: &mut Option<LineAct>) {
     let on = track.is_some();
     let name = if text { "Text along a line" } else { "Pictures along a line" };

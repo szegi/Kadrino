@@ -1,5 +1,6 @@
 //! The editor's interface.
 mod multi;
+mod nodes;
 mod canvas;
 mod dialogs;
 mod drawing;
@@ -10,6 +11,7 @@ mod monkey;
 mod robot;
 mod palette;
 mod paste;
+mod pattern;
 mod points;
 mod side;
 mod stamps;
@@ -112,6 +114,14 @@ struct PhotoJob {
     job: online::Job<Asset>,
 }
 
+/// The open pattern or the page.
+fn page_of(p: &mut Project, pattern: Option<u64>, page: usize) -> &mut Page {
+    match pattern.and_then(|id| p.patterns.iter().position(|x| x.page.id == id)) {
+        Some(i) => &mut p.patterns[i].page,
+        None => &mut p.pages[page],
+    }
+}
+
 /// What the cursor carries while dragging from the panel to the canvas.
 #[derive(Clone, Debug)]
 pub enum Drop {
@@ -132,6 +142,7 @@ pub enum Drop {
     Inscription(usize),
     Person(CharSpec),
     Elem(usize),
+    Solid(Box<crate::solid::Solid>),
     Tone(ToneObj),
     Layout(usize),
     MyLayout(usize),
@@ -175,6 +186,8 @@ pub enum Tool {
     Form,
     Bucket,
     Eraser,
+    /// Correcting a drawn line with points.
+    Points,
 }
 
 /// How much the rubber takes.
@@ -464,6 +477,11 @@ pub struct App {
     pub texts: texts::Texts,
     pub bubble_pen: bool,
     pub line_pen: Option<LinePen>,
+    /// The line corrected with points.
+    pub nodes: Option<nodes::Nodes>,
+    /// The pattern without seams shown instead of the page, and the panel to come back to.
+    pub pattern: Option<u64>,
+    pub pattern_for: Option<u64>,
     /// The next outline in the Tones tab marks where the tone goes.
     pub tone_pen: bool,
     /// The name typed when saving one's own layout.
@@ -656,6 +674,9 @@ impl App {
             texts: Default::default(),
             bubble_pen: false,
             line_pen: None,
+            nodes: None,
+            pattern: None,
+            pattern_for: None,
             tone_pen: false,
             layout_name: String::new(),
             roomy: false,
@@ -694,10 +715,14 @@ impl App {
     }
 
     pub fn page(&self) -> &Page {
-        &self.project.pages[self.page]
+        self.pattern_page().unwrap_or(&self.project.pages[self.page])
     }
     pub fn page_mut(&mut self) -> &mut Page {
-        &mut self.project.pages[self.page]
+        page_of(&mut self.project, self.pattern, self.page)
+    }
+    /// The page as it is drawn: with its number, or the open pattern.
+    pub(crate) fn shown_page(&self) -> Page {
+        self.pattern_page().cloned().unwrap_or_else(|| crate::numbers::shown(&self.project, self.page))
     }
 
     pub fn say(&mut self, s: impl Into<String>) {
@@ -721,6 +746,7 @@ impl App {
     }
 
     pub fn go_to(&mut self, page: usize) {
+        self.leave_pattern();
         self.page = page.min(self.project.pages.len() - 1);
         self.panels.clear();
         self.select_object(None);
@@ -1018,6 +1044,11 @@ impl App {
             self.say(tf("{} a change on page {}", &[&(if back { tr("Undid") } else { tr("Redid") }), &(self.page + 1)]));
         }
         self.view.fit |= was != (self.page().id, self.page().w, self.page().h);
+        if self.pattern.is_some() {
+            self.pattern = self.pattern_page().map(|p| p.id);
+            self.nodes = None;
+            return self.select_object(None);
+        }
         // What came back is selected, so that it can be moved or deleted again at once.
         let page = &self.project.pages[self.page];
         let old = if back { self.redo.last() } else { self.undo.last() }.and_then(|p| p.pages.iter().find(|p| p.id == page.id));
@@ -1536,6 +1567,17 @@ impl App {
         }
     }
 
+    /// Puts a three-dimensional figure on the page.
+    pub fn add_solid(&mut self, s: crate::solid::Solid, at: Option<P>) {
+        let panel = self.target(at);
+        let room = self.room(panel);
+        let a = s.drawing().area;
+        let h = (room[1] * 0.6).min(room[0] * 0.6 * a.h() / a.w().max(0.01));
+        let o = Object::figure("3D figure", s, self.spot(panel, at), h.max(2.0));
+        self.put(panel, L_INK, o);
+        self.say("Drag the ring in the middle of the figure to turn it");
+    }
+
     pub fn add_asset(&mut self, a: &Asset, fill: bool, tile: Option<f32>, at: Option<P>) {
         let panel = self.target(at);
         if fill && self.page().panels.is_empty() && self.page().kind == PageKind::Print {
@@ -1915,6 +1957,7 @@ impl App {
             Drop::Inscription(i) => self.add_inscription(i, at),
             Drop::Person(c) => self.add_person(c, at),
             Drop::Elem(i) => self.add_elem(i, at),
+            Drop::Solid(s) => self.add_solid(*s, at),
             Drop::Tone(t) => self.add_tone(t, at),
             Drop::Layout(i) => {
                 let k = layouts::TEMPLATES[i].panels(self.page());
@@ -2144,6 +2187,7 @@ impl App {
     }
 
     pub fn shift_page(&mut self, later: bool) {
+        self.leave_pattern();
         let to = if later { self.page + 1 } else { self.page.wrapping_sub(1) };
         if to < self.project.pages.len() {
             self.project.pages.swap(self.page, to);
@@ -2152,6 +2196,7 @@ impl App {
     }
 
     pub fn delete_page(&mut self) {
+        self.leave_pattern();
         if self.project.pages.len() < 2 {
             return self.say("The only page stays");
         }
@@ -2238,6 +2283,9 @@ impl App {
                 if std::mem::take(w) {
                     return;
                 }
+            }
+            if self.drag.is_none() && self.nodes.take().is_some() {
+                return;
             }
             // With nothing to interrupt, Escape clears the selection.
             if self.editing.is_none() && self.drag.is_none() && self.tool == PanelTool::Edit && !self.bubble_pen && !self.tone_pen && self.line_pen.is_none() {
@@ -2390,7 +2438,9 @@ impl App {
             self.pick_all();
         }
         if self.drag.is_none() && (hit(Key::Delete) || hit(Key::Backspace)) {
-            if self.object.is_none() && !self.panels.is_empty() && self.tab != Tab::Panels {
+            if self.delete_node() {
+                // Only a point of the line goes.
+            } else if self.object.is_none() && !self.panels.is_empty() && self.tab != Tab::Panels {
                 self.say("A whole panel is selected. The key deletes it in the Panels tab");
             } else {
                 self.delete_selection();
@@ -2605,7 +2655,7 @@ impl App {
 
     /// Orders a drawing of the visible part when the page or the view changed.
     fn refresh_preview(&mut self, ctx: &Context, visible: crate::model::Rect, scale: f32) {
-        let mut page = crate::numbers::shown(&self.project, self.page);
+        let mut page = self.shown_page();
         if let Some((from, to)) = self.try_on.take()
             && let Some(o) = self.object.and_then(|id| page.object_mut(id))
             && matches!(&o.kind, Kind::Character(c) if *c == from)
@@ -2848,9 +2898,31 @@ impl App {
         p.bleed = 0.0;
         p.bg = [PAPER.r(), PAPER.g(), PAPER.b()];
         p.panels = vec![k];
+        self.draw_thumb(ctx, key, &p)
+    }
+
+    /// A thumbnail of a pattern, two tiles wide.
+    pub fn pattern_thumb(&mut self, ctx: &Context, key: &str, page: &Page) -> Option<TextureHandle> {
+        if let Some(t) = self.thumbs.get(key) {
+            return Some(t.clone());
+        }
+        // Without a wrap the frame of the thumbnail would end at one tile.
+        let mut p = page.clone();
+        p.bg = if page.wrap.is_some_and(|w| w.clear) { [PAPER.r(), PAPER.g(), PAPER.b()] } else { page.bg };
+        p.wrap = Some(Wrap::default());
+        let side = page.w.max(page.h) * 2.0;
+        self.draw_thumb_part(ctx, key, &p, crate::model::Rect::new(0.0, 0.0, side, side))
+    }
+
+    fn draw_thumb(&mut self, ctx: &Context, key: &str, p: &Page) -> Option<TextureHandle> {
+        self.draw_thumb_part(ctx, key, p, p.trim())
+    }
+
+    fn draw_thumb_part(&mut self, ctx: &Context, key: &str, p: &Page, r: crate::model::Rect) -> Option<TextureHandle> {
+        let size = [r.w(), r.h()];
         // A much bigger picture would look ragged in a list.
         let scale = if key.starts_with("mini") { 60.0 } else { 190.0 } / size[0].max(size[1]);
-        let pm = self.store.render(&p, p.trim(), scale, false).ok()?;
+        let pm = self.store.render(p, r, scale, false).ok()?;
         let img = egui::ColorImage::from_rgba_premultiplied([pm.width() as usize, pm.height() as usize], pm.data());
         let t = ctx.load_texture(key, img, Default::default());
         self.thumbs.insert(key.into(), t.clone());
@@ -3044,6 +3116,10 @@ impl eframe::App for App {
         self.thumb_budget = 4;
         self.poll_network(&ctx);
         self.shortcuts(&ctx);
+        // A pattern has no panels and no script.
+        if self.pattern.is_some() && matches!(self.tab, Tab::Panels | Tab::Script) || self.pattern.is_some() && self.pattern_page().is_none() {
+            self.leave_pattern();
+        }
         let closing = ctx.input(|i| i.viewport().close_requested());
         if closing && self.unsaved() && !self.quitting {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);

@@ -362,7 +362,7 @@ pub fn to_image(pm: &Pixmap) -> image::DynamicImage {
     image::DynamicImage::ImageRgba8(image::RgbaImage::from_raw(pm.width(), pm.height(), v.collect()).expect("size"))
 }
 
-fn hash(d: &[u8]) -> u64 {
+pub fn hash(d: &[u8]) -> u64 {
     // FNV-1a on blocks: stable between versions, unlike DefaultHasher.
     let mut h = 0xcbf2_9ce4_8422_2325u64 ^ d.len() as u64;
     for c in d.chunks(8) {

@@ -176,13 +176,51 @@ fn monkey_fits() {
 }
 
 /// Laws that no click may break.
+/// Chance alone seldom gets to the tools for drawing, patterns, points of a line and figures.
+fn try_drawing(a: &mut App, r: &mut Rng) {
+    if a.export.open || a.start || a.drag.is_some() {
+        return;
+    }
+    match r.n(5) {
+        0 => {
+            a.open_tab(Tab::Draw);
+            a.brush.tool = *r.pick(&[Tool::Pen, Tool::Pen, Tool::Form, Tool::Bucket, Tool::Eraser]);
+            a.brush.nib = r.pick(&Nib::ALL).0;
+            a.brush.rub = *r.pick(&[Rub::Part, Rub::Crossing, Rub::Whole]);
+            a.brush.form = *r.pick(&[Form::Line, Form::Box, Form::Oval, Form::Triangle]);
+            a.brush.mirror = r.pick(&Mirror::ALL).0;
+            a.brush.layer = (*r.pick(&[L_INK, L_COLOR, L_SKETCH])).into();
+            a.perspective = r.n(3) == 0;
+        }
+        1 if a.project.patterns.len() < 3 => a.new_pattern(),
+        2 => {
+            let all: Vec<u64> = a.project.patterns.iter().map(|p| p.page.id).collect();
+            if !all.is_empty() {
+                let id = *r.pick(&all);
+                if r.n(2) == 0 { a.use_pattern(id) } else { a.edit_pattern(id) }
+            }
+        }
+        3 => {
+            let all: Vec<u64> = a.page().all_objects().filter(|o| o.is_line()).map(|o| o.id).collect();
+            if !all.is_empty() {
+                let id = *r.pick(&all);
+                a.toggle_nodes(id);
+            }
+        }
+        _ => {
+            let f = r.pick(&crate::solid::Figure::ALL).0;
+            a.accept_drop(Drop::Solid(Box::new(crate::solid::Solid { pose: r.n(12), ..crate::solid::Solid::new(f) })), None);
+        }
+    }
+}
+
 fn check(a: &App) {
     assert!(!a.project.pages.is_empty(), "project without pages");
     assert!(a.page < a.project.pages.len(), "page number {} of {}", a.page, a.project.pages.len());
     assert!(a.view.zoom.is_finite() && a.view.zoom > 0.0 && a.view.center.iter().all(|v| v.is_finite()), "view {:?} {}", a.view.center, a.view.zoom);
     let ok = |v: f32| v.is_finite() && v.abs() < 1e6;
     let mut ids = std::collections::HashSet::new();
-    for (i, p) in a.project.pages.iter().enumerate() {
+    for (i, p) in a.project.pages.iter().chain(a.project.patterns.iter().map(|p| &p.page)).enumerate() {
         assert!(ids.insert(p.id), "repeated id of page {i}");
         assert!(ok(p.w) && ok(p.h) && p.w >= 1.0 && p.h >= 1.0, "page {i}: {} × {}", p.w, p.h);
         for k in &p.panels {
@@ -199,7 +237,7 @@ fn check(a: &App) {
 
 /// Heavier checks: drawing, saving and reading back, undoing and redoing everything.
 fn deep(a: &mut App, dir: &std::path::Path) {
-    let p = crate::numbers::shown(&a.project, a.page);
+    let p = a.shown_page();
     a.store.render(&p, p.trim(), (60.0 / p.w).min(400.0 / p.h).max(0.01), true).expect("drawing the page");
     let f = dir.join("check.comic");
     storage::save(&f, &a.project, &a.store).expect("save");
@@ -431,6 +469,9 @@ fn monkey_clicks() {
         for step in 0..num("MONKEY_STEPS", 1500) {
             let t = std::time::Instant::now();
             let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if r.n(25) == 0 {
+                    try_drawing(&mut run.app, &mut r);
+                }
                 act(&mut run, &mut r, &files);
                 check(&run.app);
                 if step % 150 == 149 {

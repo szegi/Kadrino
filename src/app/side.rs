@@ -5,6 +5,9 @@ use egui::{Align2, FontId, RichText, Sense, Stroke, Ui, pos2, vec2};
 
 const SHAPE_HINT: &str = "Click to add to the selected panel, or drag onto the page.";
 
+/// The number of the category of three-dimensional figures, beside those of `assets::CATS`.
+pub(super) const SOLIDS: usize = usize::MAX;
+
 impl App {
     pub fn rail(&mut self, ui: &mut Ui) {
         egui::Panel::left("rail").exact_size(78.0).resizable(false).show(ui, |ui| {
@@ -737,8 +740,12 @@ impl App {
         self.swap_row(ui, one);
         let q = self.search.trim().to_lowercase();
         if q.is_empty() {
-            let cats: Vec<(usize, &str)> = assets::CATS.iter().copied().enumerate().collect();
+            let mut cats: Vec<(usize, &str)> = assets::CATS.iter().copied().enumerate().collect();
+            cats.insert(1, (SOLIDS, "3D figures"));
             super::widgets::chip_strip(ui, &cats, &mut self.cat);
+            if self.cat == SOLIDS {
+                return self.solid_cards(ui);
+            }
             if assets::CATS[self.cat] == assets::STAMPS {
                 let mut groups = vec![(None, "All")];
                 groups.extend(crate::drawings::GROUPS.map(|g| (Some(g), g)));
@@ -783,6 +790,24 @@ impl App {
                 });
             }
             s.offer(&r, Drop::Elem(list[n]));
+        });
+    }
+
+    /// Mannequins in ready poses and simple solids.
+    fn solid_cards(&mut self, ui: &mut Ui) {
+        use crate::solid::{Figure, POSES, Solid};
+        ui.label(RichText::new(tr("Put a figure on the page and turn it freely. It helps to draw a pose or a building.")).size(12.0).color(theme::muted()));
+        let mut all: Vec<(&str, Solid)> = POSES.iter().enumerate().map(|(i, p)| (p.name, Solid { pose: i, ..Solid::new(Figure::Person) })).collect();
+        all.extend(Figure::ALL.iter().skip(1).map(|f| (f.1, Solid::new(f.0))));
+        self.cards(ui, 120.0, 112.0, all.len(), |s, ui, n, size| {
+            let (name, solid) = &all[n];
+            let t = s.thumb(ui.ctx(), &format!("solid{n}"), || {
+                let one = Object::figure("", Solid { line: 0.8, ..solid.clone() }, [32.0, 32.0], 56.0);
+                let k = (56.0 / one.size[0]).min(1.0);
+                (vec![Object { size: one.size.map(|v| v * k), ..one }], [64.0, 64.0])
+            });
+            let r = card(ui, size, t.as_ref(), name, false);
+            s.offer(&r, Drop::Solid(Box::new(solid.clone())));
         });
     }
 
@@ -1204,7 +1229,7 @@ impl App {
         }
         ui.spacing_mut().item_spacing.y = 2.0;
         let mut opened = std::collections::HashSet::new();
-        let page = &mut self.project.pages[self.page];
+        let page = page_of(&mut self.project, self.pattern, self.page);
         // Where every object stands, with its layer, and the row that is dragged now.
         let mut places: Vec<(u64, (u64, usize), egui::Rect)> = vec![];
         let mut held: Option<(u64, bool)> = None;
@@ -1314,13 +1339,13 @@ impl App {
             if let Some(r) = rest.get(to.saturating_sub(1)) {
                 let line = if to == 0 { r.min.y } else { r.max.y };
                 ui.painter().hline(r.x_range(), line, Stroke::new(2.0, theme::accent()));
-                if drop && let Some((v, i)) = self.project.pages[self.page].siblings_mut(id) {
+                if drop && let Some((v, i)) = self.page_mut().siblings_mut(id) {
                     let o = v.remove(i);
                     v.insert(v.len() - to.min(v.len()), o);
                 }
             }
         }
-        let page = &mut self.project.pages[self.page];
+        let page = page_of(&mut self.project, self.pattern, self.page);
         if let Some((id, d)) = action
             && let Some((v, i)) = page.siblings_mut(id) {
                 let j = (i as i32 + d).clamp(0, v.len() as i32 - 1) as usize;

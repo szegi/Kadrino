@@ -63,6 +63,20 @@ const COMMANDS: &[(&str, &str, &str, Act)] = &[
         let on = !a.edges;
         a.set_edges(c, on);
     }),
+    ("3D figures", "mannequin pose solid cube box model", "", |a, _| {
+        a.open_tab(Tab::Elements);
+        a.search.clear();
+        a.cat = super::side::SOLIDS;
+    }),
+    ("New pattern without seams", "tile repeat wrap texture seamless", "", |a, _| a.new_pattern()),
+    ("Eraser", "rub out remove line", "E", |a, _| {
+        a.open_tab(Tab::Draw);
+        a.brush.tool = Tool::Eraser;
+    }),
+    ("Bucket", "fill colour pour paint", "", |a, _| {
+        a.open_tab(Tab::Draw);
+        a.brush.tool = Tool::Bucket;
+    }),
     ("Knife", "cut split panel", "N", |a, _| {
         a.open_tab(Tab::Panels);
         a.tool = PanelTool::Knife;
@@ -127,6 +141,11 @@ const PICKED: &[(&str, &str, &str, When, Act)] = &[
     ("Replace…", "swap change", "", |a| kind(a, |k| matches!(k, Kind::Character(_))), |a, _| replace(a, Tab::People)),
     ("Replace…", "swap change", "", |a| kind(a, |k| matches!(k, Kind::Image(_))), |a, _| replace(a, Tab::Elements)),
     ("Change the look…", "balloon style swap replace", "", |a| kind(a, |k| matches!(k, Kind::Bubble(_))), |a, _| replace(a, Tab::Bubbles)),
+    ("Correct with points", "line stroke node shape thickness vector", "", |a| kind(a, |k| matches!(k, Kind::Stroke(s) if s.area.is_empty() && s.pts.len() > 1)), |a, _| {
+        if let Some(id) = a.object {
+            a.toggle_nodes(id);
+        }
+    }),
     ("Along a drawn line", "path curve text picture repeat", "", |a| kind(a, |k| matches!(k, Kind::Text(_) | Kind::Image(_))), |a, _| {
         if let Some(id) = a.object {
             a.take_line_pen(LinePen::For(id));

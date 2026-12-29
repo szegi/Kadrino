@@ -158,6 +158,11 @@ pub fn page_svg(page: &Page, v: &View) -> String {
     }
     // Half a millimetre to spare covers a pixel sticking out of the page after rounding.
     let b = page.bleed_rect().grow(0.5);
+    if let Some(w) = page.wrap {
+        tiles(&mut s, page, w.clear);
+        s.out.push_str("</svg>");
+        return s.out;
+    }
     let _ = write!(s.out, r##"<rect x="{}" y="{}" width="{}" height="{}" fill="{}"/>"##, b.x0, b.y0, b.w(), b.h(), if page.fades.is_empty() { hex(page.bg) } else { "url(#sky)".into() });
     let clip = s.clip(&path_d(&b.poly()));
     let _ = write!(s.out, r##"<g clip-path="url(#{clip})">"##);
@@ -176,6 +181,32 @@ pub fn page_svg(page: &Page, v: &View) -> String {
     }
     s.out.push_str("</g></svg>");
     s.out
+}
+
+/// A pattern without seams: every object shows in all repetitions of the page that are in view.
+fn tiles(s: &mut Svg, page: &Page, clear: bool) {
+    let r = s.v.rect;
+    if !clear {
+        let _ = write!(s.out, r##"<rect x="{}" y="{}" width="{}" height="{}" fill="{}"/>"##, r.x0 - 0.5, r.y0 - 0.5, r.w() + 1.0, r.h() + 1.0, hex(page.bg));
+    }
+    for o in page.objects.iter().filter(|o| o.visible && (!s.v.export || o.loose != L_SKETCH)) {
+        let b = o.bounds();
+        let span = |lo: f32, hi: f32, a: f32, z: f32, step: f32| {
+            let first = ((lo - z) / step).ceil() as i32;
+            first..=(((hi - a) / step).floor() as i32).min(first + 60)
+        };
+        for i in span(r.y0, r.y1, b.y0, b.y1, page.h) {
+            for j in span(r.x0, r.x1, b.x0, b.x1, page.w) {
+                let (x, y) = (j as f32 * page.w, i as f32 * page.h);
+                let v = View { rect: Rect::new(r.x0 - x, r.y0 - y, r.x1 - x, r.y1 - y), ..*s.v };
+                let mut one = Svg { out: std::mem::take(&mut s.out), next: s.next, v: &v };
+                let _ = write!(one.out, r##"<g transform="translate({x:.4} {y:.4})">"##);
+                one.object(o, None);
+                one.out.push_str("</g>");
+                (s.out, s.next) = (one.out, one.next);
+            }
+        }
+    }
 }
 
 /// The object alone without a background, in a rectangle of its size centred at zero.
@@ -624,6 +655,7 @@ impl Svg<'_> {
                 self.by_hand(calm.as_ref().or(how.filter(|_| t.stretch)), area, |s| s.text(t, o.size, o.track.as_ref()))
             }
             Kind::Stroke(s) => self.by_hand(how, area, |me| me.stroke(s, o.size)),
+            Kind::Solid(s) => self.by_hand(how, area, |me| me.out.push_str(&s.svg(o.size))),
             Kind::Tone(_) => {}
         }
     }
@@ -919,11 +951,13 @@ impl Svg<'_> {
         }
         let sm = if s.sharp { pts.clone() } else { smooth(&pts) };
         if s.nib != Nib::Pen {
-            return self.textured(s, &sm);
+            return self.textured(s, &sm, &s.widths(sm.len()));
         }
         let closed = pts.len() > 3 && pts[0] == pts[pts.len() - 1];
+        let ks = s.widths(sm.len());
         // A closed line and a shape with corners have no ends to thin.
-        if !s.taper || closed || s.cut == [true; 2] {
+        let thin = s.taper && !closed && s.cut != [true; 2];
+        if !thin && ks.is_empty() {
             let mut d = path_d(&sm);
             if !closed {
                 d.pop();
@@ -932,7 +966,14 @@ impl Svg<'_> {
             return;
         }
         let total: f32 = sm.windows(2).map(|w| geom::len(sub(w[1], w[0]))).sum::<f32>().max(0.01);
-        let sm = if s.sharp { crate::draw::even(&sm, (total / 40.0).max(0.3)) } else { sm };
+        let (sm, ks) = if s.sharp {
+            let v = crate::draw::even(&sm, (total / 40.0).max(0.3));
+            let k = crate::draw::carry(&sm, &ks, &v);
+            (v, k)
+        } else {
+            (sm, ks)
+        };
+        let wide = |i: usize| ks.get(i).copied().unwrap_or(1.0);
         let run = (s.width * 7.0).min(total * 0.45);
         let mut at = 0.0;
         let (mut a, mut b) = (vec![], vec![]);
@@ -941,18 +982,27 @@ impl Svg<'_> {
                 at += geom::len(sub(sm[i], sm[i - 1]));
             }
             let dir = norm(sub(sm[(i + 1).min(sm.len() - 1)], sm[i.saturating_sub(1)]));
-            let end = |cut: bool, d: f32| if cut { 1.0 } else { d / run };
-            let k = end(s.cut[0], at).min(end(s.cut[1], total - at)).clamp(0.0, 1.0).sqrt().max(0.06);
+            let end = |cut: bool, d: f32| if cut || !thin { 1.0 } else { d / run };
+            let k = end(s.cut[0], at).min(end(s.cut[1], total - at)).clamp(0.0, 1.0).sqrt().max(0.06) * wide(i);
             let nrm = mul([-dir[1], dir[0]], s.width / 2.0 * k);
             a.push(add(sm[i], nrm));
             b.push(sub(sm[i], nrm));
         }
         a.extend(b.into_iter().rev());
         let _ = write!(self.out, r##"<path d="{}" fill="{col}"/>"##, path_d(&a));
+        // Round ends, and round corners of a shape with an uneven line.
+        let n = sm.len() - 1;
+        let mut dots: Vec<(P, f32)> = [(0, s.cut[0]), (n, s.cut[1])].into_iter().filter(|e| !thin || e.1).map(|(i, _)| (sm[i], wide(i))).collect();
+        if s.sharp && !s.wide.is_empty() {
+            dots.extend(pts.iter().copied().zip(s.widths(pts.len())));
+        }
+        for (p, k) in dots {
+            let _ = write!(self.out, r##"<circle cx="{:.3}" cy="{:.3}" r="{:.3}" fill="{col}"/>"##, p[0], p[1], s.width / 2.0 * k);
+        }
     }
 
-    /// A line drawn with something else than a pen.
-    fn textured(&mut self, s: &StrokeObj, line: &[P]) {
+    /// A line drawn with something else than a pen; `ks` is its thickness in every point, or nothing when even.
+    fn textured(&mut self, s: &StrokeObj, line: &[P], ks: &[f32]) {
         use crate::geom::noise;
         let (w, col) = (s.width, hex(s.color));
         let open = |v: &[P]| {
@@ -964,17 +1014,48 @@ impl Svg<'_> {
             let d = sub(v[(i + 1).min(v.len() - 1)], v[i.saturating_sub(1)]);
             if geom::len(d) < 1e-5 { [1.0, 0.0] } else { norm(d) }
         };
+        // The thickness in the points of a line made again with even steps.
+        let again = |v: &[P]| {
+            let k = crate::draw::carry(line, ks, v);
+            move |i: usize| k.get(i).copied().unwrap_or(1.0)
+        };
         let _ = match s.nib {
             Nib::Pen => Ok(()),
+            Nib::Marker if !ks.is_empty() => {
+                let (mut a, mut b) = (vec![], vec![]);
+                for (i, p) in line.iter().enumerate() {
+                    let d = way(line, i);
+                    let h = mul([-d[1], d[0]], w / 2.0 * ks[i]);
+                    a.push(add(*p, h));
+                    b.push(sub(*p, h));
+                }
+                a.extend(b.into_iter().rev());
+                write!(self.out, r##"<path d="{}" fill="{col}" fill-opacity="0.55"/>"##, path_d(&a))
+            }
+            Nib::Dots if !ks.is_empty() => {
+                let v = crate::draw::even(line, w * 1.9);
+                let k = again(&v);
+                v.iter().enumerate().try_for_each(|(i, p)| write!(self.out, r##"<circle cx="{:.3}" cy="{:.3}" r="{:.3}" fill="{col}"/>"##, p[0], p[1], w / 2.0 * k(i)))
+            }
+            Nib::Dashes if !ks.is_empty() => {
+                let v = crate::draw::even(line, w * 0.7);
+                let k = again(&v);
+                (0..v.len()).step_by(8).try_for_each(|i| {
+                    let part = &v[i..(i + 5).min(v.len())];
+                    write!(self.out, r##"<path d="{}" fill="none" stroke="{col}" stroke-width="{:.3}" stroke-linecap="round" stroke-linejoin="round"/>"##, open(part), w * k(i + part.len() / 2))
+                })
+            }
             Nib::Marker => write!(self.out, r##"<path d="{}" fill="none" stroke="{col}" stroke-opacity="0.55" stroke-width="{w}" stroke-linejoin="round"/>"##, open(line)),
             Nib::Dots => write!(self.out, r##"<path d="{}" fill="none" stroke="{col}" stroke-width="{w}" stroke-linecap="round" stroke-dasharray="0.001 {:.3}"/>"##, open(line), w * 1.9),
             Nib::Dashes => write!(self.out, r##"<path d="{}" fill="none" stroke="{col}" stroke-width="{w}" stroke-linecap="round" stroke-dasharray="{:.3} {:.3}"/>"##, open(line), w * 3.0, w * 2.6),
             Nib::Flat => {
                 let v = crate::draw::even(line, (w * 0.25).clamp(0.2, 1.0));
+                let k = again(&v);
                 // Each piece is a slanted strip, so sharp turns leave no holes.
                 let h = mul([std::f32::consts::FRAC_1_SQRT_2, -std::f32::consts::FRAC_1_SQRT_2], w / 2.0);
                 let mut d = String::new();
-                for q in v.windows(2) {
+                for (i, q) in v.windows(2).enumerate() {
+                    let h = mul(h, k(i));
                     let ring = [add(q[0], h), add(q[1], h), sub(q[1], h), sub(q[0], h)];
                     d.push_str(&path_d(&if geom::area(&ring) < 0.0 { [ring[3], ring[2], ring[1], ring[0]] } else { ring }));
                 }
@@ -982,10 +1063,11 @@ impl Svg<'_> {
             }
             Nib::Hatch => {
                 let v = crate::draw::even(line, (w * 0.2).max(0.35));
+                let k = again(&v);
                 let mut d = String::new();
                 for (i, p) in v.iter().enumerate() {
                     let n = |k: u32| noise(i as u32, k) - 0.5;
-                    let h = mul([0.5, -0.866], w * (0.5 + 0.12 * n(3)));
+                    let h = mul([0.5, -0.866], w * k(i) * (0.5 + 0.12 * n(3)));
                     let c = add(*p, [n(5) * w * 0.06, n(7) * w * 0.12]);
                     d.push_str(&open(&[sub(c, h), add(c, h)]));
                 }
@@ -995,13 +1077,14 @@ impl Svg<'_> {
                 let chalk = s.nib == Nib::Chalk;
                 let n = (w / if chalk { 0.3 } else { 0.22 }).round().clamp(3.0, if chalk { 16.0 } else { 9.0 }) as u32;
                 let v = crate::draw::even(line, if chalk { 1.1 } else { 0.8 });
+                let k = again(&v);
                 let _ = write!(self.out, r##"<g fill="none" stroke="{col}" stroke-opacity="{}" stroke-width="{:.3}" stroke-linejoin="round">"##, if chalk { 0.85 } else { 0.6 }, w / n as f32 * if chalk { 1.0 } else { 1.25 });
                 for j in 0..n {
                     let lane = (j as f32 / (n - 1) as f32 - 0.5) * w * 0.82;
                     let one: Vec<P> = (0..v.len())
                         .map(|i| {
                             let d = way(&v, i);
-                            add(v[i], mul([-d[1], d[0]], lane + (noise(i as u32, j * 31 + 5) - 0.5) * w / n as f32 * 1.6))
+                            add(v[i], mul([-d[1], d[0]], lane * k(i) + (noise(i as u32, j * 31 + 5) - 0.5) * w / n as f32 * 1.6))
                         })
                         .collect();
                     // Breaks of different lengths look like the grain of the paper; the outer lines break more often.
@@ -1283,7 +1366,7 @@ fn stretch(c: &mut [text::Cmd], t: &TextObj, size: P) {
 }
 
 /// Smooths a drawn stroke with a Catmull-Rom curve.
-fn smooth(p: &[P]) -> Vec<P> {
+pub fn smooth(p: &[P]) -> Vec<P> {
     if p.len() < 3 {
         return p.to_vec();
     }

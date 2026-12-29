@@ -188,6 +188,34 @@ pub fn even(v: &[P], step: f32) -> Vec<P> {
     out
 }
 
+/// Moves the thickness from the points of a line to other points of the same way.
+pub fn carry(old: &[P], k: &[f32], new: &[P]) -> Vec<f32> {
+    if k.is_empty() || old.len() < 2 || k.len() != old.len() {
+        return vec![];
+    }
+    let far = |v: &[P]| {
+        let mut at = 0.0;
+        let mut d = vec![0.0];
+        d.extend(v.windows(2).map(|w| {
+            at += len(sub(w[1], w[0]));
+            at
+        }));
+        let all = at.max(1e-6);
+        d.iter().map(|x| x / all).collect::<Vec<f32>>()
+    };
+    let (a, b) = (far(old), far(new));
+    let mut i = 0;
+    b.iter()
+        .map(|x| {
+            while i + 2 < a.len() && a[i + 1] < *x {
+                i += 1;
+            }
+            let t = ((x - a[i]) / (a[i + 1] - a[i]).max(1e-6)).clamp(0.0, 1.0);
+            k[i] + (k[i + 1] - k[i]) * t
+        })
+        .collect()
+}
+
 /// The even shape that a wobbly line was meant to be: a straight line, an oval, a box or a triangle.
 pub fn tidy(drawn: &[P]) -> Option<(Vec<P>, bool)> {
     let (&a, &z) = (drawn.first()?, drawn.last()?);
@@ -476,10 +504,16 @@ pub fn within(rings: &[Vec<P>], p: P) -> bool {
 }
 
 impl Object {
-    /// The points of a drawn line on the page.
-    pub fn line_points(&self) -> Vec<P> {
+    /// The stored points of a drawn line on the page.
+    pub fn raw_points(&self) -> Vec<P> {
         let Kind::Stroke(s) = &self.kind else { return vec![] };
         self.on_page(&s.pts)
+    }
+
+    /// The way of a drawn line on the page, also when it has only a few points.
+    pub fn line_points(&self) -> Vec<P> {
+        let v = self.raw_points();
+        if matches!(&self.kind, Kind::Stroke(s) if s.knots) { crate::scene::smooth(&v) } else { v }
     }
 
     /// The outlines of a poured colour on the page.

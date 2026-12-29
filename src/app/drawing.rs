@@ -13,7 +13,7 @@ impl App {
     pub(super) fn draw_tab(&mut self, ui: &mut Ui) {
         title(ui, "Draw", tr("Nothing snaps while you draw. A stroke is clipped to the panel where it started."));
         let small = |ui: &mut Ui, s: &str| ui.label(RichText::new(tr(s)).size(12.0).color(theme::muted()));
-        switch(ui, &[(Tool::Pen, "Brush"), (Tool::Form, "Shapes"), (Tool::Bucket, "Bucket"), (Tool::Eraser, "Eraser")], &mut self.brush.tool);
+        switch(ui, &[(Tool::Pen, "Brush"), (Tool::Form, "Shapes"), (Tool::Bucket, "Bucket"), (Tool::Eraser, "Eraser"), (Tool::Points, "Points")], &mut self.brush.tool);
         let tool = self.brush.tool;
         match tool {
             Tool::Pen => {
@@ -28,6 +28,13 @@ impl App {
                 slider(ui, "close breaks", &mut self.brush.gap, 0.0..=10.0, " mm");
                 small(ui, "Breaks in the lines up to this width do not let the colour out.");
             }
+            Tool::Points => {
+                small(ui, "Click a drawn line to show its points. Drag a point to change the shape, and the diamond beside it to change the thickness.");
+                let id = self.noded().map(|n| n.0.id);
+                if let Some(id) = id {
+                    self.nodes_part(ui, id);
+                }
+            }
             Tool::Eraser => {
                 switch(ui, &[(Rub::Part, "A part"), (Rub::Crossing, "To a crossing"), (Rub::Whole, "Whole lines")], &mut self.brush.rub);
                 small(ui, match self.brush.rub {
@@ -37,11 +44,11 @@ impl App {
                 });
             }
         }
-        if tool != Tool::Bucket {
+        if !matches!(tool, Tool::Bucket | Tool::Points) {
             switch(ui, &[(0.7, "Thin"), (1.6, "Medium"), (4.0, "Thick")], &mut self.brush.width);
             slider(ui, "Thickness", &mut self.brush.width, 0.1..=12.0, " mm");
         }
-        if tool != Tool::Eraser {
+        if !matches!(tool, Tool::Eraser | Tool::Points) {
             color(ui, "Colour", &mut self.brush.color);
             ui.horizontal(|ui| {
                 for c in [BLACK, WHITE, [229, 50, 45], [44, 120, 220], [255, 214, 0], [64, 170, 84], [255, 122, 26], [130, 130, 138]] {
@@ -62,7 +69,7 @@ impl App {
                 tick(ui, &mut self.brush.taper, tr("Tapered ends, like ink"));
             }
         }
-        if tool != Tool::Bucket {
+        if !matches!(tool, Tool::Bucket | Tool::Points) {
             section(ui, "Layer");
             let all = [(L_SKETCH, "Sketch"), (L_INK, "Ink"), (L_COLOR, "Colour"), (L_BG, "Background")];
             let mut on = all.iter().map(|a| a.0).find(|n| self.brush.layer == *n).unwrap_or_default();
@@ -90,6 +97,7 @@ impl App {
                 }
             }
         }
+        self.pattern_list(ui);
         section(ui, "Perspective");
         tick(ui, &mut self.perspective, tr("Show the perspective grid"));
         if self.perspective {
@@ -136,13 +144,13 @@ impl App {
 
     pub(super) fn begin_drawing(&mut self, m: &Map, s: Pos2) -> Drag {
         let p = m.p(s);
-        if self.brush.mirror != Mirror::None && self.brush.tool != Tool::Bucket && m.s(self.brush.axis).distance(s) < 11.0 {
+        if self.brush.mirror != Mirror::None && !matches!(self.brush.tool, Tool::Bucket | Tool::Points) && m.s(self.brush.axis).distance(s) < 11.0 {
             return Drag::Axis;
         }
         match self.brush.tool {
             Tool::Pen => Drag::Draw { pts: vec![p], still: std::time::Instant::now(), even: None },
             Tool::Form => Drag::Form { from: p, pts: vec![p], sharp: false },
-            Tool::Bucket => Drag::Pour,
+            Tool::Bucket | Tool::Points => Drag::Pour,
             Tool::Eraser => {
                 self.erase(m, p);
                 Drag::Erase { last: p }
@@ -155,6 +163,7 @@ impl App {
             Tool::Pen => self.commit_stroke(&[at], false),
             Tool::Form => self.say("Drag on the page to draw a shape"),
             Tool::Bucket => self.pour_at(at),
+            Tool::Points => {}
             Tool::Eraser => self.erase(m, at),
         }
     }
@@ -198,7 +207,7 @@ impl App {
     /// The lines of the symmetry with a handle in the middle.
     pub(super) fn show_axis(&self, p: &egui::Painter, m: &Map) {
         let (b, page) = (&self.brush, m.rect(self.page().trim()));
-        if b.tool == Tool::Bucket {
+        if matches!(b.tool, Tool::Bucket | Tool::Points) {
             return;
         }
         let c = m.s(b.axis);
@@ -239,7 +248,9 @@ impl App {
             if !self.layer_open(panel, &layer) {
                 continue;
             }
-            self.page_mut().insert(panel, &layer, Object::drawn("Stroke", s.clone(), &v, &[]));
+            let mut o = Object::drawn("Stroke", s.clone(), &v, &[]);
+            o.pos = self.page().wrapped(o.pos);
+            self.page_mut().insert(panel, &layer, o);
         }
     }
 
@@ -252,12 +263,22 @@ impl App {
             Rub::Whole => 3.0 / m.zoom.max(0.5) + self.brush.width,
         };
         for v in self.images(&[at]) {
-            rub_page(self.page_mut(), &layer, rub, v[0], r);
+            let page = self.page_mut();
+            if page.wrap.is_none() {
+                rub_page(page, &layer, rub, v[0], r);
+                continue;
+            }
+            // In a pattern a line can lie over any edge of the tile.
+            let at = page.wrapped(v[0]);
+            for i in 0..9 {
+                rub_page(page, &layer, rub, geom::add(at, [(i % 3 - 1) as f32 * page.w, (i / 3 - 1) as f32 * page.h]), r);
+            }
         }
     }
 
     /// Pours colour into the area under a point.
     pub(super) fn pour_at(&mut self, at: P) {
+        let at = self.page().wrapped(at);
         let panel = self.page().panel_at(at);
         let layer = if self.brush.layer == L_BG { L_BG } else { L_COLOR };
         if !self.layer_open(panel, layer) {
@@ -270,6 +291,11 @@ impl App {
             let mine = |o: &&Object| o.visible && !page.fixed(o.id) && matches!(&o.kind, Kind::Stroke(s) if !s.area.is_empty()) && o.hit(at);
             match panel.and_then(|id| page.panel(id)) {
                 Some(k) => k.objects().filter(mine).last().map(|o| o.id),
+                None if page.wrap.is_some() => page
+                    .objects
+                    .iter()
+                    .rfind(|o| (0..9).any(|i| matches!(&o.kind, Kind::Stroke(s) if !s.area.is_empty()) && o.visible && !o.locked && o.hit(geom::add(at, [(i % 3 - 1) as f32 * page.w, (i / 3 - 1) as f32 * page.h]))))
+                    .map(|o| o.id),
                 None => page.objects.iter().rfind(mine).map(|o| o.id),
             }
         };
@@ -313,7 +339,8 @@ impl App {
         }
         page.objects.retain(|o| stays(o, &o.loose));
         let k = panel.and_then(|id| page.panel(id)).cloned();
-        let r = k.as_ref().map_or(page.trim(), |k| k.bbox());
+        let whole = if page.wrap.is_some() { Rect::new(at[0] - page.w * 1.5, at[1] - page.h * 1.5, at[0] + page.w * 1.5, at[1] + page.h * 1.5) } else { page.trim() };
+        let r = k.as_ref().map_or(whole, |k| k.bbox());
         if at[0] <= r.x0 || at[0] >= r.x1 || at[1] <= r.y0 || at[1] >= r.y1 {
             return None;
         }
@@ -402,6 +429,7 @@ fn rubbed(o: &Object, how: Rub, others: &[(u64, Vec<P>)], at: P, r: f32) -> Opti
         return Some(vec![new]);
     }
     let v = o.line_points();
+    let wide = s.widths(v.len());
     let pieces = match how {
         Rub::Whole => draw::rub(&v, at, r).map(|_| vec![]),
         Rub::Part => draw::rub(&v, at, r + s.width / 2.0),
@@ -422,6 +450,12 @@ fn rubbed(o: &Object, how: Rub, others: &[(u64, Vec<P>)], at: P, r: f32) -> Opti
                 }
                 n.redraw(&pts, &[]);
                 if let Kind::Stroke(x) = &mut n.kind {
+                    if x.knots || !wide.is_empty() {
+                        // The pieces have many points again and keep the thickness of their places.
+                        x.knots = false;
+                        let near = |p: &P| (0..v.len()).min_by(|&i, &j| len(sub(v[i], *p)).total_cmp(&len(sub(v[j], *p)))).unwrap_or(0);
+                        x.wide = if wide.is_empty() { vec![] } else { pts.iter().map(|p| wide[near(p)]).collect() };
+                    }
                     x.cut = [cut[0] || s.cut[0] && i == 0, cut[1] || s.cut[1] && i == last];
                 }
                 n

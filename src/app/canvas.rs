@@ -45,6 +45,10 @@ pub enum Drag {
     /// Moving the grid of tiles.
     Tiles { id: u64, start: P, from: P },
     /// `still` is when the pointer last moved; `even` is the shape made after holding it.
+    Node { id: u64, index: usize },
+    Wide { id: u64, index: usize },
+    /// Turning a three-dimensional figure: the start and its look then.
+    Spin { id: u64, start: P, orig: Box<Object> },
     Draw { pts: Vec<P>, still: std::time::Instant, even: Option<bool> },
     Form { from: P, pts: Vec<P>, sharp: bool },
     Erase { last: P },
@@ -73,8 +77,8 @@ pub fn note_touch(ctx: &Context) {
 static TOUCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub(super) struct Map {
-    rect: egui::Rect,
-    center: P,
+    pub(super) rect: egui::Rect,
+    pub(super) center: P,
     pub zoom: f32,
 }
 
@@ -316,12 +320,12 @@ impl App {
             let painter = ui.painter_at(rect);
 
             // The page: shadow, last texture, guides.
-            let page_rect = m.rect(self.page().bleed_rect());
+            let page_rect = m.rect(self.sheet());
             painter.rect_filled(page_rect.translate(egui::vec2(0.0, 3.0)).expand(2.0), 2, Color32::from_black_alpha(36));
             let bg = self.page().bg;
             painter.rect_filled(page_rect, 0, Color32::from_rgb(bg[0], bg[1], bg[2]));
             let (a, b) = (m.p(rect.min), m.p(rect.max));
-            let br = self.page().bleed_rect();
+            let br = self.sheet();
             let vis = R::new(a[0].max(br.x0), a[1].max(br.y0), b[0].min(br.x1), b[1].min(br.y1));
             self.refresh_preview(&ctx, vis, m.zoom * ctx.pixels_per_point());
             if let Some((t, r, id)) = &self.tex
@@ -333,6 +337,12 @@ impl App {
             }
             if self.perspective && self.tab == Tab::Draw {
                 self.draw_perspective(&painter, &m);
+            }
+            if self.page().wrap.is_some() {
+                let c = m.rect(self.page().trim());
+                let line = [c.left_top(), c.right_top(), c.right_bottom(), c.left_bottom(), c.left_top()];
+                painter.add(Shape::line(line.to_vec(), Stroke::new(3.0, Color32::from_white_alpha(170))));
+                painter.extend(Shape::dashed_line(&line, Stroke::new(1.5, GUIDE), 7.0, 5.0));
             }
             if self.guides {
                 self.draw_guides(&painter, &m);
@@ -360,9 +370,15 @@ impl App {
         });
     }
 
+    /// What the canvas shows: the page with its bleed, or a pattern with its neighbours.
+    fn sheet(&self) -> R {
+        let p = self.page();
+        if p.wrap.is_some() { R::new(-p.w, -p.h, p.w * 2.0, p.h * 2.0) } else { p.bleed_rect() }
+    }
+
     fn navigate(&mut self, ctx: &Context, resp: &egui::Response, rect: egui::Rect) {
         if self.view.fit {
-            let b = self.page().bleed_rect();
+            let b = self.sheet();
             let webtoon = self.page().kind == PageKind::Webtoon;
             // The page stands where neither the tools nor the right panel will cover it, the same in every tab.
             let left = rect.min.x + MODES;
@@ -400,7 +416,7 @@ impl App {
         } else if scroll != egui::Vec2::ZERO {
             self.view.center = sub(self.view.center, [scroll.x / self.view.zoom, scroll.y / self.view.zoom]);
             // The page cannot escape from the window.
-            let b = self.page().bleed_rect();
+            let b = self.sheet();
             self.view.center = [self.view.center[0].clamp(b.x0, b.x1), self.view.center[1].clamp(b.y0, b.y1)];
         }
     }
@@ -581,17 +597,22 @@ impl App {
     pub(super) fn hit_object(&self, p: P) -> Option<u64> {
         // A locked character hides what is below it. A locked background lets clicks through.
         // First what is really visible under the cursor, only then empty corners of boxes.
-        let hit = self.hit_by(p, true, &|o| o.hit(p) && self.store.solid(o, p)).or_else(|| self.hit_with(p, true));
+        let hit = self.hit_by(p, true, &|o, p| o.hit(p) && self.store.solid(o, p)).or_else(|| self.hit_with(p, true));
         hit.filter(|id| self.page().object(*id).is_some() && !self.page().fixed(*id))
     }
 
     fn hit_with(&self, p: P, shut: bool) -> Option<u64> {
-        self.hit_by(p, shut, &|o| o.hit(p))
+        self.hit_by(p, shut, &|o, p| o.hit(p))
     }
 
-    fn hit_by(&self, p: P, shut: bool, touch: &dyn Fn(&Object) -> bool) -> Option<u64> {
+    fn hit_by(&self, p: P, shut: bool, touch: &dyn Fn(&Object, P) -> bool) -> Option<u64> {
         let page = self.page();
-        let ok = |o: &&Object| o.visible && (!o.locked || (shut && !o.fills_panel())) && touch(o);
+        let ok = |o: &&Object| o.visible && (!o.locked || (shut && !o.fills_panel())) && touch(o, p);
+        if page.wrap.is_some() {
+            // In a pattern every repetition can be grabbed.
+            let q = page.wrapped(p);
+            return page.objects.iter().rev().find(|o| (o.hit(p) && ok(o)) || (0..9).any(|i| o.visible && (!o.locked || shut) && touch(o, add(q, [(i % 3 - 1) as f32 * page.w, (i / 3 - 1) as f32 * page.h])))).map(|o| o.id);
+        }
         if let Some(o) = page.objects.iter().rev().find(ok) {
             return Some(o.id);
         }
@@ -677,9 +698,18 @@ impl App {
                 self.brush.color = c;
             }
         } else if resp.clicked() && self.tab == Tab::Draw && self.line_pen.is_none() {
-            self.click_drawing(m, at);
+            if self.brush.tool != Tool::Points {
+                self.click_drawing(m, at);
+            } else if !self.click_nodes(m, ptr) {
+                self.take_line(m, ptr);
+            }
         }
-        if resp.double_clicked() {
+        if resp.double_clicked() && self.tab == Tab::Draw {
+            // Quick dots with a brush are not a wish to select something.
+            if self.brush.tool == Tool::Points {
+                self.double_click_nodes(m, ptr);
+            }
+        } else if resp.double_clicked() {
             self.double_click(m, ptr);
         }
         if resp.secondary_clicked() {
@@ -785,6 +815,9 @@ impl App {
             }
             return;
         }
+        if self.click_nodes(m, s) {
+            return;
+        }
         match self.hit_object(p) {
             Some(id) if shift => self.toggle_pick(id),
             Some(id) => self.pick_many(vec![id]),
@@ -812,7 +845,7 @@ impl App {
     /// The brush gets the colour of the page under the cursor.
     /// The colour seen on the page at a point.
     fn color_at(&self, at: P) -> Option<crate::model::Rgb> {
-        let page = crate::numbers::shown(&self.project, self.page);
+        let page = self.shown_page();
         let p = self.store.render(&page, R::new(at[0] - 0.1, at[1] - 0.1, at[0] + 0.1, at[1] + 0.1), 10.0, false).ok()?;
         p.pixels().first().map(|c| [c.red(), c.green(), c.blue()])
     }
@@ -835,8 +868,14 @@ impl App {
                 }
             return;
         }
+        if self.double_click_nodes(m, s) {
+            return;
+        }
         if let Some(id) = self.hit_object(p) {
             self.select_object(Some(id));
+            if self.page().object(id).is_some_and(|o| o.is_line()) {
+                return self.toggle_nodes(id);
+            }
             if self.page().object(id).is_some_and(|o| matches!(o.kind, Kind::Bubble(_) | Kind::Text(_))) {
                 self.editing = Some(id);
             }
@@ -852,6 +891,9 @@ impl App {
             return Some(Drag::DrawLine { pts: vec![p] });
         }
         if self.tab == Tab::Draw {
+            if self.brush.tool == Tool::Points {
+                return self.begin_nodes(m, s).or_else(|| if self.take_line(m, s) { self.begin_nodes(m, s) } else { None });
+            }
             return Some(self.begin_drawing(m, s));
         }
         if self.layout_mode() && !(self.stamping_pictures() && self.grab_picture(m, s)) {
@@ -896,9 +938,15 @@ impl App {
         {
             return Some(Drag::RayCenter { id });
         }
+        if let Some(d) = self.begin_nodes(m, s) {
+            return Some(d);
+        }
         // Handles of the selected object come first.
         if let Some(o) = self.object.and_then(|id| self.page().object(id)).filter(|o| !self.page().fixed(o.id)).cloned()
             && !o.fills_panel() && self.more.is_empty() {
+                if matches!(o.kind, Kind::Solid(_)) && m.s(o.pos).distance(s) < 17.0 {
+                    return Some(Drag::Spin { id: o.id, start: p, orig: Box::new(o) });
+                }
                 if let Some(index) = o.track_points().iter().position(|p| m.s(*p).distance(s) < reach()) {
                     return Some(Drag::Track { id: o.id, index });
                 }
@@ -1064,7 +1112,7 @@ impl App {
                 let sy = if matches!(corner, 0 | 1) { -1.0 } else { 1.0 };
                 let (w, h) = (orig.size[0], orig.size[1]);
                 let mut n = [(l[0] * sx + w / 2.0).max(3.0), (l[1] * sy + h / 2.0).max(3.0)];
-                let keep = matches!(orig.kind, Kind::Image(_) | Kind::Character(_) | Kind::Stroke(_) | Kind::Bubble(_)) != shift;
+                let keep = matches!(orig.kind, Kind::Image(_) | Kind::Character(_) | Kind::Solid(_) | Kind::Stroke(_) | Kind::Bubble(_)) != shift;
                 if keep {
                     let k = (n[0] / w).max(n[1] / h);
                     n = [w * k, h * k];
@@ -1127,6 +1175,28 @@ impl App {
                                 None => (t.tip, t.to) = (l, 0),
                             }
                         }
+                }
+            }
+            Drag::Node { id, index } => self.drag_node(m, *id, *index, at, false),
+            Drag::Wide { id, index } => self.drag_node(m, *id, *index, at, true),
+            Drag::Spin { id, start, orig } => {
+                let d = [(at[0] - start[0]) * m.zoom, (at[1] - start[1]) * m.zoom];
+                if let Kind::Solid(s) = &orig.kind {
+                    let mut turn = s.turn;
+                    let round = |v: f32| (v + 180.0).rem_euclid(360.0) - 180.0;
+                    if shift {
+                        // With Shift the figure leans to the side.
+                        turn[2] = round(turn[2] + d[0] * 0.5);
+                    } else {
+                        turn[0] = round(turn[0] + d[0] * 0.6 * if orig.flip { -1.0 } else { 1.0 });
+                        turn[1] = round(turn[1] + d[1] * 0.6);
+                    }
+                    let new = crate::solid::Solid { turn, ..s.clone() };
+                    let mut o = (**orig).clone();
+                    o.reshape(new);
+                    if let Some(x) = self.page_mut().object_mut(*id) {
+                        *x = o;
+                    }
                 }
             }
             Drag::Track { id, index } => {
@@ -1439,7 +1509,8 @@ impl App {
         {
             p.add(Shape::closed_line(o.corners().iter().map(|v| m.s(*v)).collect(), Stroke::new(1.2, GUIDE)));
         }
-        if let Some(o) = self.object.and_then(|id| self.page().object(id)) {
+        self.show_nodes(m, p);
+        if let Some(o) = self.object.and_then(|id| self.page().object(id)).filter(|_| self.noded().is_none()) {
             let part = match (&o.kind, self.page().owner(o.id).and_then(|k| self.page().panel(k))) {
                 (Kind::Tone(t), Some(k)) if t.area.len() > 2 => t.outline(k.bbox()),
                 _ => o.corners().to_vec(),
@@ -1482,6 +1553,15 @@ impl App {
                     for q in o.track_points() {
                         p.circle_filled(m.s(q), 5.0, Color32::WHITE);
                         p.circle_stroke(m.s(q), 5.0, Stroke::new(2.0, GUIDE));
+                    }
+                }
+                if matches!(o.kind, Kind::Solid(_)) {
+                    let c = m.s(o.pos);
+                    p.circle_filled(c, 15.0, Color32::from_white_alpha(200));
+                    p.circle_stroke(c, 15.0, Stroke::new(2.0, GUIDE));
+                    for (a, b) in [(1.0, 0.36), (0.36, 1.0)] {
+                        let ring = (0..=32).map(|i| (i as f32 / 32.0 * std::f32::consts::TAU).sin_cos()).map(|(s, k)| c + egui::vec2(k * 13.0 * a, s * 13.0 * b)).collect();
+                        p.add(Shape::line(ring, Stroke::new(1.5, GUIDE)));
                     }
                 }
                 if o.pop == Pop::Part {
@@ -1735,7 +1815,7 @@ impl App {
             }
             _ => {}
         }
-        if !tight && matches!(o.kind, Kind::Character(_) | Kind::Image(_)) && ui.button(tr("Mirror")).on_hover_text("H").clicked() {
+        if !tight && matches!(o.kind, Kind::Character(_) | Kind::Image(_) | Kind::Solid(_)) && ui.button(tr("Mirror")).on_hover_text("H").clicked() {
             self.mirror();
         }
     }

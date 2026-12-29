@@ -194,7 +194,7 @@ impl App {
                     self.drawn = None;
                 }
                 if self.tab == Tab::Draw {
-                    let what = if self.brush.tool == Tool::Eraser { tr("Eraser").to_string() } else if self.brush.tool == Tool::Bucket { tr("Bucket").to_string() } else { tf("Drawing: {} mm", &[&super::widgets::number(self.brush.width as f64, 0..=1)]) };
+                    let what = if self.brush.tool == Tool::Eraser { tr("Eraser").to_string() } else if self.brush.tool == Tool::Bucket { tr("Bucket").to_string() } else if self.brush.tool == Tool::Points { tr("Points").to_string() } else { tf("Drawing: {} mm", &[&super::widgets::number(self.brush.width as f64, 0..=1)]) };
                     if super::widgets::chip(ui, true, what).on_hover_text(tr("Esc ends drawing")).clicked() {
                         self.tab = self.back_tab;
                     }
@@ -795,7 +795,8 @@ impl App {
         }
         let r = page.trim();
         // A long strip keeps a readable width and scrolls.
-        let k = if r.h() > r.w() * 2.0 { (532.0 / r.w()).min(8000.0 / r.h()) } else { 760.0 / r.w().max(r.h()) };
+        let most = 8000.0_f32.min(ctx.input(|i| i.max_texture_side) as f32 - 2.0);
+        let k = if r.h() > r.w() * 2.0 { (532.0 / r.w()).min(most / r.h()) } else { 760.0 / r.w().max(r.h()) };
         let pm = self.store.render(&page, r, k, true).ok()?;
         let mut data = pm.data().to_vec();
         if ink != export::Ink::Color {

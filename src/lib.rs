@@ -31,6 +31,7 @@ pub mod saliency;
 pub mod scene;
 pub mod script;
 pub mod sketch;
+pub mod solid;
 pub mod spread;
 pub mod stamp;
 pub mod starters;
