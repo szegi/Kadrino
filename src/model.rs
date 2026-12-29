@@ -675,6 +675,7 @@ impl Object {
             pts.extend([-0.5, 0.5].map(|x| self.to_page([x * self.size[0], -0.62 * self.size[1]])));
         }
         let pad = match &self.kind {
+            Kind::Bubble(b) if b.aura != Aura::None => 3.0 + b.aura_size * 1.5,
             Kind::Text(t) => 3.0 + t.outline_w + t.outline2_w + if t.burst { self.size[0] * 0.3 } else { 0.0 },
             _ => 3.0,
         };
@@ -690,6 +691,8 @@ impl Object {
         match &mut self.kind {
             Kind::Bubble(b) => {
                 b.stroke_w *= k.sqrt();
+                b.air *= k;
+                b.aura_size *= k;
                 b.text.size_pt *= k;
                 for t in &mut b.tails {
                     t.tip = t.tip.map(|v| v * k);
@@ -1050,6 +1053,64 @@ impl BubbleShape {
     }
 }
 
+/// How a tail looks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TailKind {
+    /// Circles for a thought cloud, a wedge for the rest.
+    #[default]
+    Auto,
+    Wedge,
+    /// A lightning: a radio, a robot, a phone.
+    Bolt,
+    Puffs,
+    /// One thin line.
+    Line,
+    /// A little star at the end: a voice from behind a door or out of a device.
+    Star,
+    /// Cut off at the panel's border: the speaker stands outside.
+    Cut,
+    /// A notch into the balloon, as in manga.
+    Inward,
+}
+
+impl TailKind {
+    pub const ALL: [(TailKind, &'static str); 7] = [
+        (TailKind::Wedge, "Plain"),
+        (TailKind::Bolt, "Lightning"),
+        (TailKind::Puffs, "Circles"),
+        (TailKind::Line, "Line"),
+        (TailKind::Star, "Little star"),
+        (TailKind::Cut, "Outside the panel"),
+        (TailKind::Inward, "Inward (manga)"),
+    ];
+
+    /// The look of a tail that nobody chose.
+    pub fn of(self, shape: BubbleShape) -> TailKind {
+        match self {
+            TailKind::Auto if shape == BubbleShape::Cloud => TailKind::Puffs,
+            TailKind::Auto => TailKind::Wedge,
+            k => k,
+        }
+    }
+}
+
+/// What lies behind a balloon.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Aura {
+    #[default]
+    None,
+    /// A flat shadow down to the right.
+    Shadow,
+    Glow,
+}
+
+impl Aura {
+    pub const ALL: [(Aura, &'static str); 3] = [(Aura::None, "None"), (Aura::Shadow, "Shadow"), (Aura::Glow, "Glow")];
+}
+
+/// The side of a balloon pressed flat against the panel's border.
+pub const PRESSED: f32 = 0.74;
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Tail {
     /// Tip of the tail relative to the balloon's centre, in its own frame.
@@ -1066,6 +1127,21 @@ pub struct Tail {
     /// The character the tail is attached to; 0 means placed by hand.
     #[serde(default)]
     pub to: u64,
+    #[serde(default)]
+    pub kind: TailKind,
+    /// Where it leaves the balloon: 0 is straight towards the tip, -1 and 1 are the far sides.
+    #[serde(default)]
+    pub root: f32,
+    /// The part of the way to the tip that is left out.
+    #[serde(default)]
+    pub short: f32,
+    /// Direction of the border at which a cut tail ends.
+    #[serde(default, skip_serializing_if = "flat")]
+    pub edge: P,
+}
+
+fn flat(p: &P) -> bool {
+    *p == [0.0; 2]
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1092,10 +1168,44 @@ pub struct BubbleObj {
     /// An outline drawn by hand, in fractions of the balloon's size.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub custom: Vec<P>,
+    /// More room around the text in mm.
+    #[serde(default)]
+    pub air: f32,
+    /// The middle of the text, in fractions of the balloon's size.
+    #[serde(default)]
+    pub text_at: P,
+    /// Number of spikes or bumps and their depth, 1 as designed.
+    #[serde(default = "even")]
+    pub spikes: [f32; 2],
+    /// The direction (in the balloon's frame) in which it is pressed against the border.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub press: Option<P>,
+    /// The colour at the bottom when the fill changes from top to bottom.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fade: Option<Rgb>,
+    #[serde(default)]
+    pub aura: Aura,
+    #[serde(default = "dark")]
+    pub aura_color: Rgb,
+    #[serde(default = "full")]
+    pub aura_size: f32,
+    /// Width of the connector between joined balloons, 1 as designed, and its bend from -1 to 1.
+    #[serde(default = "full")]
+    pub neck: f32,
+    #[serde(default)]
+    pub neck_bend: f32,
 }
 
 fn full() -> f32 {
     1.0
+}
+
+fn even() -> [f32; 2] {
+    [1.0, 1.0]
+}
+
+fn dark() -> Rgb {
+    BLACK
 }
 
 impl BubbleObj {
@@ -1135,12 +1245,22 @@ impl BubbleObj {
             line: Line::Solid,
             flash: Flash::default(),
             custom: vec![],
+            air: 0.0,
+            text_at: [0.0; 2],
+            spikes: even(),
+            press: None,
+            fade: None,
+            aura: Aura::None,
+            aura_color: BLACK,
+            aura_size: 1.0,
+            neck: 1.0,
+            neck_bend: 0.0,
         }
     }
 }
 
 /// Ready colour sets for balloons: name, shape, fill, outline, type, line.
-pub const BUBBLE_LOOKS: [(&str, BubbleShape, Rgb, Rgb, Rgb, Line); 14] = [
+pub const BUBBLE_LOOKS: [(&str, BubbleShape, Rgb, Rgb, Rgb, Line); 18] = [
     ("Night", BubbleShape::Oval, [34, 38, 66], [240, 220, 120], WHITE, Line::Solid),
     ("Candy", BubbleShape::Oval, [255, 226, 240], [226, 60, 140], [130, 20, 80], Line::Double),
     ("Sky", BubbleShape::Oval, [222, 242, 255], [30, 120, 200], [10, 60, 110], Line::Solid),
@@ -1155,14 +1275,36 @@ pub const BUBBLE_LOOKS: [(&str, BubbleShape, Rgb, Rgb, Rgb, Line); 14] = [
     ("Lava", BubbleShape::Fire, [214, 44, 20], [90, 10, 0], [255, 232, 120], Line::Solid),
     ("Magic", BubbleShape::Star, [104, 70, 190], [255, 214, 90], WHITE, Line::Solid),
     ("Pen", BubbleShape::Oval, WHITE, BLACK, BLACK, Line::Pen),
+    ("Narrator", BubbleShape::Caption, WHITE, BLACK, BLACK, Line::Solid),
+    ("Bare words", BubbleShape::Caption, WHITE, BLACK, BLACK, Line::Solid),
+    ("Sunset", BubbleShape::Oval, [255, 246, 214], [214, 90, 90], [110, 30, 60], Line::Solid),
+    ("Telephone", BubbleShape::Radio, [232, 246, 255], [20, 60, 110], [10, 40, 80], Line::Solid),
 ];
 
 impl BubbleObj {
+    /// Takes over the look of another balloon. Words, the place of the tail and the bonds stay.
+    pub fn wear(&mut self, like: &BubbleObj) {
+        let mut b = like.clone();
+        (b.text.text, b.text.vertical) = (std::mem::take(&mut self.text.text), self.text.vertical);
+        (b.link, b.press, b.text_at, b.auto_size) = (self.link, self.press, self.text_at, self.auto_size);
+        b.tails = std::mem::take(&mut self.tails);
+        if let Some(t) = like.tails.first() {
+            b.tails.iter_mut().for_each(|x| (x.kind, x.width, x.sharp) = (t.kind, t.width, t.sharp));
+        }
+        *self = b;
+    }
+
     pub fn look(i: usize, text: &str) -> Self {
-        let (_, shape, fill, stroke, ink, line) = BUBBLE_LOOKS[i];
+        let (name, shape, fill, stroke, ink, line) = BUBBLE_LOOKS[i];
         let mut b = BubbleObj { fill, stroke, line, ..BubbleObj::new(shape, text) };
         b.text.color = ink;
         b.stroke_w = b.stroke_w.max(0.55);
+        match name {
+            "Narrator" => (b.aura, b.aura_color, b.aura_size) = (Aura::Shadow, [230, 90, 50], 1.4),
+            "Bare words" => (b.fill_opacity, b.stroke_w) = (0.0, 0.0),
+            "Sunset" => (b.fade, b.aura, b.aura_color, b.aura_size) = (Some([255, 176, 150]), Aura::Glow, [255, 150, 90], 2.0),
+            _ => {}
+        }
         b
     }
 }

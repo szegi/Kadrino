@@ -116,6 +116,8 @@ pub enum Drop {
     Bubble(BubbleShape),
     /// A ready colour set from `BUBBLE_LOOKS`.
     BubbleLook(usize),
+    /// A look saved by the person.
+    Style(Box<BubbleObj>),
     /// A balloon with tails to two people.
     Duo,
     Text,
@@ -365,6 +367,8 @@ pub struct App {
     pub find: bool,
     /// The balloon added last, for adding another one like it.
     pub last_bubble: Option<Drop>,
+    /// The name typed for a look of a balloon.
+    pub look_name: String,
     /// The window with faces was open in the previous frame.
     pub look_open: bool,
     /// The character whose window with faces and poses is open.
@@ -540,6 +544,7 @@ impl App {
             ready: crate::starters::Sort::Comic,
             find: false,
             last_bubble: None,
+            look_name: String::new(),
             look_open: false,
             look_for: None,
             snap: true,
@@ -1149,7 +1154,7 @@ impl App {
         // A balloon wider than the panel grows down instead.
         let size = bubble::size_within(&b, self.room(panel)[0] * 0.92);
         if b.shape.has_tail() && b.tails.is_empty() {
-            b.tails.push(Tail { tip: tail_down(size), width: (size[0] * 0.14).clamp(2.5, 7.0), bend: 0.15, ..Tail::default() });
+            b.tails.push(Tail { tip: tail_down(size), width: (size[0] * 0.14).clamp(2.5, 7.0), bend: 0.15, kind: if electric(b.shape) { TailKind::Bolt } else { TailKind::Auto }, ..Tail::default() });
         }
         let name = BubbleShape::ALL.iter().find(|s| s.0 == b.shape).map_or("Balloon", |s| s.1);
         if at.is_none()
@@ -1235,6 +1240,34 @@ impl App {
             t.to = near.unwrap_or(0);
         }
         aim::follow(page);
+    }
+
+    /// Presses the selected balloon against the nearest border, or lets it go.
+    pub fn press_balloon(&mut self) {
+        let Some(id) = self.object else { return };
+        if let Some(Kind::Bubble(b)) = self.page_mut().object_mut(id).map(|o| &mut o.kind)
+            && b.press.take().is_some()
+        {
+            return;
+        }
+        if aim::press(self.page_mut(), id) {
+            aim::follow(self.page_mut());
+        } else {
+            self.say("The balloon is not in a panel");
+        }
+    }
+
+    /// The first tail of the selected balloon goes to the border: nobody in the panel says it.
+    pub fn speaker_away(&mut self) {
+        let Some(id) = self.object else { return };
+        if let Some(Kind::Bubble(b)) = self.page_mut().object_mut(id).map(|o| &mut o.kind) {
+            if b.tails.is_empty() {
+                b.tails.push(Tail { width: 4.0, ..Tail::default() });
+            }
+            b.tails[0].kind = TailKind::Cut;
+        }
+        aim::send_away(self.page_mut(), id, 0);
+        aim::follow(self.page_mut());
     }
 
     /// Attaches tails that nobody placed by hand to the nearest characters.
@@ -1676,7 +1709,7 @@ impl App {
             self.panels = all;
             return self.say(tf("Added to panels: {}", &[&self.panels.len()]));
         }
-        if matches!(d, Drop::Bubble(_) | Drop::BubbleLook(_) | Drop::Duo) {
+        if matches!(d, Drop::Bubble(_) | Drop::BubbleLook(_) | Drop::Style(_) | Drop::Duo) {
             self.last_bubble = Some(d.clone());
         }
         match d {
@@ -1703,6 +1736,20 @@ impl App {
             }
             Drop::BubbleLook(i) => {
                 self.add_bubble(BubbleObj::look(i, tr("Type text")), at);
+                self.write_here();
+            }
+            Drop::Style(like) => {
+                let mut b = BubbleObj::new(like.shape, tr("Type text"));
+                b.wear(&like);
+                let id = self.add_bubble(b, at);
+                // The lettering of the look wins over the one used last.
+                if let Some(mut o) = self.page().object(id).cloned() {
+                    if let Kind::Bubble(b) = &mut o.kind {
+                        b.wear(&like);
+                    }
+                    self.retext(o);
+                    aim::follow(self.page_mut());
+                }
                 self.write_here();
             }
             Drop::Text => {
@@ -1757,6 +1804,26 @@ impl App {
             (Kind::Bubble(b), Drop::Bubble(s)) => {
                 b.shape = *s;
                 self.retext(o);
+                return true;
+            }
+            (Kind::Bubble(b), Drop::BubbleLook(_) | Drop::Style(_)) => {
+                let like = match d {
+                    Drop::BubbleLook(i) => {
+                        // A ready set has colours and a line; the lettering stays.
+                        let mut l = BubbleObj::look(*i, "");
+                        let ink = l.text.color;
+                        l.text = TextStyle { color: ink, ..b.text.clone() };
+                        l
+                    }
+                    Drop::Style(l) => (**l).clone(),
+                    _ => return false,
+                };
+                b.wear(&like);
+                let old = self.page().object(o.id).cloned();
+                self.retext(o.clone());
+                if let (Some(old), Some(new)) = (old, self.page().object(o.id).cloned()) {
+                    self.share_look(&old, &new);
+                }
                 return true;
             }
             (Kind::Image(_), Drop::Elem(i)) => {
@@ -2703,6 +2770,11 @@ pub fn ask(dialog: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
         return Some(p);
     }
     dialog()
+}
+
+/// Voices out of a device speak with a lightning.
+pub fn electric(s: BubbleShape) -> bool {
+    matches!(s, BubbleShape::Radio | BubbleShape::Robot)
 }
 
 /// The project name without characters forbidden in file names.

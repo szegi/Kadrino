@@ -43,6 +43,8 @@ pub struct Library {
     pub layouts: Vec<MyLayout>,
     /// One's own characters, so that a hero comes back in every comic.
     pub people: Vec<(String, crate::assets::CharSpec)>,
+    /// Looks of balloons under names of one's own.
+    pub balloons: Vec<(String, crate::model::BubbleObj)>,
     /// Things cut out of pictures, for stamping the edges of panels.
     pub stamps: Vec<Asset>,
 }
@@ -53,12 +55,13 @@ impl Library {
     }
 
     pub fn at(dir: Option<PathBuf>) -> Self {
-        let mut l = Library { dir, items: vec![], layouts: vec![], people: vec![], stamps: vec![] };
+        let mut l = Library { dir, items: vec![], layouts: vec![], people: vec![], balloons: vec![], stamps: vec![] };
         if let Some(d) = &l.dir {
             let _ = std::fs::create_dir_all(d.join("fonts"));
             l.items = std::fs::read(d.join("index.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
             l.layouts = std::fs::read(d.join("layouts.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
             l.people = std::fs::read(d.join("characters.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+            l.balloons = std::fs::read(d.join("balloons.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
             l.stamps = std::fs::read(d.join("stamps.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
             // A font is a set of files "Name.0.ttf", "Name.1.ttf".
             let mut fonts: std::collections::BTreeMap<String, Vec<PathBuf>> = Default::default();
@@ -128,6 +131,26 @@ impl Library {
             self.people.remove(i);
         }
         self.save_people()
+    }
+
+    /// Adds a look of a balloon; the same name replaces the previous one.
+    pub fn add_balloon(&mut self, name: &str, b: crate::model::BubbleObj) -> Result<()> {
+        self.balloons.retain(|x| x.0 != name);
+        self.balloons.insert(0, (name.into(), b));
+        self.save_balloons()
+    }
+
+    pub fn remove_balloon(&mut self, i: usize) -> Result<()> {
+        if i < self.balloons.len() {
+            self.balloons.remove(i);
+        }
+        self.save_balloons()
+    }
+
+    fn save_balloons(&self) -> Result<()> {
+        let d = self.dir.as_ref().context(crate::i18n::tr("No data folder"))?;
+        std::fs::write(d.join("balloons.json"), serde_json::to_vec_pretty(&self.balloons)?)?;
+        Ok(())
     }
 
     /// Adds things cut out of a picture; the newest come first.

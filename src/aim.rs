@@ -173,10 +173,11 @@ pub fn tail_down(size: P) -> P {
 
 /// Tip of the tail in the balloon's own coordinates, aimed at the mouth.
 pub fn tip(o: &Object, m: [f32; 3]) -> P {
+    let puffs = matches!(&o.kind, Kind::Bubble(b) if b.tails.first().map_or(TailKind::Auto, |t| t.kind).of(b.shape) == TailKind::Puffs);
     let size = o.size;
     let d = o.to_local([m[0], m[1]]);
     // Thought circles end in front of the head, not on the hair.
-    let stop = if matches!(&o.kind, Kind::Bubble(b) if b.shape == BubbleShape::Cloud) { m[2] * 1.9 } else { m[2] };
+    let stop = if puffs { m[2] * 1.9 } else { m[2] };
     // The tail ends just before the face; a mouth covered by the balloon is skipped.
     // When the character stands far away, the tail only shows the direction.
     let len = d[0].hypot(d[1]).max(0.1);
@@ -190,8 +191,125 @@ pub fn tip(o: &Object, m: [f32; 3]) -> P {
     if edge < 0.87 { [d[0] * (edge * 1.35).min(0.95), d[1] * (edge * 1.35).min(0.95)] } else { tail_down(size) }
 }
 
+/// Presses the balloon against the nearest border of its panel.
+pub fn press(page: &mut Page, id: u64) -> bool {
+    use crate::geom::{add, dot, len, mul, norm, sub};
+    let Some(k) = page.owner(id).and_then(|k| page.panel_mut(k)) else { return false };
+    let ring = k.outline();
+    let sign = if crate::geom::area(&ring) >= 0.0 { 1.0 } else { -1.0 };
+    let Some(o) = k.objects_mut().find(|o| o.id == id) else { return false };
+    let (at, half) = (o.pos, [o.size[0] / 2.0, o.size[1] / 2.0]);
+    let side = |i: usize| (ring[i], ring[(i + 1) % ring.len()]);
+    // The room between the balloon's edge and the border counts, not the way to its middle.
+    let near = (0..ring.len()).map(side).filter(|(a, z)| len(sub(*z, *a)) > 1e-3).map(|(a, z)| {
+        let d = norm(sub(z, a));
+        let out = mul([d[1], -d[0]], sign);
+        let q = add(a, mul(d, dot(sub(at, a), d).clamp(0.0, len(sub(z, a)))));
+        (len(sub(q, at)) - (out[0] * half[0]).hypot(out[1] * half[1]), q, out)
+    });
+    let Some((_, q, out)) = near.min_by(|a, b| a.0.total_cmp(&b.0)) else { return false };
+    let n = norm(o.to_local(add(at, out)));
+    let Kind::Bubble(b) = &mut o.kind else { return false };
+    b.press = Some(n);
+    let far = crate::bubble::pressed_at(b, [half[0] * 2.0, half[1] * 2.0], n);
+    o.pos = sub(q, mul(out, far));
+    true
+}
+
+/// Turns the tail towards the nearest border: the speaker stands outside the panel.
+pub fn send_away(page: &mut Page, id: u64, index: usize) {
+    use crate::geom::{len, sub};
+    let Some(k) = page.owner(id).and_then(|k| page.panel_mut(k)) else { return };
+    let r = k.bbox();
+    let Some(o) = k.objects_mut().find(|o| o.id == id) else { return };
+    let (at, half) = (o.pos, [o.size[0] / 2.0, o.size[1] / 2.0]);
+    // Slanted a little, a straight tail looks like a chimney.
+    let way = [[r.x0, at[1] + half[1] * 0.7], [r.x1, at[1] + half[1] * 0.7], [at[0] + half[0] * 0.3, r.y1], [at[0] + half[0] * 0.3, r.y0]];
+    let gap = |p: &P| len(sub(*p, at)) - if (p[0] - at[0]).abs() > (p[1] - at[1]).abs() { half[0] } else { half[1] };
+    // A balloon lying at the border cannot send its tail through that border.
+    let tip = way.iter().filter(|p| gap(p) > 2.0).min_by(|a, b| gap(a).total_cmp(&gap(b))).copied().unwrap_or(way[2]);
+    let tip = o.to_local(tip);
+    if let Kind::Bubble(b) = &mut o.kind
+        && let Some(t) = b.tails.get_mut(index)
+    {
+        (t.tip, t.to, t.mids, t.root, t.short) = (tip, 0, vec![], 0.0, 0.0);
+    }
+}
+
+/// Balloons pressed against the border stay at it, and tails of speakers outside end there.
+fn hold_border(page: &mut Page) {
+    use crate::geom::{add, dot, len, mul, norm, sub};
+    for k in &mut page.panels {
+        let mine = |o: &Object| matches!(&o.kind, Kind::Bubble(b) if b.press.is_some() || b.tails.iter().any(|t| t.kind == TailKind::Cut));
+        if !k.objects().any(mine) {
+            continue;
+        }
+        let ring = k.outline();
+        let sign = if crate::geom::area(&ring) >= 0.0 { 1.0 } else { -1.0 };
+        for o in k.objects_mut().filter(|o| mine(o)) {
+            let turn = |o: &Object, n: P| sub(o.to_page(n), o.pos);
+            let back = |o: &Object, n: P| o.to_local(add(o.pos, n));
+            if let Kind::Bubble(b) = &o.kind
+                && let Some(n) = b.press
+            {
+                let want = turn(o, n);
+                // The nearest piece of the border on that side.
+                let near = (0..ring.len())
+                    .map(|i| (ring[i], ring[(i + 1) % ring.len()]))
+                    .filter(|(a, z)| len(sub(*z, *a)) > 1e-3)
+                    .filter_map(|(a, z)| {
+                        let d = norm(sub(z, a));
+                        let out = mul([d[1], -d[0]], sign);
+                        let along = dot(sub(o.pos, a), d).clamp(0.0, len(sub(z, a)));
+                        (dot(out, want) > 0.8).then(|| (len(sub(add(a, mul(d, along)), o.pos)), out, dot(sub(a, o.pos), out)))
+                    })
+                    .min_by(|a, b| a.0.total_cmp(&b.0));
+                let to = near.map(|(_, out, far)| {
+                    let n = norm(back(o, out));
+                    (n, out, far - crate::bubble::pressed_at(b, o.size, n))
+                });
+                // Pulled away by hand it lets go.
+                let to = to.filter(|t| t.2.abs() < o.size[0].max(o.size[1]) * 0.45);
+                if let Some((_, out, by)) = to.filter(|t| t.2.abs() > 0.01) {
+                    o.pos = add(o.pos, mul(out, by));
+                }
+                if let Kind::Bubble(b) = &mut o.kind {
+                    match to {
+                        Some((m, ..)) if len(sub(m, n)) < 1e-3 => {}
+                        _ => b.press = to.map(|t| t.0),
+                    }
+                }
+            }
+            if !crate::geom::contains(&ring, o.pos) {
+                continue;
+            }
+            let seen: Vec<P> = ring.iter().map(|p| o.to_local(*p)).collect();
+            if let Kind::Bubble(b) = &mut o.kind {
+                for t in b.tails.iter_mut().filter(|t| t.kind == TailKind::Cut) {
+                    let from = *t.mids.last().unwrap_or(&[0.0; 2]);
+                    let seen: Vec<P> = seen.iter().map(|p| sub(*p, from)).collect();
+                    if let Some(p) = crate::bubble::exits(&seen, norm(sub(t.tip, from))).first() {
+                        let p = add(*p, from);
+                        // A tip already there is left alone, so that nothing changes by rounding.
+                        if len(sub(p, t.tip)) > 0.01 {
+                            t.tip = p;
+                        }
+                        t.to = 0;
+                        let ends = |i: usize| (add(seen[i], from), add(seen[(i + 1) % seen.len()], from));
+                        let side = (0..seen.len()).map(ends).filter(|(a, z)| len(sub(*z, *a)) > 1e-3).min_by(|a, b| crate::geom::dist_to_segment(p, a.0, a.1).total_cmp(&crate::geom::dist_to_segment(p, b.0, b.1)));
+                        if let Some(d) = side.map(|(a, z)| norm(sub(z, a))).filter(|d| len(sub(*d, t.edge)) > 1e-3) {
+                            t.edge = d;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Tails attached to characters follow them after every change on the page.
 pub fn follow(page: &mut Page) {
+    hold_border(page);
     let used = |o: &Object| matches!(&o.kind, Kind::Bubble(b) if b.tails.iter().any(|t| t.to != 0));
     if !page.all_objects_mut().any(|o| used(o)) {
         return;
@@ -361,6 +479,72 @@ mod tests {
         let b: Vec<Rect> = p.panels.iter().map(|k| k.bbox()).collect();
         assert_eq!([b[0].h(), b[1].h(), b[2].h()], [70.0, 50.0, 50.0]);
         assert_eq!((b[1].y0 - b[0].y1, b[2].y0 - b[1].y1, p.h), (30.0, 60.0, 280.0));
+    }
+
+    #[test]
+    fn a_pressed_balloon_sticks_to_the_border_until_pulled_away() {
+        for ring in [Rect::new(0.0, 0.0, 100.0, 80.0).poly().to_vec(), vec![[0.0, 0.0], [120.0, 10.0], [90.0, 80.0], [10.0, 90.0]]] {
+            for at in [[22.0, 45.0], [55.0, 14.0], [82.0, 45.0], [50.0, 70.0]] {
+                for rot in [0.0, 25.0] {
+                    let mut p = Page::print("p", 150.0, 120.0);
+                    p.panels = vec![Panel::new(ring.clone())];
+                    let k = p.panels[0].id;
+                    let mut b = BubbleObj::new(BubbleShape::Oval, "Next to the border");
+                    b.tails.push(Tail { width: 4.0, tip: [0.0, 9.0], kind: TailKind::Cut, ..Tail::default() });
+                    let mut o = Object::new("", at, crate::bubble::auto_size(&b), Kind::Bubble(b));
+                    o.rot = rot;
+                    let id = o.id;
+                    p.insert(Some(k), L_TEXT, o);
+                    assert!(press(&mut p, id));
+                    follow(&mut p);
+                    let look = |p: &Page| {
+                        let o = p.object(id).unwrap().clone();
+                        let Kind::Bubble(b) = &o.kind else { unreachable!() };
+                        (o.pos, b.press, b.tails[0].tip, crate::bubble::fit_text(b, o.size).is_some(), crate::bubble::outline(b, o.size).body.iter().map(|q| o.to_page(*q)).collect::<Vec<_>>())
+                    };
+                    let a = look(&p);
+                    assert!(a.1.is_some() && a.3, "{at:?} {rot}");
+                    // Nothing sticks out, and a part of the outline lies on the border.
+                    let gap = |q: &P| (0..ring.len()).map(|i| crate::geom::dist_to_segment(*q, ring[i], ring[(i + 1) % ring.len()])).fold(f32::MAX, f32::min);
+                    assert!(a.4.iter().all(|q| crate::geom::contains(&ring, *q) || gap(q) < 1.6), "{at:?} {rot}");
+                    assert!(a.4.iter().filter(|q| gap(q) < 0.05).count() >= 2, "{at:?} {rot}");
+                    follow(&mut p);
+                    assert_eq!(look(&p), a, "a second look must not move anything");
+                    p.object_mut(id).unwrap().pos = [55.0, 45.0];
+                    follow(&mut p);
+                    assert!(look(&p).1.is_none() || ring.len() == 4 && look(&p).0 != [55.0, 45.0]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_speaker_outside_gets_a_tail_that_ends_at_the_border() {
+        let mut p = Page::print("p", 150.0, 120.0);
+        p.panels = vec![Panel::new(Rect::new(10.0, 10.0, 110.0, 90.0).poly())];
+        let k = p.panels[0].id;
+        let mut b = BubbleObj::new(BubbleShape::Oval, "Who is there?");
+        b.tails.push(Tail { width: 4.0, to: 5, kind: TailKind::Cut, ..Tail::default() });
+        let o = Object::new("", [35.0, 40.0], [36.0, 16.0], Kind::Bubble(b));
+        let id = o.id;
+        p.insert(Some(k), L_TEXT, o);
+        send_away(&mut p, id, 0);
+        follow(&mut p);
+        let tip = |p: &Page| {
+            let o = p.object(id).unwrap();
+            let Kind::Bubble(b) = &o.kind else { unreachable!() };
+            assert_eq!(b.tails[0].to, 0);
+            o.to_page(b.tails[0].tip)
+        };
+        assert!((tip(&p)[0] - 10.0).abs() < 0.05, "{:?}", tip(&p));
+        // The balloon moves and the tail still reaches the border.
+        p.object_mut(id).unwrap().pos = [60.0, 30.0];
+        follow(&mut p);
+        // Its end lies flat along the border.
+        let o = p.object(id).unwrap();
+        let Kind::Bubble(b) = &o.kind else { unreachable!() };
+        assert!(crate::bubble::outline(b, o.size).body.iter().map(|q| o.to_page(*q)).all(|q| q[0] > 9.9));
+        assert!((tip(&p)[0] - 10.0).abs() < 0.05, "{:?}", tip(&p));
     }
 
     #[test]

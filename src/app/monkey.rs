@@ -120,8 +120,14 @@ fn monkey_fits() {
             let who = layer.objects.last().map_or(0, |o| o.id);
             for _ in 0..2 {
                 let mut b = BubbleObj { link: 7, ..BubbleObj::new(BubbleShape::Oval, "Joined") };
-                b.tails.push(Tail { to: who, tip: [0.0, 20.0], width: 4.0, ..Tail::default() });
+                b.tails.push(Tail { to: who, tip: [0.0, 20.0], width: 4.0, kind: TailKind::Star, ..Tail::default() });
+                (b.aura, b.neck_bend) = (Aura::Glow, 0.5);
                 layer.objects.push(Object::new("joined", [60.0, 30.0], [30.0, 15.0], Kind::Bubble(b)));
+            }
+            for (shape, kind) in [(BubbleShape::Oval, TailKind::Cut), (BubbleShape::Shout, TailKind::Bolt)] {
+                let mut b = BubbleObj { press: Some([1.0, 0.0]), fade: Some([255, 200, 90]), aura: Aura::Shadow, ..BubbleObj::new(shape, "Pressed") };
+                b.tails.push(Tail { tip: [-20.0, 20.0], width: 4.0, kind, ..Tail::default() });
+                layer.objects.push(Object::new("pressed", [90.0, 40.0], [30.0, 15.0], Kind::Bubble(b)));
             }
             p.pages[0].panels[0].sketch = Some(Sketch::default());
             app.reset(p, None);

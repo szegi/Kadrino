@@ -28,6 +28,13 @@ pub fn path_d(poly: &[P]) -> String {
     s
 }
 
+/// The same without closing.
+fn open_d(line: &[P]) -> String {
+    let mut s = path_d(line);
+    s.pop();
+    s
+}
+
 /// Placement of an image that fills the panel: always covers the panel and keeps
 /// the `focus` point as close to the centre as possible.
 pub fn cover(area: Rect, size: P, focus: P, zoom: f32) -> Rect {
@@ -622,8 +629,23 @@ impl Svg<'_> {
         // Pen and double outlines are made of separate shapes.
         let plain = matches!(b.line, Line::Solid | Line::Dashed | Line::Dotted) && b.shape != BubbleShape::Flash;
         let style = format!(r##"fill="{fill}" fill-opacity="{:.3}" stroke="{stroke}" stroke-width="{}" stroke-linejoin="{join}"{dash}"##, b.fill_opacity, if plain || b.shape == BubbleShape::Cloud { w } else { 0.0 });
-        for (c, r) in o.puffs {
+        self.aura(b, |me, style| me.silhouette(&o, style, w));
+        let style = match b.fade.filter(|_| b.fill_opacity > 0.0) {
+            Some(to) => {
+                let id = self.id();
+                let _ = write!(self.out, r##"<linearGradient id="{id}" gradientUnits="userSpaceOnUse" x1="0" y1="{:.3}" x2="0" y2="{:.3}"><stop offset="0" stop-color="{fill}"/><stop offset="1" stop-color="{}"/></linearGradient>"##, -size[1] / 2.0, size[1] / 2.0, hex(to));
+                style.replacen(&format!(r##"fill="{fill}""##), &format!(r##"fill="url(#{id})""##), 1)
+            }
+            None => style,
+        };
+        for l in &o.threads {
+            let _ = write!(self.out, r##"<path d="{}" fill="none" stroke="{stroke}" stroke-width="{:.3}" stroke-linecap="round" stroke-linejoin="round"/>"##, open_d(l), w * 1.2);
+        }
+        for (c, r) in &o.puffs {
             let _ = write!(self.out, r##"<ellipse cx="{:.3}" cy="{:.3}" rx="{:.3}" ry="{:.3}" {style}/>"##, c[0], c[1], r * 1.15, r * 0.9);
+        }
+        for s in &o.stars {
+            let _ = write!(self.out, r##"<path d="{}" fill="{stroke}"/>"##, path_d(s));
         }
         if b.line != Line::Double || !o.lines.is_empty() {
             let _ = write!(self.out, r##"<path d="{}" {style}/>"##, path_d(&o.body));
@@ -635,11 +657,47 @@ impl Svg<'_> {
             let outer = crate::geom::walk(&o.body, 0.6).into_iter().map(|(p, n)| [p[0] + n[0] * w * 2.2, p[1] + n[1] * w * 2.2]).collect::<Vec<_>>();
             // The outer line carries the fill, so that the background does not show between the lines.
             let line = format!(r##"stroke="{stroke}" stroke-width="{}" stroke-linejoin="{join}""##, w * 0.7);
+            let fill = if b.fade.is_some() && b.fill_opacity > 0.0 { style.split('"').nth(1).unwrap_or(&fill).to_string() } else { fill };
             let _ = write!(self.out, r##"<path d="{}" fill="{fill}" fill-opacity="{:.3}" {line}/><path d="{}" fill="none" {line}/>"##, path_d(&outer), b.fill_opacity, path_d(&o.body));
         } else if b.line == Line::Pen {
             let _ = write!(self.out, r##"<path d="{}" fill="{stroke}" fill-rule="evenodd"/>"##, bubble::pen_ring(&o.body, w));
         }
         self.bubble_marks(b, size);
+    }
+
+    /// The whole shape of a balloon in one colour.
+    fn silhouette(&mut self, o: &bubble::Outline, style: &str, w: f32) {
+        let mut d = path_d(&o.body);
+        o.lines.iter().for_each(|l| d += &path_d(l));
+        o.stars.iter().for_each(|l| d += &path_d(l));
+        let _ = write!(self.out, r##"<path d="{d}" {style}/>"##);
+        for (c, r) in &o.puffs {
+            let _ = write!(self.out, r##"<ellipse cx="{:.3}" cy="{:.3}" rx="{:.3}" ry="{:.3}" {style}/>"##, c[0], c[1], r * 1.15, r * 0.9);
+        }
+        // A line has no inside, so in a shadow it is only as wide as itself.
+        if style.contains(r##"stroke-width="0""##) {
+            for l in &o.threads {
+                let _ = write!(self.out, r##"<path d="{}" {} stroke-width="{:.3}"/>"##, open_d(l), style.replace("fill=", "stroke=").replace(r##"stroke-width="0""##, r##"fill="none""##), w * 1.2);
+            }
+        }
+    }
+
+    /// The shadow or glow behind a balloon; `draw` gives its shape in a given style.
+    fn aura(&mut self, b: &BubbleObj, mut draw: impl FnMut(&mut Self, &str)) {
+        let (col, size) = (hex(b.aura_color), b.aura_size);
+        match b.aura {
+            Aura::None => {}
+            Aura::Shadow => {
+                let _ = write!(self.out, r##"<g transform="translate({size:.3} {size:.3})">"##);
+                draw(self, &format!(r##"fill="{col}" stroke-width="0""##));
+                self.out.push_str("</g>");
+            }
+            Aura::Glow => {
+                for i in (1..=6).rev() {
+                    draw(self, &format!(r##"fill="none" stroke="{col}" stroke-opacity="0.16" stroke-linejoin="round" stroke-width="{:.3}""##, b.stroke_w + size * 2.0 * i as f32 / 6.0));
+                }
+            }
+        }
     }
 
     /// Notes, letters Z and drops around the balloon.
@@ -655,7 +713,9 @@ impl Svg<'_> {
             let fonts = Fonts::of(&b.text);
             let box_w = if matches!(b.shape, BubbleShape::Rect | BubbleShape::Caption) { size[0] - 3.2 } else { l.width() };
             let d = text::to_d(&l.paths(&fonts, b.text.align, box_w));
-            let _ = write!(self.out, r##"<path d="{d}" fill="{}"/>"##, hex(b.text.color));
+            let m = bubble::text_middle(b, size);
+            let at = if m == [0.0; 2] { String::new() } else { format!(r##" transform="translate({:.3} {:.3})""##, m[0], m[1]) };
+            let _ = write!(self.out, r##"<path d="{d}"{at} fill="{}"/>"##, hex(b.text.color));
         }
     }
 
@@ -684,16 +744,27 @@ impl Svg<'_> {
         let _ = write!(self.out, r##"<g opacity="{:.3}" stroke-linejoin="round" stroke-linecap="butt">"##, group[0].0.opacity);
         let place = |o: &Object| format!("translate({:.4} {:.4}) rotate({:.3})", o.pos[0], o.pos[1], o.rot);
         let how = group.iter().find_map(|g| g.0.sketch.as_ref()).or(hand_of(group[0].0, panel));
-        self.by_hand(how, area, |me| for pass in 0..2 {
-            let (col, extra) = if pass == 0 { (&ink, w * 2.0) } else { (&fill, 0.0) };
+        // The shadow or glow comes first, then the lines, then the fills.
+        let back = hex(first.aura_color);
+        let mut passes: Vec<(&str, f32, f32, f32)> = match first.aura {
+            Aura::None => vec![],
+            Aura::Shadow => vec![(&back, w * 2.0, first.aura_size, 1.0)],
+            Aura::Glow => (1..=6).rev().map(|i| (back.as_str(), w * 2.0 + first.aura_size * 2.0 * i as f32 / 6.0, 0.0, 0.16)).collect(),
+        };
+        passes.extend([(ink.as_str(), w * 2.0, 0.0, 1.0), (fill.as_str(), 0.0, 0.0, 1.0)]);
+        let last = passes.len() - 1;
+        self.by_hand(how, area, |me| for (pass, (col, extra, off, see)) in passes.into_iter().enumerate() {
+            let _ = write!(me.out, r##"<g opacity="{see}" transform="translate({off:.3} {off:.3})">"##);
             for g in group.windows(2) {
                 let (a, b) = (g[0].0, g[1].0);
-                let band = (a.size[1].min(b.size[1]) * 0.35).clamp(2.5, 9.0);
-                let _ = write!(me.out, r##"<path d="M{:.3} {:.3}L{:.3} {:.3}" fill="none" stroke="{col}" stroke-width="{:.3}"/>"##, a.pos[0], a.pos[1], b.pos[0], b.pos[1], band + extra);
+                let band = (a.size[1].min(b.size[1]) * 0.35).clamp(2.5, 9.0) * first.neck;
+                let (m, d) = (geom::lerp(a.pos, b.pos, 0.5), sub(b.pos, a.pos));
+                let m = add(m, mul([-d[1], d[0]], first.neck_bend * 0.8));
+                let _ = write!(me.out, r##"<path d="M{:.3} {:.3}Q{:.3} {:.3} {:.3} {:.3}" fill="none" stroke="{col}" stroke-width="{:.3}"/>"##, a.pos[0], a.pos[1], m[0], m[1], b.pos[0], b.pos[1], band + extra);
             }
             for (o, b) in &group {
                 let shape = bubble::outline(b, o.size);
-                if pass == 0 && !shape.lines.is_empty() {
+                if pass != last && !shape.lines.is_empty() {
                     let d: String = shape.lines.iter().map(|l| path_d(l)).collect();
                     let _ = write!(me.out, r##"<path transform="{}" d="{d}" fill="{ink}"/>"##, place(o));
                 }
@@ -701,8 +772,17 @@ impl Svg<'_> {
                 for (c, r) in &shape.puffs {
                     let _ = write!(me.out, r##"<ellipse cx="{:.3}" cy="{:.3}" rx="{:.3}" ry="{:.3}"/>"##, c[0], c[1], r * 1.15, r * 0.9);
                 }
+                if pass != last {
+                    for s in &shape.stars {
+                        let _ = write!(me.out, r##"<path d="{}" stroke-width="{:.3}"/>"##, path_d(s), extra - w * 2.0);
+                    }
+                    for l in &shape.threads {
+                        let _ = write!(me.out, r##"<path d="{}" fill="none" stroke-width="{:.3}" stroke-linecap="round"/>"##, open_d(l), w * 1.2 + extra - w * 2.0);
+                    }
+                }
                 let _ = write!(me.out, r##"<path d="{}"/></g>"##, path_d(&shape.body));
             }
+            me.out.push_str("</g>");
         });
         for (o, b) in &group {
             let _ = write!(self.out, r##"<g transform="{}">"##, place(o));

@@ -1,14 +1,21 @@
 //! Procedural balloons: outline, tails and fitting to the text.
 use crate::geom::{add, contains, dot, len, lerp, mul, noise, norm, sub};
-use crate::model::{BubbleObj, BubbleShape as S, P, Tail};
+use crate::model::{BubbleObj, BubbleShape as S, P, PRESSED, Tail, TailKind};
 use crate::text::{self, Layout};
 use std::f32::consts::TAU;
 
 /// Radius of the flash's white centre relative to the whole balloon.
 const FLASH_IN: f32 = 0.68;
 
-/// Closed outline of a balloon around (0, 0), without tails.
-pub fn contour(shape: S, w: f32, h: f32, seed: u32) -> Vec<P> {
+/// Whether the number and depth of spikes can be changed.
+pub fn spiky(shape: S) -> bool {
+    matches!(shape, S::Shout | S::Cloud | S::Radio | S::Star | S::Fire)
+}
+
+/// Closed outline of a balloon around (0, 0), without tails. `spikes` are
+/// the number and depth of spikes or bumps, 1 as designed.
+pub fn contour(shape: S, w: f32, h: f32, seed: u32, spikes: P) -> Vec<P> {
+    let [many, deep] = [spikes[0].clamp(0.3, 3.0), spikes[1].clamp(0.0, 2.0)];
     let (a, b) = (w / 2.0, h / 2.0);
     let polar = |n: usize, f: &dyn Fn(f32, usize) -> f32| -> Vec<P> {
         (0..n)
@@ -31,23 +38,23 @@ pub fn contour(shape: S, w: f32, h: f32, seed: u32) -> Vec<P> {
         S::Rect => crate::geom::rounded(&[[-a, -b], [a, -b], [a, b], [-a, b]], (a.min(b) * 0.45).min(5.0)),
         S::Caption => vec![[-a, -b], [a, -b], [a, b], [-a, b]],
         S::Cloud => {
-            let k = (((w + h) / 7.0).round() as usize).clamp(8, 22);
+            let k = (((w + h) / 7.0).round().clamp(8.0, 22.0) * many).round().max(4.0) as usize;
             polar(k * 14, &|_, i| {
                 let u = (i % 14) as f32 / 14.0;
-                let size = 0.09 + 0.05 * noise((i / 14) as u32, seed);
+                let size = (0.09 + 0.05 * noise((i / 14) as u32, seed)) * deep;
                 0.9 + size * (u * std::f32::consts::PI).sin().powf(0.6) - 0.02
             })
         }
         S::Shout => {
-            let k = (((w + h) / 5.0).round() as usize).clamp(11, 30);
+            let k = (((w + h) / 5.0).round().clamp(11.0, 30.0) * many).round().max(5.0) as usize;
             polar(k * 2, &|_, i| {
                 let r = noise(i as u32, seed);
-                if i % 2 == 0 { 0.88 + 0.22 * r } else { 0.70 + 0.06 * r }
+                if i % 2 == 0 { 0.88 + 0.22 * r * deep } else { 0.88 - (0.18 - 0.06 * r) * deep }
             })
         }
         S::Radio => {
-            let k = (((w + h) / 3.0).round() as usize).clamp(16, 60);
-            polar(k * 2, &|_, i| if i % 2 == 0 { 1.0 } else { 0.9 })
+            let k = (((w + h) / 3.0).round().clamp(16.0, 60.0) * many).round() as usize;
+            polar(k * 2, &|_, i| if i % 2 == 0 { 1.0 } else { 1.0 - 0.1 * deep })
         }
         // The white centre; `flash_lines` adds the strokes.
         S::Flash => polar(120, &|_, _| FLASH_IN),
@@ -58,13 +65,16 @@ pub fn contour(shape: S, w: f32, h: f32, seed: u32) -> Vec<P> {
                 [t.sin().powi(3) * a, (y - 2.5) / 14.5 * b]
             })
             .collect(),
-        S::Star => (0..10)
-            .map(|i| {
-                let t = i as f32 / 10.0 * TAU - TAU / 4.0;
-                let r = if i % 2 == 0 { 1.0 } else { 0.66 };
-                [t.cos() * a * r, t.sin() * b * r]
-            })
-            .collect(),
+        S::Star => {
+            let n = (5.0 * many).round().max(4.0) as usize * 2;
+            (0..n)
+                .map(|i| {
+                    let t = i as f32 / n as f32 * TAU - TAU / 4.0;
+                    let r = if i % 2 == 0 { 1.0 } else { (1.0 - 0.34 * deep).max(0.4) };
+                    [t.cos() * a * r, t.sin() * b * r]
+                })
+                .collect()
+        }
         // Drops of different lengths run down at the bottom.
         S::Slime => polar(200, &|t, _| {
             let low = t.sin().max(0.0).sqrt();
@@ -86,8 +96,8 @@ pub fn contour(shape: S, w: f32, h: f32, seed: u32) -> Vec<P> {
             v
         }
         // Flames grow upwards.
-        S::Fire => polar(36, &|t, i| {
-            let up = (0.5 - 0.5 * t.sin()).powf(1.5);
+        S::Fire => polar((18.0 * many).round() as usize * 2, &|t, i| {
+            let up = (0.5 - 0.5 * t.sin()).powf(1.5) * deep;
             if i % 2 == 0 { 0.8 + 0.22 * up * (0.5 + 0.5 * noise(i as u32, seed)) } else { 0.74 - 0.08 * up }
         }),
         S::Robot => {
@@ -136,12 +146,167 @@ pub fn marks(shape: S, size: P) -> Vec<Vec<P>> {
     }
 }
 
+/// The part of a ring on the near side of the line `dot(p, n) = d`.
+fn cut(c: &[P], n: P, d: f32) -> Vec<P> {
+    let mut out = vec![];
+    for i in 0..c.len() {
+        let (p, q) = (c[i], c[(i + 1) % c.len()]);
+        let (u, v) = (dot(p, n) - d, dot(q, n) - d);
+        if u <= 0.0 {
+            out.push(p);
+        }
+        if u * v < 0.0 {
+            out.push(lerp(p, q, u / (u - v)));
+        }
+    }
+    out
+}
+
+/// How far the outline reaches in a direction.
+fn reach(c: &[P], n: P) -> f32 {
+    c.iter().map(|p| dot(*p, n)).fold(0.0, f32::max)
+}
+
+/// The outline without tails, flat where the balloon is pressed against the border.
+fn plain(b: &BubbleObj, size: P) -> Vec<P> {
+    let c = if b.shape == S::Custom && b.custom.len() > 2 {
+        b.custom.iter().map(|p| [p[0] * size[0], p[1] * size[1]]).collect()
+    } else {
+        contour(b.shape, size[0], size[1], b.seed, b.spikes)
+    };
+    match b.press.filter(|_| b.shape != S::Flash) {
+        Some(n) => cut(&c, n, reach(&c, n) * PRESSED),
+        None => c,
+    }
+}
+
+/// Distance from the middle to the side pressed against the border.
+pub fn pressed_at(b: &BubbleObj, size: P, n: P) -> f32 {
+    reach(&plain(&BubbleObj { press: None, ..b.clone() }, size), n) * PRESSED
+}
+
+/// Where the middle of the text lies.
+pub fn text_middle(b: &BubbleObj, size: P) -> P {
+    let own = [b.text_at[0] * size[0], b.text_at[1] * size[1]];
+    match b.press.filter(|_| b.shape != S::Flash) {
+        // The middle of what is left after the cut.
+        Some(n) => {
+            let far = reach(&plain(&BubbleObj { press: None, ..b.clone() }, size), n);
+            sub(own, mul(n, far * (1.0 - PRESSED) / 2.0))
+        }
+        None => own,
+    }
+}
+
+/// The points where a ray from the middle crosses the ring, the nearest first.
+pub fn exits(c: &[P], d: P) -> Vec<P> {
+    let n = [-d[1], d[0]];
+    let mut out: Vec<P> = (0..c.len())
+        .filter_map(|i| {
+            let (p, q) = (c[i], c[(i + 1) % c.len()]);
+            let (u, v) = (dot(p, n), dot(q, n));
+            (u * v <= 0.0 && u != v).then(|| lerp(p, q, u / (u - v)))
+        })
+        .filter(|p| dot(*p, d) > 0.0)
+        .collect();
+    out.sort_by(|p, q| dot(*p, d).total_cmp(&dot(*q, d)));
+    out
+}
+
+/// Tails: changes of the outline, and shapes and lines of their own.
+#[derive(Default)]
+struct Tails {
+    puffs: Vec<(P, f32)>,
+    stars: Vec<Vec<P>>,
+    threads: Vec<Vec<P>>,
+}
+
+/// Adds one tail. The place where it leaves the balloon moves the point it is aimed from.
+fn tail(body: Vec<P>, b: &BubbleObj, t: &Tail, more: &mut Tails) -> Vec<P> {
+    let side = norm([-t.tip[1], t.tip[0]]);
+    let mut from = mul(side, reach(&body, mul(side, t.root.signum())) * t.root.clamp(-1.0, 1.0) * 0.8);
+    // Both edges of the tail have to start inside, or it would come out as thin as a thread.
+    for _ in 0..12 {
+        let d = norm(sub(t.tip, from));
+        let across = mul([-d[1], d[0]], t.width * 0.55);
+        if [from, add(from, across), sub(from, across)].iter().all(|p| contains(&body, *p)) {
+            break;
+        }
+        from = mul(from, 0.85);
+    }
+    let body: Vec<P> = body.iter().map(|p| sub(*p, from)).collect();
+    let mut t = Tail { tip: sub(t.tip, from), mids: t.mids.iter().map(|p| sub(*p, from)).collect(), ..t.clone() };
+    let kind = t.kind.of(b.shape);
+    let edge = exits(&body, norm(*t.mids.first().unwrap_or(&t.tip))).last().copied().unwrap_or([0.0; 2]);
+    let hidden = contains(&body, t.tip);
+    if t.short > 0.0 && !hidden {
+        let k = 1.0 - t.short.clamp(0.0, 0.9);
+        t.tip = lerp(edge, t.tip, k);
+        t.mids.iter_mut().for_each(|p| *p = lerp(edge, *p, k));
+    }
+    let back = |p: P| add(p, from);
+    let (d, n) = (norm(sub(t.tip, edge)), norm([edge[1] - t.tip[1], t.tip[0] - edge[0]]));
+    let body = match kind {
+        _ if hidden && kind != TailKind::Inward => body,
+        TailKind::Puffs => {
+            let long = len(sub(t.tip, edge));
+            // The way of the circles: through the bends or in one arc.
+            let mut way = vec![edge];
+            way.extend(&t.mids);
+            way.push(t.tip);
+            let way = spline(&way);
+            for (k, r) in [(0.22, 0.42), (0.6, 0.28), (0.95, 0.17)] {
+                let at = if t.mids.is_empty() {
+                    let off = mul(norm([-t.tip[1], t.tip[0]]), t.bend * long * k * (1.0 - k));
+                    add(lerp(edge, t.tip, k), off)
+                } else {
+                    way[((way.len() - 1) as f32 * k) as usize]
+                };
+                more.puffs.push((back(at), t.width * r));
+            }
+            body
+        }
+        TailKind::Line => {
+            let way = if !t.mids.is_empty() {
+                let mut v = vec![edge];
+                v.extend(&t.mids);
+                v.push(t.tip);
+                if t.sharp { v } else { spline(&v) }
+            } else {
+                let m = add(lerp(edge, t.tip, 0.5), mul(n, t.bend * len(sub(t.tip, edge)) * 0.35));
+                (0..=14).map(|i| i as f32 / 14.0).map(|k| lerp(lerp(edge, m, k), lerp(m, t.tip, k), k)).collect()
+            };
+            more.threads.push(way.into_iter().map(back).collect());
+            body
+        }
+        TailKind::Bolt => {
+            let w = (t.width * 0.8).min(len(sub(t.tip, edge)) * 0.35);
+            let at = |k: f32, s: f32| add(lerp(edge, t.tip, k), mul(n, w * s));
+            // A long way gets one more turn.
+            t.mids = if len(sub(t.tip, edge)) > t.width * 5.0 { vec![at(0.3, 0.8), at(0.38, -0.8), at(0.62, 0.7), at(0.7, -0.6)] } else { vec![at(0.42, 0.8), at(0.55, -0.8)] };
+            t.sharp = true;
+            add_tail(body, &t)
+        }
+        TailKind::Star => {
+            let r = (t.width * 0.45).clamp(1.0, 5.0);
+            more.stars.push((0..16).map(|i| (i as f32 / 16.0 * TAU, if i % 2 == 0 { r } else { r * 0.5 })).map(|(a, r)| back(add(t.tip, [a.cos() * r, a.sin() * r]))).collect());
+            t.tip = sub(t.tip, mul(d, r * 0.4));
+            add_tail(body, &t)
+        }
+        _ => add_tail(body, &t),
+    };
+    body.into_iter().map(back).collect()
+}
+
 /// Puts a tail into the outline. Does nothing when the tip lies inside the balloon.
 fn add_tail(c: Vec<P>, t: &Tail) -> Vec<P> {
     let (tip, width, bend) = (t.tip, t.width, t.bend);
-    if contains(&c, tip) || len(tip) < 0.1 {
+    let inward = t.kind == TailKind::Inward;
+    if len(tip) < 0.1 || (contains(&c, tip) && !inward) {
         return c;
     }
+    // Half the width of a tail cut off at the border.
+    let end = if t.kind == TailKind::Cut { width * 0.27 } else { 0.0 };
     let mids: Vec<P> = t.mids.iter().copied().filter(|p| !contains(&c, *p)).collect();
     // The tail leaves the balloon towards its first bend.
     let d = norm(*mids.first().unwrap_or(&tip));
@@ -179,20 +344,36 @@ fn add_tail(c: Vec<P>, t: &Tail) -> Vec<P> {
     }
     let mut out: Vec<P> = rot[..=i0].to_vec();
     out.push(p0);
+    if inward {
+        let m = lerp(p0, p1, 0.5);
+        out.push(sub(m, mul(d, (width * 1.3).min(len(m) * 0.45))));
+        out.push(p1);
+        out.extend_from_slice(&rot[i1 + 1..]);
+        return out;
+    }
+    let sign = side(&p0).signum();
+    let last = norm(sub(tip, *mids.last().unwrap_or(&[0.0; 2])));
+    let tips = if end > 0.0 {
+        // The end lies along the border; on a very slanted way it would get endlessly long.
+        let across = [-last[1], last[0]];
+        let along = if t.edge == [0.0; 2] { across } else { mul(t.edge, dot(t.edge, across).signum() / dot(t.edge, across).abs().max(0.5)) };
+        [end, -end].map(|k| add(tip, mul(along, k * sign))).to_vec()
+    } else {
+        vec![tip]
+    };
     if !mids.is_empty() {
         let mut path = vec![lerp(p0, p1, 0.5)];
         path.extend(mids);
         path.push(tip);
         let path = if t.sharp { path } else { spline(&path) };
         let total: f32 = path.windows(2).map(|w| len(sub(w[1], w[0]))).sum();
-        let sign = side(&p0).signum();
         let (mut one, mut two, mut gone) = (vec![], vec![], 0.0);
         for i in 1..path.len() - 1 {
             let (a, b) = (norm(sub(path[i], path[i - 1])), norm(sub(path[i + 1], path[i])));
             gone += len(sub(path[i], path[i - 1]));
             let u = norm(add(a, b));
             // At a sharp bend the tail keeps the same thickness.
-            let r = half * (1.0 - gone / total.max(0.01)) / dot(u, a).max(0.5) * sign;
+            let r = (half + (end - half) * gone / total.max(0.01)) / dot(u, a).max(0.5) * sign;
             let n = [-u[1] * r, u[0] * r];
             // In a tight turn the inner edge would go backwards and make a little loop.
             for (v, q) in [(&mut one, add(path[i], n)), (&mut two, sub(path[i], n))] {
@@ -202,7 +383,7 @@ fn add_tail(c: Vec<P>, t: &Tail) -> Vec<P> {
             }
         }
         out.extend(one);
-        out.push(tip);
+        out.extend(&tips);
         out.extend(two.into_iter().rev());
         out.push(p1);
         out.extend_from_slice(&rot[i1 + 1..]);
@@ -217,9 +398,9 @@ fn add_tail(c: Vec<P>, t: &Tail) -> Vec<P> {
             lerp(lerp(a, m, t), lerp(m, b, t), t)
         })
     };
-    out.extend(curve(p0, tip, 0.45));
-    out.push(tip);
-    out.extend(curve(tip, p1, 0.55));
+    out.extend(curve(p0, tips[0], 0.45));
+    out.extend(&tips);
+    out.extend(curve(tips[tips.len() - 1], p1, 0.55));
     out.push(p1);
     out.extend_from_slice(&rot[i1 + 1..]);
     out
@@ -306,44 +487,28 @@ pub struct Outline {
     pub body: Vec<P>,
     /// Circles leading from the cloud to the thinking character: centre and radius.
     pub puffs: Vec<(P, f32)>,
+    /// Little stars at the ends of tails.
+    pub stars: Vec<Vec<P>>,
+    /// Tails that are only a line.
+    pub threads: Vec<Vec<P>>,
 }
 
 pub fn outline(b: &BubbleObj, size: P) -> Outline {
-    let mut body = if b.shape == S::Custom && b.custom.len() > 2 {
-        b.custom.iter().map(|p| [p[0] * size[0], p[1] * size[1]]).collect()
-    } else {
-        contour(b.shape, size[0], size[1], b.seed)
-    };
+    let mut body = plain(b, size);
     let lines = if b.shape == S::Flash { flash_lines(b, size) } else { vec![] };
-    let mut puffs = vec![];
-    for t in &b.tails {
-        match b.shape {
-            S::Caption | S::Flash => {}
-            S::Cloud => {
-                let edge = body
-                    .iter()
-                    .copied()
-                    .max_by(|p, q| dot(norm(*p), norm(t.tip)).total_cmp(&dot(norm(*q), norm(t.tip))))
-                    .unwrap_or([0.0, 0.0]);
-                if !contains(&body, t.tip) {
-                    for (k, r) in [(0.22, 0.42), (0.6, 0.28), (0.95, 0.17)] {
-                        let off = mul(norm([-t.tip[1], t.tip[0]]), t.bend * len(sub(t.tip, edge)) * k * (1.0 - k));
-                        puffs.push((add(lerp(edge, t.tip, k), off), t.width * r));
-                    }
-                }
-            }
-            _ => {
-                // Long straight sides are divided, because the tail looks for room between points.
-                let dense = crate::geom::walk(&body, 1.0).into_iter().map(|p| p.0).collect();
-                body = add_tail(dense, t)
-            }
+    let mut more = Tails::default();
+    for t in b.tails.iter().filter(|_| b.shape.has_tail()) {
+        // Long straight sides are divided, because the tail looks for room between points.
+        if !matches!(t.kind.of(b.shape), TailKind::Puffs | TailKind::Line) {
+            body = crate::geom::walk(&body, 1.0).into_iter().map(|p| p.0).collect();
         }
+        body = tail(body, b, t, &mut more);
     }
-    Outline { lines, body, puffs }
+    Outline { lines, body, puffs: more.puffs, stars: more.stars, threads: more.threads }
 }
 
 /// Width available for a line of text at the given height of the balloon.
-pub fn text_width(shape: S, size: P, y0: f32, y1: f32) -> f32 {
+pub fn text_width(shape: S, size: P, deep: f32, y0: f32, y1: f32) -> f32 {
     let (a, b) = (size[0] / 2.0, size[1] / 2.0);
     let y = y0.abs().max(y1.abs());
     match shape {
@@ -355,7 +520,8 @@ pub fn text_width(shape: S, size: P, y0: f32, y1: f32) -> f32 {
             let k = match shape {
                 S::Oval | S::Whisper => 0.93,
                 S::Cloud => 0.84,
-                S::Shout => 0.70,
+                S::Shout => (0.88 - 0.18 * deep).min(0.84),
+                S::Radio => (0.98 - 0.1 * deep).min(0.85),
                 S::Flash => FLASH_IN - 0.09,
                 _ => 0.85,
             };
@@ -384,20 +550,31 @@ fn custom_width(c: &[P], size: P, y0: f32, y1: f32) -> f32 {
     (free * 2.0 * 0.92 - 1.0).max(0.0)
 }
 
-/// Outline in fractions of the size for balloons whose text goes around notches.
-fn ring(b: &BubbleObj) -> Option<Vec<P>> {
+/// Outline in fractions of the size, seen from the middle of the text, for balloons
+/// whose text goes around notches or does not lie in the middle.
+fn ring(b: &BubbleObj, size: P) -> Option<Vec<P>> {
+    if (b.press.is_some() && b.shape != S::Flash) || b.text_at != [0.0; 2] {
+        let m = text_middle(b, size);
+        let mut c = plain(b, size);
+        if b.shape == S::Flash {
+            c.iter_mut().for_each(|p| *p = mul(*p, 0.95));
+        }
+        return Some(c.iter().map(|p| [(p[0] - m[0]) / size[0], (p[1] - m[1]) / size[1]]).collect());
+    }
     match b.shape {
         S::Custom if b.custom.len() > 2 => Some(b.custom.clone()),
-        S::Heart | S::Star | S::Slime | S::Ice | S::Fire | S::Robot | S::Ghost | S::Song | S::Sleep | S::Tears | S::Pixel => Some(contour(b.shape, 1.0, 1.0, b.seed)),
+        S::Heart | S::Star | S::Slime | S::Ice | S::Fire | S::Robot | S::Ghost | S::Song | S::Sleep | S::Tears | S::Pixel => Some(contour(b.shape, 1.0, 1.0, b.seed, b.spikes)),
         _ => None,
     }
 }
 
 fn room(b: &BubbleObj, ring: &Option<Vec<P>>, size: P, y0: f32, y1: f32) -> f32 {
-    match ring {
+    let (y0, y1) = (y0.min(y1) - b.air, y0.max(y1) + b.air);
+    let w = match ring {
         Some(c) => custom_width(c, size, y0, y1),
-        None => text_width(b.shape, size, y0, y1),
-    }
+        None => text_width(b.shape, size, b.spikes[1], y0, y1),
+    };
+    (w - 2.0 * b.air).max(0.0)
 }
 
 /// Whether text bent into an arc stays inside.
@@ -409,7 +586,7 @@ fn inside(b: &BubbleObj, ring: &Option<Vec<P>>, size: P, l: &Layout) -> bool {
 /// until everything fits.
 pub fn fit_text(b: &BubbleObj, size: P) -> Option<Layout> {
     let mut pt = b.text.size_pt;
-    let ring = ring(b);
+    let ring = ring(b, size);
     while pt > 2.0 {
         if let Some(l) = text::layout(&b.text, pt, &|y0, y1| room(b, &ring, size, y0, y1)).filter(|l| inside(b, &ring, size, l)) {
             return Some(l);
@@ -436,11 +613,16 @@ pub fn size_within(b: &BubbleObj, most: f32) -> P {
     // Vertical text and one's own line breaks set the balloon's proportions themselves.
     let own = (b.text.vertical || b.text.text.trim().contains('\n')).then(|| text::layout(&b.text, b.text.size_pt, &|_, _| 1e6)).flatten().filter(|l| l.width() < (em * 24.0).min(most * 0.8));
     let aspect = own.as_ref().map_or(aspect, |l| ((l.width() + em) / (l.height() + em * 0.5)).clamp(0.2, 5.0));
-    let ring = ring(b);
+    // Only a pressed or moved text needs the ring of the very size.
+    let moved = b.press.is_some() || b.text_at != [0.0; 2];
+    let ring0 = ring(b, [aspect, 1.0]);
     let mut h = if own.is_some() { em * 1.3 } else { (chars * em * em * 0.5 / aspect).sqrt().max(em * 1.3) };
     for _ in 0..110 {
         let s = [(h * aspect).min(most), h];
-        let fit = |s: P| text::layout(&b.text, b.text.size_pt, &|y0, y1| room(b, &ring, s, y0, y1)).filter(|l| inside(b, &ring, s, l));
+        let fit = |s: P| {
+            let ring = if moved { &ring(b, s) } else { &ring0 };
+            text::layout(&b.text, b.text.size_pt, &|y0, y1| room(b, ring, s, y0, y1)).filter(|l| inside(b, ring, s, l))
+        };
         if let Some(l) = fit(s).filter(|l| own.as_ref().is_none_or(|o| o.lines.len() == l.lines.len())) {
             // One long word pushes the balloon sideways but need not make it taller.
             let mut s = s;
@@ -503,7 +685,7 @@ mod tests {
                 let tip = [a.cos() * 40.0, a.sin() * 40.0];
                 let mut b = BubbleObj::new(shape, "Yes");
                 b.tails.push(Tail { tip, width: 5.0, bend: 0.3, ..Tail::default() });
-                let base = contour(shape, 40.0, 25.0, b.seed);
+                let base = contour(shape, 40.0, 25.0, b.seed, b.spikes);
                 let o = outline(&b, [40.0, 25.0]).body;
                 assert!(o.iter().any(|p| len(sub(*p, tip)) < 1e-3), "{shape:?} {k}");
                 // The balloon's centre stays in the middle, and the area hardly changes.
@@ -512,6 +694,70 @@ mod tests {
                 assert!(y > x * 0.95 && y < x * 1.35, "{shape:?} {k}: {x} {y}");
             }
         }
+    }
+
+    #[test]
+    fn every_kind_of_tail_works_with_every_shape() {
+        let turned = |c: &[P]| crate::geom::area(c).abs();
+        for (shape, name) in S::ALL {
+            for (kind, how) in TailKind::ALL {
+                for k in 0..12 {
+                    for root in [-1.0, 0.0, 0.7] {
+                        let a = k as f32 / 12.0 * TAU;
+                        let mut b = BubbleObj::new(shape, "Hey");
+                        let size = [36.0, 18.0];
+                        let bare = turned(&outline(&b, size).body);
+                        let tip = [a.cos() * 40.0, a.sin() * 32.0];
+                        b.tails.push(Tail { tip, width: 4.0, kind, root, ..Tail::default() });
+                        let o = outline(&b, size);
+                        assert!(o.body.iter().flatten().chain(o.threads.iter().flatten().flatten()).all(|v| v.is_finite()), "{name} {how}");
+                        if !shape.has_tail() {
+                            continue;
+                        }
+                        let near = |v: &[P], r: f32| v.iter().any(|p| len(sub(*p, tip)) < r);
+                        let there = match kind {
+                            TailKind::Puffs => o.puffs.len() == 3,
+                            TailKind::Line => near(&o.threads[0], 0.1),
+                            TailKind::Star => near(&o.stars[0], 2.0),
+                            // On spikes the notch may close a gap between them.
+                            TailKind::Inward => turned(&o.body) < bare * 1.02,
+                            _ => near(&o.body, 1.5),
+                        };
+                        assert!(there, "{name} {how} {k} {root}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn air_and_a_moved_text_make_the_balloon_bigger() {
+        for (shape, _) in S::ALL {
+            let b = BubbleObj::new(shape, "How is the weather today?");
+            let base = auto_size(&b);
+            let wide = BubbleObj { air: 3.0, ..b.clone() };
+            let big = auto_size(&wide);
+            assert!(big[0] > base[0] && big[1] > base[1], "{shape:?} {base:?} {big:?}");
+            for c in [BubbleObj { text_at: [0.12, -0.1], ..b.clone() }, BubbleObj { press: Some([1.0, 0.0]), ..b.clone() }, BubbleObj { press: Some([0.0, -1.0]), ..b.clone() }, wide] {
+                let s = auto_size(&c);
+                let l = fit_text(&c, s).unwrap();
+                assert!((l.size_mm / text::PT - c.text.size_pt).abs() < 0.01, "{shape:?}: the letters must not shrink");
+                // The text lies inside the outline.
+                let (m, body) = (text_middle(&c, s), outline(&c, s).body);
+                let (w, h) = (l.width() / 2.0 * 0.9, l.height() / 2.0 * 0.6);
+                assert!([[-w, 0.0], [w, 0.0], [0.0, -h], [0.0, h]].iter().all(|q| contains(&body, add(m, *q))), "{shape:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_old_comic_opens_with_the_balloon_as_it_was() {
+        let b = BubbleObj::new(S::Shout, "Old");
+        let mut v = serde_json::to_value(&b).unwrap();
+        for k in ["air", "text_at", "spikes", "aura", "aura_color", "aura_size", "neck", "neck_bend"] {
+            assert!(v.as_object_mut().unwrap().remove(k).is_some(), "{k}");
+        }
+        assert_eq!(serde_json::from_value::<BubbleObj>(v).unwrap(), b);
     }
 
     #[test]

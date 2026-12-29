@@ -5,7 +5,7 @@ fn main() {
     p.panels.clear();
     p.objects.push(Object::new("background", [105.0, 125.0], [210.0, 50.0], Kind::Tone(ToneObj::new(ToneKind::Lines))));
     let mut put = |i: usize, b: BubbleObj, size: P| p.objects.push(Object::new("", [28.0 + (i % 4) as f32 * 51.0, 20.0 + (i / 4) as f32 * 37.0], size, Kind::Bubble(b)));
-    let tail = |mids: Vec<P>, sharp| Tail { tip: [16.0, 17.0], width: 5.0, bend: 0.2, mids, sharp, to: 0 };
+    let tail = |mids: Vec<P>, sharp| Tail { tip: [16.0, 17.0], width: 5.0, bend: 0.2, mids, sharp, ..Tail::default() };
     for (i, (s, name)) in BubbleShape::ALL.iter().enumerate().skip(1) {
         let mut b = BubbleObj::new(*s, name);
         b.tails.push(tail(vec![], false));
@@ -18,7 +18,7 @@ fn main() {
     }
     for (i, sharp) in [(12, true), (13, false)] {
         let mut b = BubbleObj::new(BubbleShape::Oval, if sharp { "Bent tail" } else { "Winding tail" });
-        b.tails.push(Tail { tip: [2.0, 21.0], width: 5.0, bend: 0.0, mids: vec![[12.0, 12.0], [-6.0, 15.0]], sharp, to: 0 });
+        b.tails.push(Tail { tip: [2.0, 21.0], width: 5.0, bend: 0.0, mids: vec![[12.0, 12.0], [-6.0, 15.0]], sharp, ..Tail::default() });
         put(i, b, [36.0, 15.0]);
     }
     put(14, BubbleObj { fill_opacity: 0.5, ..BubbleObj::new(BubbleShape::Oval, "See-through") }, [40.0, 18.0]);

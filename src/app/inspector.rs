@@ -80,6 +80,8 @@ impl App {
         let mut order = None;
         let mut join = false;
         let mut whole = None;
+        let (mut press, mut away) = (false, None);
+        let mut save: Option<(String, BubbleObj)> = None;
         let mut restyle = None;
         let mut shot = None;
         let owner = self.page().owner(o.id);
@@ -100,6 +102,16 @@ impl App {
                     color(ui, "Fill", &mut b.fill);
                     color(ui, "Outline", &mut b.stroke);
                 });
+                ui.horizontal(|ui| {
+                    if ui.button(tr("Change the look…")).on_hover_text(tr("Choose a ready or your own balloon on the left. The words stay")).clicked() {
+                        self.open_tab(Tab::Bubbles);
+                        self.swap = true;
+                    }
+                });
+                if owner.is_some() && b.shape != BubbleShape::Flash {
+                    let mut on = b.press.is_some();
+                    press = super::widgets::tick(ui, &mut on, tr("Press against the panel’s border")).on_hover_text(tr("The balloon sticks to the nearest border and is flat there. Pull it away to let it go")).changed();
+                }
                 let mut more_tail = false;
                 ui.horizontal(|ui| {
                     if b.shape.has_tail() {
@@ -125,7 +137,23 @@ impl App {
                     for (i, t) in b.tails.iter_mut().enumerate() {
                         let name = if many { tf("Tail {}", &[&(i + 1)]) } else { tr("Tail").to_string() };
                         ui.push_id(("tail", i), |ui| super::widgets::part(ui, name, |ui| {
-                            slider(ui, "width", &mut t.width, 1.0..=20.0, " mm");
+                            let was = t.kind.of(b.shape);
+                            let mut kind = was;
+                            if pick(ui, "tail", tr("Kind"), &TailKind::ALL, &mut kind) {
+                                t.kind = kind;
+                                if kind == TailKind::Cut {
+                                    away = Some(i);
+                                }
+                            }
+                            if kind != TailKind::Line {
+                                slider(ui, "width", &mut t.width, 1.0..=20.0, " mm");
+                            }
+                            if !matches!(kind, TailKind::Cut | TailKind::Inward) {
+                                let mut long = (1.0 - t.short) * 100.0;
+                                slider(ui, "length", &mut long, 10.0..=100.0, " %");
+                                t.short = 1.0 - long / 100.0;
+                            }
+                            slider(ui, "place on the edge", &mut t.root, -1.0..=1.0, "");
                             if t.to != 0 {
                                 ui.horizontal(|ui| {
                                     ui.label(tr("Follows the character"));
@@ -134,20 +162,23 @@ impl App {
                                     }
                                 });
                             }
-                            if t.mids.is_empty() {
+                            // A lightning and a notch have their own bends.
+                            let bends = !matches!(kind, TailKind::Bolt | TailKind::Inward);
+                            if !bends {
+                            } else if t.mids.is_empty() {
                                 slider(ui, "bend", &mut t.bend, -1.0..=1.0, "");
                             } else {
                                 super::widgets::tick(ui, &mut t.sharp, tr("Sharp bends"));
                             }
                             ui.horizontal(|ui| {
-                                if t.mids.len() < 6 && ui.button(tr("Bend the tail")).on_hover_text(tr("Drag the white point on the page")).clicked() {
+                                if bends && t.mids.len() < 6 && ui.button(tr("Bend the tail")).on_hover_text(tr("Drag the white point on the page")).clicked() {
                                     // A new point halfway along the last piece, measured from the balloon's edge.
                                     let far = (t.tip[0] / (o.size[0] / 2.0)).hypot(t.tip[1] / (o.size[1] / 2.0)).max(1.0);
                                     let from = t.mids.last().copied().unwrap_or(t.tip.map(|v| v / far));
                                     let d = [t.tip[0] - from[0], t.tip[1] - from[1]];
                                     t.mids.push([from[0] + d[0] * 0.5 - d[1] * 0.25, from[1] + d[1] * 0.5 + d[0] * 0.25]);
                                 }
-                                if !t.mids.is_empty() && ui.button(tr("Remove a bend")).clicked() {
+                                if bends && !t.mids.is_empty() && ui.button(tr("Remove a bend")).clicked() {
                                     t.mids.pop();
                                 }
                             });
@@ -164,7 +195,50 @@ impl App {
                     let s = if b.tails.len() % 2 == 0 { 1.0 } else { -1.0 };
                     b.tails.push(Tail { tip: [o.size[0] * 0.3 * s, o.size[1] * 0.5 + 9.0], width: 4.0, bend: 0.1, ..Tail::default() });
                 }
+                if b.link != 0 {
+                    super::widgets::part(ui, tr("Connector"), |ui| {
+                        slider(ui, "width", &mut b.neck, 0.2..=2.5, "×");
+                        slider(ui, "bend", &mut b.neck_bend, -1.0..=1.0, "");
+                    });
+                }
+                super::widgets::part(ui, tr("Shadow and gradient"), |ui| {
+                    if pick(ui, "aura", tr("Behind"), &Aura::ALL, &mut b.aura) {
+                        // A shadow is dark, a glow in black would look like dirt.
+                        b.aura_color = if b.aura == Aura::Glow { [255, 214, 90] } else { BLACK };
+                        b.aura_size = if b.aura == Aura::Glow { 2.0 } else { 1.0 };
+                    }
+                    if b.aura != Aura::None {
+                        slider(ui, "how far", &mut b.aura_size, 0.2..=8.0, " mm");
+                        color(ui, "Colour behind", &mut b.aura_color);
+                    }
+                    if b.link == 0 {
+                        let mut on = b.fade.is_some();
+                        if super::widgets::tick(ui, &mut on, tr("Gradient")).changed() {
+                            b.fade = on.then(|| b.fill.map(|v| (v as f32 * 0.78) as u8));
+                        }
+                        if let Some(c) = &mut b.fade {
+                            color(ui, "Colour at the bottom", c);
+                        }
+                    }
+                });
+                super::widgets::part(ui, tr("Room for the text"), |ui| {
+                    fit |= slider(ui, "air", &mut b.air, 0.0..=10.0, " mm");
+                    let mut at = b.text_at.map(|v| v * 100.0);
+                    let moved = slider(ui, "sideways", &mut at[0], -35.0..=35.0, " %") | slider(ui, "up and down", &mut at[1], -35.0..=35.0, " %");
+                    if moved {
+                        b.text_at = at.map(|v| v / 100.0);
+                        fit = true;
+                    }
+                    if b.text_at != [0.0; 2] && ui.button(tr("Back to the middle")).clicked() {
+                        b.text_at = [0.0; 2];
+                        fit = true;
+                    }
+                });
                 super::widgets::part(ui, tr("More balloon settings"), |ui| {
+                    if crate::bubble::spiky(b.shape) {
+                        fit |= slider(ui, "how many spikes", &mut b.spikes[0], 0.4..=2.5, "×");
+                        fit |= slider(ui, "their depth", &mut b.spikes[1], 0.2..=2.0, "×");
+                    }
                     if b.shape != BubbleShape::Custom && super::widgets::tick(ui, &mut b.auto_size, tr("Balloon fits its text")).on_hover_text(tr("When off, the text shrinks to fit the balloon")).changed() {
                         fit = true;
                     }
@@ -186,6 +260,16 @@ impl App {
                         }
                         if ui.button(tr("In the whole comic")).clicked() {
                             restyle = Some((b.clone(), true));
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        let name = &mut self.look_name;
+                        ui.add(egui::TextEdit::singleline(name).hint_text(tr("Name of the look")).desired_width(128.0));
+                        let ok = !name.trim().is_empty();
+                        if ui.add_enabled(ok, egui::Button::new(tr("Save the look"))).on_hover_text(tr("It will wait in the Balloons tab, in every comic. The same name replaces the old one")).clicked() {
+                            let name = std::mem::take(name).trim().to_string();
+                            let like = BubbleObj { link: 0, press: None, text_at: [0.0; 2], text: TextStyle { text: String::new(), ..b.text.clone() }, tails: b.tails.first().map(|t| Tail { to: 0, mids: vec![], ..t.clone() }).into_iter().collect(), ..b.clone() };
+                            save = Some((name, like));
                         }
                     });
                     if matches!(b.shape, BubbleShape::Shout | BubbleShape::Cloud | BubbleShape::Shaky | BubbleShape::Flash) && ui.button(tr("Random shape")).clicked() {
@@ -527,6 +611,18 @@ impl App {
         if join && !self.join_bubble(orig.id) {
             self.fail("There is no other balloon in this panel");
         }
+        if press {
+            self.press_balloon();
+        }
+        if let Some(i) = away {
+            aim::send_away(self.page_mut(), orig.id, i);
+        }
+        if let Some((name, like)) = save {
+            match self.library.add_balloon(&name, like) {
+                Ok(()) => self.say(tf("Look {name} saved", &[&name])),
+                Err(e) => self.fail(tf("Could not save the look: {e:#}", &[&format!("{:#}", e)])),
+            }
+        }
         if let Some(who) = whole {
             self.join_voice(orig.id, who);
         }
@@ -544,21 +640,27 @@ impl App {
 
     /// Joined balloons are drawn as one shape, so a change of the look of one changes them all.
     pub fn share_look(&mut self, old: &Object, new: &Object) {
-        fn look(o: &Object) -> Option<(u64, [Rgb; 2], f32, f32, Option<Sketch>)> {
+        fn look(o: &Object) -> Option<(BubbleObj, f32, Option<Sketch>)> {
             let Kind::Bubble(b) = &o.kind else { return None };
-            (b.link != 0).then(|| (b.link, [b.fill, b.stroke], b.stroke_w, o.opacity, o.sketch.clone()))
+            // Only what the whole group has in common.
+            (b.link != 0).then(|| {
+                let c = BubbleObj { link: b.link, fill: b.fill, stroke: b.stroke, stroke_w: b.stroke_w, aura: b.aura, aura_color: b.aura_color, aura_size: b.aura_size, neck: b.neck, neck_bend: b.neck_bend, ..BubbleObj::new(BubbleShape::Oval, "") };
+                (c, o.opacity, o.sketch.clone())
+            })
         }
         let (Some(a), Some(b)) = (look(old), look(new)) else { return };
-        if a == b || a.0 != b.0 {
+        if a == b || a.0.link != b.0.link {
             return;
         }
         let Some((v, _)) = self.page_mut().siblings_mut(new.id) else { return };
         for o in v.iter_mut() {
             if let Kind::Bubble(x) = &mut o.kind
-                && x.link == b.0
+                && x.link == b.0.link
             {
-                ([x.fill, x.stroke], x.stroke_w) = (b.1, b.2);
-                (o.opacity, o.sketch) = (b.3, b.4.clone());
+                (x.fill, x.stroke, x.stroke_w) = (b.0.fill, b.0.stroke, b.0.stroke_w);
+                (x.aura, x.aura_color, x.aura_size) = (b.0.aura, b.0.aura_color, b.0.aura_size);
+                (x.neck, x.neck_bend) = (b.0.neck, b.0.neck_bend);
+                (o.opacity, o.sketch) = (b.1, b.2.clone());
             }
         }
     }
@@ -1416,6 +1518,36 @@ mod tests {
         a.retext(o);
         let o = a.page().object(id).unwrap();
         assert!(o.size[0] <= 48.0 && o.pos[0] - o.size[0] / 2.0 > 9.0 && o.pos[0] + o.size[0] / 2.0 < 61.0, "{:?} {:?}", o.pos, o.size);
+    }
+
+    #[test]
+    fn a_look_changes_the_balloon_but_not_its_words() {
+        let mut a = App::new(&egui::Context::default(), None);
+        let mut p = Page::print("", 100.0, 100.0);
+        p.panels = vec![Panel::new(p.trim().poly())];
+        let id = p.panels[0].id;
+        a.project.pages = vec![p];
+        let mut b = BubbleObj::new(BubbleShape::Oval, "These words stay");
+        b.tails.push(Tail { tip: [3.0, 14.0], width: 4.0, ..Tail::default() });
+        a.put(Some(id), L_TEXT, Object::new("b", [30.0, 30.0], bubble::auto_size(&b), Kind::Bubble(b)));
+        let now = |a: &App| if let Some(Kind::Bubble(b)) = a.object.and_then(|i| a.page().object(i)).map(|o| &o.kind) { b.clone() } else { unreachable!() };
+        let i = BUBBLE_LOOKS.iter().position(|l| l.0 == "Sunset").unwrap();
+        assert!(a.replace_with(&Drop::BubbleLook(i)));
+        let b = now(&a);
+        assert_eq!((b.text.text.as_str(), b.fill, b.aura), ("These words stay", BUBBLE_LOOKS[i].2, Aura::Glow));
+        assert!((b.tails[0].tip[1] - 14.0).abs() < 6.0);
+        // One's own look brings its letters and kind of tail, also to a new balloon.
+        let mut like = BubbleObj::new(BubbleShape::Rect, "");
+        (like.text.size_pt, like.air) = (15.0, 2.0);
+        like.tails.push(Tail { kind: TailKind::Bolt, width: 6.0, ..Tail::default() });
+        assert!(a.replace_with(&Drop::Style(Box::new(like.clone()))));
+        a.last_text = Some(("Bangers".into(), 8.0, false, 1.0));
+        let first = now(&a);
+        a.accept_drop(Drop::Style(Box::new(like)), None);
+        for b in [first, now(&a)] {
+            assert_eq!((b.shape, b.text.size_pt, b.air, b.tails[0].kind, b.tails[0].width), (BubbleShape::Rect, 15.0, 2.0, TailKind::Bolt, 6.0));
+        }
+        assert_eq!(a.page().all_objects().filter(|o| matches!(o.kind, Kind::Bubble(_))).count(), 2);
     }
 
     #[test]

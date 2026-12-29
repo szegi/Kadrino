@@ -283,6 +283,37 @@ impl App {
 
     fn bubbles_tab(&mut self, ui: &mut Ui) {
         title(ui, "Balloons", SHAPE_HINT);
+        let one = self.more.is_empty() && self.object.and_then(|id| self.page().object(id)).is_some_and(|o| matches!(o.kind, Kind::Bubble(_)));
+        self.swap_row(ui, one);
+        let mine = self.library.balloons.clone();
+        if !mine.is_empty() {
+            section(ui, "My looks");
+            let mut gone = None;
+            self.cards(ui, 120.0, 100.0, mine.len(), |s, ui, i, size| {
+                let (name, like) = &mine[i];
+                let t = s.thumb(ui.ctx(), &format!("my balloon {like:?}"), || {
+                    let mut b = like.clone();
+                    (b.text.text, b.auto_size) = (tr("Hey!").into(), false);
+                    let kind = b.tails.first().map_or(TailKind::Auto, |t| t.kind);
+                    b.tails = vec![Tail { tip: [9.0, 15.0], width: 5.0, bend: 0.2, kind, ..Tail::default() }];
+                    (vec![Object::new("", [23.0, 13.0], [34.0, 17.0], Kind::Bubble(b))], [46.0, 32.0])
+                });
+                let r = card(ui, size, t.as_ref(), name, false).on_hover_text(tr("Right mouse button: delete"));
+                r.context_menu(|ui| {
+                    if ui.button(tr("Delete the look")).clicked() {
+                        gone = Some(i);
+                        ui.close();
+                    }
+                });
+                s.offer(&r, Drop::Style(Box::new(like.clone())));
+            });
+            if let Some(i) = gone
+                && let Err(e) = self.library.remove_balloon(i)
+            {
+                self.fail(tf("Could not delete the look: {e:#}", &[&format!("{:#}", e)]));
+            }
+            section(ui, "Shape");
+        }
         self.cards(ui, 120.0, 100.0, BubbleShape::ALL.len(), |s, ui, i, size| {
             let (shape, name) = BubbleShape::ALL[i];
             let t = s.thumb(ui.ctx(), &format!("balloon{i}"), || {
@@ -290,7 +321,7 @@ impl App {
                 b.text.size_pt = 17.0;
                 let sz = [34.0, 17.0];
                 b.auto_size = false;
-                b.tails.push(Tail { tip: [9.0, 15.0], width: 5.0, bend: 0.2, ..Tail::default() });
+                b.tails.push(Tail { tip: [9.0, 15.0], width: 5.0, bend: 0.2, kind: if super::electric(shape) { TailKind::Bolt } else { TailKind::Auto }, ..Tail::default() });
                 (vec![Object::new("", [23.0, 13.0], sz, Kind::Bubble(b))], [46.0, 32.0])
             });
             let r = card(ui, size, t.as_ref(), name, false);
@@ -315,7 +346,7 @@ impl App {
             let t = s.thumb(ui.ctx(), &format!("balloon-colour{i}"), || {
                 let mut b = BubbleObj::look(i, tr("Hey, here!"));
                 b.auto_size = false;
-                b.tails.push(Tail { tip: [9.0, 15.0], width: 5.0, bend: 0.2, ..Tail::default() });
+                b.tails.push(Tail { tip: [9.0, 15.0], width: 5.0, bend: 0.2, kind: if super::electric(b.shape) { TailKind::Bolt } else { TailKind::Auto }, ..Tail::default() });
                 (vec![Object::new("", [23.0, 13.0], [34.0, 17.0], Kind::Bubble(b))], [46.0, 32.0])
             });
             let r = card(ui, size, t.as_ref(), BUBBLE_LOOKS[i].0, false);
