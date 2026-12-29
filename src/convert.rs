@@ -19,7 +19,10 @@ pub fn rows(panels: &[Panel], rtl: bool) -> Vec<Vec<usize>> {
         // A row closes at a level that no panel crosses.
         let mut row = vec![left.remove(0)];
         let mut bottom = b[row[0]].y1;
-        while let Some(k) = left.iter().position(|&i| b[i].y0 < bottom - 0.25 * b[i].h().min(b[row[0]].h())) {
+        while let Some(k) = left
+            .iter()
+            .position(|&i| b[i].y0 < bottom - 0.25 * b[i].h().min(b[row[0]].h()))
+        {
             let i = left.remove(k);
             bottom = bottom.max(b[i].y1);
             row.push(i);
@@ -33,7 +36,13 @@ pub fn rows(panels: &[Panel], rtl: bool) -> Vec<Vec<usize>> {
 /// Inside a row columns come first, and panels top to bottom within a column.
 fn sort_group(b: &[Rect], row: &mut Vec<usize>, rtl: bool) {
     let mut left = std::mem::take(row);
-    left.sort_by(|&i, &j| if rtl { b[j].x1.total_cmp(&b[i].x1) } else { b[i].x0.total_cmp(&b[j].x0) });
+    left.sort_by(|&i, &j| {
+        if rtl {
+            b[j].x1.total_cmp(&b[i].x1)
+        } else {
+            b[i].x0.total_cmp(&b[j].x0)
+        }
+    });
     while !left.is_empty() {
         let first = left.remove(0);
         let (mut x0, mut x1) = (b[first].x0, b[first].x1);
@@ -52,7 +61,11 @@ fn sort_group(b: &[Rect], row: &mut Vec<usize>, rtl: bool) {
             col.sort_by(|&i, &j| {
                 let same = (b[i].y0 - b[j].y0).abs() < 0.3 * b[i].h().min(b[j].h());
                 if same {
-                    if rtl { b[j].x0.total_cmp(&b[i].x0) } else { b[i].x0.total_cmp(&b[j].x0) }
+                    if rtl {
+                        b[j].x0.total_cmp(&b[i].x0)
+                    } else {
+                        b[i].x0.total_cmp(&b[j].x0)
+                    }
                 } else {
                     b[i].y0.total_cmp(&b[j].y0)
                 }
@@ -84,7 +97,16 @@ pub fn remap(o: &mut Object, a: Rect, b: Rect) {
 pub fn place(p: &Panel, to: Rect) -> Panel {
     let a = p.bbox();
     let mut q = p.clone();
-    q.poly = p.poly.iter().map(|v| [to.x0 + (v[0] - a.x0) / a.w() * to.w(), to.y0 + (v[1] - a.y0) / a.h() * to.h()]).collect();
+    q.poly = p
+        .poly
+        .iter()
+        .map(|v| {
+            [
+                to.x0 + (v[0] - a.x0) / a.w() * to.w(),
+                to.y0 + (v[1] - a.y0) / a.h() * to.h(),
+            ]
+        })
+        .collect();
     let k = (to.w() / a.w()).min(to.h() / a.h());
     q.radius *= k;
     crate::aim::renew(&mut q);
@@ -101,10 +123,9 @@ fn attach_loose(page: &Page) -> Page {
     // Far from each other the panels need no room cut out for the neighbours.
     p.panels.iter_mut().for_each(Panel::alone);
     for mut o in std::mem::take(&mut p.objects) {
-        let near = p
-            .panels
-            .iter_mut()
-            .min_by(|a, b| geom::dist_to_poly(&a.poly, o.pos).total_cmp(&geom::dist_to_poly(&b.poly, o.pos)));
+        let near = p.panels.iter_mut().min_by(|a, b| {
+            geom::dist_to_poly(&a.poly, o.pos).total_cmp(&geom::dist_to_poly(&b.poly, o.pos))
+        });
         match near {
             Some(k) => {
                 if o.pop == Pop::None {
@@ -130,7 +151,11 @@ pub struct Pacing {
 
 impl Default for Pacing {
     fn default() -> Self {
-        Pacing { inside: 10.0, between: 26.0, dramatic: 55.0 }
+        Pacing {
+            inside: 10.0,
+            between: 26.0,
+            dramatic: 55.0,
+        }
     }
 }
 
@@ -139,7 +164,11 @@ pub fn to_webtoon(pages: &[Page], pacing: Pacing, rtl: bool) -> Page {
     let mut out = Page::webtoon("Webtoon", 10.0);
     let full = out.w - 2.0 * out.margin;
     let mut y = 12.0;
-    for (n, page) in pages.iter().filter(|p| p.kind == PageKind::Print && !p.panels.is_empty()).enumerate() {
+    for (n, page) in pages
+        .iter()
+        .filter(|p| p.kind == PageKind::Print && !p.panels.is_empty())
+        .enumerate()
+    {
         let page = attach_loose(page);
         if n == 0 {
             out.bg = page.bg;
@@ -160,10 +189,18 @@ pub fn to_webtoon(pages: &[Page], pacing: Pacing, rtl: bool) -> Page {
                     };
                 }
                 // Very tall panels get narrower to fit on a phone screen.
-                let w = if b.h() / b.w() > 2.2 { full * 0.72 } else { full };
+                let w = if b.h() / b.w() > 2.2 {
+                    full * 0.72
+                } else {
+                    full
+                };
                 let h = w * b.h() / b.w();
                 // Narrow panels in a row are moved sideways, leading the eye down.
-                let x = if w < full && ci % 2 == 1 { out.margin + full - w } else { out.margin + if w < full { 0.0 } else { (full - w) / 2.0 } };
+                let x = if w < full && ci % 2 == 1 {
+                    out.margin + full - w
+                } else {
+                    out.margin + if w < full { 0.0 } else { (full - w) / 2.0 }
+                };
                 let mut k = place(src, Rect::new(x, y, x + w, y + h));
                 k.objects_mut().for_each(|o| readable(o, out.w));
                 out.panels.push(k);
@@ -218,23 +255,55 @@ fn split(p: &Page, cuts: &[f32]) -> Vec<Page> {
     let first = p.name[base.len()..].parse::<usize>().unwrap_or(1);
     let base = base.trim_end();
     let mut out = vec![];
-    let edges: Vec<f32> = [f32::MIN].into_iter().chain(cuts.iter().copied()).chain([f32::MAX]).collect();
+    let edges: Vec<f32> = [f32::MIN]
+        .into_iter()
+        .chain(cuts.iter().copied())
+        .chain([f32::MAX])
+        .collect();
     for (n, w) in edges.windows(2).enumerate() {
         let on = |y: f32| w[0] <= y && y < w[1];
-        let mut q = Page { id: if n == 0 { p.id } else { new_id() }, name: format!("{base} {}", first.saturating_add(n)), panels: vec![], objects: vec![], fades: vec![], ..left.clone() };
-        q.panels = left.panels.extract_if(.., |k| on(k.bbox().center()[1])).collect();
+        let mut q = Page {
+            id: if n == 0 { p.id } else { new_id() },
+            name: format!("{base} {}", first.saturating_add(n)),
+            panels: vec![],
+            objects: vec![],
+            fades: vec![],
+            ..left.clone()
+        };
+        q.panels = left
+            .panels
+            .extract_if(.., |k| on(k.bbox().center()[1]))
+            .collect();
         q.objects = left.objects.extract_if(.., |o| on(o.pos[1])).collect();
-        let tops = || q.panels.iter().map(|k| k.bbox()).chain(q.objects.iter().map(|o| o.bounds()));
+        let tops = || {
+            q.panels
+                .iter()
+                .map(|k| k.bbox())
+                .chain(q.objects.iter().map(|o| o.bounds()))
+        };
         // The first episode keeps its beginning and the last one its end.
-        let from = if n == 0 { 0.0 } else { tops().map(|b| b.y0).fold(f32::MAX, f32::min) - 12.0 };
-        let to = if n == cuts.len() { p.h } else { tops().map(|b| b.y1).fold(f32::MIN, f32::max) + 16.0 };
-        q.panels.iter_mut().for_each(|k| crate::aim::shift(k, [0.0, -from]));
+        let from = if n == 0 {
+            0.0
+        } else {
+            tops().map(|b| b.y0).fold(f32::MAX, f32::min) - 12.0
+        };
+        let to = if n == cuts.len() {
+            p.h
+        } else {
+            tops().map(|b| b.y1).fold(f32::MIN, f32::max) + 16.0
+        };
+        q.panels
+            .iter_mut()
+            .for_each(|k| crate::aim::shift(k, [0.0, -from]));
         q.objects.iter_mut().for_each(|o| o.pos[1] -= from);
         for f in &p.fades {
             if f.y + f.len <= from {
                 q.bg = f.color;
             } else if f.y < to {
-                q.fades.push(Fade { y: f.y - from, ..*f });
+                q.fades.push(Fade {
+                    y: f.y - from,
+                    ..*f
+                });
             }
         }
         q.h = (to - from).max(10.0);
@@ -254,7 +323,11 @@ fn readable(o: &mut Object, page_w: f32) {
     {
         let k = PHONE_PT / b.text.size_pt;
         b.text.size_pt = PHONE_PT;
-        let mut new = if b.auto_size { crate::bubble::auto_size(b) } else { o.size.map(|v| v * k) };
+        let mut new = if b.auto_size {
+            crate::bubble::auto_size(b)
+        } else {
+            o.size.map(|v| v * k)
+        };
         if new[0] > page_w * 0.9 {
             new = [page_w * 0.9, new[1] * new[0] / (page_w * 0.9)];
         }
@@ -272,7 +345,11 @@ fn readable(o: &mut Object, page_w: f32) {
 /// On a wide page the strip's type would grow with the panel and cover the faces.
 fn printable(o: &mut Object) {
     let Kind::Bubble(b) = &mut o.kind else { return };
-    let most = if matches!(b.shape, BubbleShape::Shout | BubbleShape::Flash) { 15.0 } else { 10.0 };
+    let most = if matches!(b.shape, BubbleShape::Shout | BubbleShape::Flash) {
+        15.0
+    } else {
+        10.0
+    };
     if b.text.size_pt > most {
         let k = most / b.text.size_pt;
         b.text.size_pt = most;
@@ -289,7 +366,15 @@ fn printable(o: &mut Object) {
 /// Puts the strip back into pages of the pattern's format.
 pub fn to_print(strip: &Page, format: &Page, rtl: bool) -> Vec<Page> {
     let strip = attach_loose(strip);
-    let format = &Page { w: if format.spread { format.w / 2.0 } else { format.w }, spread: false, ..format.clone() };
+    let format = &Page {
+        w: if format.spread {
+            format.w / 2.0
+        } else {
+            format.w
+        },
+        spread: false,
+        ..format.clone()
+    };
     let order = reading_order(&strip.panels, false);
     let safe = format.safe();
     // Rows are built as in a gallery: panels are added until their common
@@ -302,7 +387,8 @@ pub fn to_print(strip: &Page, format: &Page, rtl: bool) -> Vec<Page> {
         (b.w() / b.h()).clamp(0.45, 3.5)
     };
     let height = |r: &[usize]| {
-        (safe.w() - format.gutter_x * (r.len() - 1) as f32) / r.iter().map(|&i| aspect(i)).sum::<f32>()
+        (safe.w() - format.gutter_x * (r.len() - 1) as f32)
+            / r.iter().map(|&i| aspect(i)).sum::<f32>()
     };
     for (n, &i) in order.iter().enumerate() {
         cur.push(i);
@@ -328,7 +414,15 @@ pub fn to_print(strip: &Page, format: &Page, rtl: bool) -> Vec<Page> {
         let content: f32 = rows[at..end].iter().map(|r| r.1).sum();
         // Rows are stretched to a full page, but by no more than 60%.
         let k = ((safe.h() - gaps) / content).min(1.6);
-        let mut p = Page { id: new_id(), name: crate::i18n::tf("Page {} (from strip)", &[&(pages.len() + 1)]), kind: PageKind::Print, panels: vec![], objects: vec![], bg: strip.bg, ..format.clone() };
+        let mut p = Page {
+            id: new_id(),
+            name: crate::i18n::tf("Page {} (from strip)", &[&(pages.len() + 1)]),
+            kind: PageKind::Print,
+            panels: vec![],
+            objects: vec![],
+            bg: strip.bg,
+            ..format.clone()
+        };
         let mut y = safe.y0;
         for (row, h) in &rows[at..end] {
             let h = h * k;
@@ -361,7 +455,11 @@ mod tests {
 
     fn demo(name: &str) -> Page {
         let mut p = Page::print("a", 210.0, 297.0);
-        p.panels = TEMPLATES.iter().find(|t| t.name == name).unwrap().panels(&p);
+        p.panels = TEMPLATES
+            .iter()
+            .find(|t| t.name == name)
+            .unwrap()
+            .panels(&p);
         p
     }
 
@@ -382,25 +480,52 @@ mod tests {
             let mut p = demo(t.name);
             for k in 0..p.panels.len() {
                 let c = p.panels[k].bbox().center();
-                let mut b = Object::new("d", c, [30.0, 20.0], Kind::Bubble(BubbleObj::new(BubbleShape::Oval, "Hey")));
+                let mut b = Object::new(
+                    "d",
+                    c,
+                    [30.0, 20.0],
+                    Kind::Bubble(BubbleObj::new(BubbleShape::Oval, "Hey")),
+                );
                 b.pop = Pop::Full;
                 p.panels[k].layer_mut(L_TEXT).objects.push(b);
             }
-            p.objects.push(Object::new("loose", [50.0, 50.0], [9.0, 9.0], Kind::Text(TextObj::plain("x"))));
-            let count = |v: &[Page]| v.iter().map(|p| p.objects.len() + p.panels.iter().map(|k| k.objects().count()).sum::<usize>()).sum::<usize>();
+            p.objects.push(Object::new(
+                "loose",
+                [50.0, 50.0],
+                [9.0, 9.0],
+                Kind::Text(TextObj::plain("x")),
+            ));
+            let count = |v: &[Page]| {
+                v.iter()
+                    .map(|p| {
+                        p.objects.len()
+                            + p.panels.iter().map(|k| k.objects().count()).sum::<usize>()
+                    })
+                    .sum::<usize>()
+            };
             let s = to_webtoon(&[p.clone(), p.clone()], Pacing::default(), false);
             assert_eq!(s.panels.len(), p.panels.len() * 2, "{}", t.name);
-            assert_eq!(count(std::slice::from_ref(&s)), count(&[p.clone(), p.clone()]));
+            assert_eq!(
+                count(std::slice::from_ref(&s)),
+                count(&[p.clone(), p.clone()])
+            );
             for w in s.panels.windows(2) {
                 assert!(w[1].bbox().y0 >= w[0].bbox().y1 + 9.9, "{}", t.name);
             }
             let back = to_print(&s, &p, false);
-            assert_eq!(back.iter().map(|b| b.panels.len()).sum::<usize>(), s.panels.len());
+            assert_eq!(
+                back.iter().map(|b| b.panels.len()).sum::<usize>(),
+                s.panels.len()
+            );
             assert_eq!(count(&back), count(std::slice::from_ref(&s)));
             for b in &back {
                 for k in &b.panels {
                     let r = k.bbox();
-                    assert!(r.x0 > 9.9 && r.x1 < 200.1 && r.y0 > 9.9 && r.y1 < 287.2, "{} {r:?}", t.name);
+                    assert!(
+                        r.x0 > 9.9 && r.x1 < 200.1 && r.y0 > 9.9 && r.y1 < 287.2,
+                        "{} {r:?}",
+                        t.name
+                    );
                 }
             }
         }
@@ -413,7 +538,11 @@ mod tests {
         let mut b = BubbleObj::new(BubbleShape::Oval, "Nobody will believe this story of ours.");
         b.text.size_pt = 9.0;
         let size = crate::bubble::auto_size(&b);
-        p.insert(Some(id), L_TEXT, Object::new("Balloon", [60.0, 60.0], size, Kind::Bubble(b)));
+        p.insert(
+            Some(id),
+            L_TEXT,
+            Object::new("Balloon", [60.0, 60.0], size, Kind::Bubble(b)),
+        );
         let strip = to_webtoon(&[p.clone()], Pacing::default(), false);
         for q in to_print(&strip, &p, false) {
             for o in q.all_objects() {
@@ -427,23 +556,54 @@ mod tests {
         let mut p = Page::webtoon("Episode 3", 10.0);
         for i in 0..23 {
             let y = 12.0 + i as f32 * 60.0;
-            p.panels.push(Panel::new(Rect::new(4.0, y, 96.0, y + 50.0).poly()));
+            p.panels
+                .push(Panel::new(Rect::new(4.0, y, 96.0, y + 50.0).poly()));
         }
         // Two panels side by side must not end up in different episodes.
         p.panels[9].poly = Rect::new(4.0, 552.0, 48.0, 602.0).poly();
         p.panels[10].poly = Rect::new(52.0, 552.0, 96.0, 602.0).poly();
         p.h = 23.0 * 60.0 + 20.0;
-        p.fades.push(Fade { y: 100.0, len: 20.0, color: [1, 2, 3] });
-        p.objects.push(Object::new("", [50.0, 700.0], [10.0, 5.0], Kind::Text(TextObj::plain("x"))));
+        p.fades.push(Fade {
+            y: 100.0,
+            len: 20.0,
+            color: [1, 2, 3],
+        });
+        p.objects.push(Object::new(
+            "",
+            [50.0, 700.0],
+            [10.0, 5.0],
+            Kind::Text(TextObj::plain("x")),
+        ));
         let v = episodes(&p, 10);
-        assert_eq!(v.iter().map(|q| q.panels.len()).collect::<Vec<_>>(), [9, 10, 4]);
-        assert_eq!(v.iter().map(|q| q.name.as_str()).collect::<Vec<_>>(), ["Episode 3", "Episode 4", "Episode 5"]);
-        assert_eq!((v[1].objects.len(), v[1].bg, v[0].fades.len(), v[1].fades.len()), (1, [1, 2, 3], 1, 0));
+        assert_eq!(
+            v.iter().map(|q| q.panels.len()).collect::<Vec<_>>(),
+            [9, 10, 4]
+        );
+        assert_eq!(
+            v.iter().map(|q| q.name.as_str()).collect::<Vec<_>>(),
+            ["Episode 3", "Episode 4", "Episode 5"]
+        );
+        assert_eq!(
+            (
+                v[1].objects.len(),
+                v[1].bg,
+                v[0].fades.len(),
+                v[1].fades.len()
+            ),
+            (1, [1, 2, 3], 1, 0)
+        );
         for q in &v {
-            assert!(q.panels.iter().all(|k| k.bbox().y0 >= 11.9 && k.bbox().y1 <= q.h));
+            assert!(
+                q.panels
+                    .iter()
+                    .all(|k| k.bbox().y0 >= 11.9 && k.bbox().y1 <= q.h)
+            );
         }
         assert_eq!(episodes(&p, 100).len(), 1);
         assert_eq!(episode_from(&p, p.panels[5].id).unwrap()[0].panels.len(), 5);
-        assert!(episode_from(&p, p.panels[10].id).is_none() || episode_from(&p, p.panels[9].id).is_none());
+        assert!(
+            episode_from(&p, p.panels[10].id).is_none()
+                || episode_from(&p, p.panels[9].id).is_none()
+        );
     }
 }

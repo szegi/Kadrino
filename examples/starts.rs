@@ -6,6 +6,13 @@ fn main() {
     for (i, s) in STARTERS.iter().enumerate() {
         let store = Store::default();
         let p = s.project(&store).pages.remove(0);
-        export::png(std::path::Path::new(&format!("out/starts/{i:02}.png")), &p, &store, 500.0 / p.w.max(p.h) * 25.4, false).unwrap();
+        export::png(
+            std::path::Path::new(&format!("out/starts/{i:02}.png")),
+            &p,
+            &store,
+            500.0 / p.w.max(p.h) * 25.4,
+            false,
+        )
+        .unwrap();
     }
 }

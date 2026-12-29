@@ -1,0 +1,25 @@
+wait 40
+key ctrl N
+wait 60
+click 331 200
+wait 60
+click 38 197
+wait 20
+click 228 236
+wait 30
+film target/film/17-letters
+wait 15
+drag 294 307 736 300
+wait 20
+text Here we go!
+wait 15
+key ctrl Enter
+wait 20
+click 1045 508
+wait 20
+click 1141 611
+wait 30
+wait 45
+cut
+wait 30
+quit

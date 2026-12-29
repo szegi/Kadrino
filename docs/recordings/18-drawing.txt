@@ -1,0 +1,46 @@
+wait 40
+key ctrl N
+wait 60
+click 331 200
+wait 60
+key R
+wait 30
+film target/film/18-drawing
+wait 10
+key ctrl K
+wait 15
+text snow
+wait 20
+key Enter
+wait 25
+path 752 412 757 403 761 395 765 386 769 378 773 369 775 360 777 352 779 343 779 335 779 326 778 317 776 309 773 300 770 292 766 283 761 274 756 266 750 257 744 249 738 240
+wait 12
+path 736 253 743 253 750 251 757 249 765 247 772 244 781 241 789 238 798 235 807 233 816 232 825 232 834 233 842 236 850 239
+wait 12
+path 786 327 788 322 790 318 792 313 794 308 796 304 797 299 799 294 801 290 803 285 804 280
+wait 12
+click 232 150
+wait 12
+click 194 341
+wait 8
+click 745 340
+wait 15
+click 226 341
+wait 8
+click 778 362
+wait 4
+click 821 436
+wait 4
+click 778 510
+wait 4
+click 694 510
+wait 4
+click 651 436
+wait 4
+click 694 362
+wait 4
+wait 15
+wait 45
+cut
+wait 30
+quit

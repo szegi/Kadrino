@@ -55,7 +55,11 @@ use Place::{Board, Bottom, Middle, Over, Top};
 use BubbleShape::{Caption, Cloud, Oval, Shout};
 
 fn template(p: &mut Page, name: &str) {
-    p.panels = TEMPLATES.iter().find(|t| t.name == name).expect("template").panels(p);
+    p.panels = TEMPLATES
+        .iter()
+        .find(|t| t.name == name)
+        .expect("template")
+        .panels(p);
 }
 
 fn strip() -> (Page, bool) {
@@ -93,7 +97,10 @@ fn manga() -> (Page, bool) {
 fn cover() -> (Page, bool) {
     let mut p = Page::print("Cover", 210.0, 297.0);
     let b = p.bleed_rect();
-    p.panels = vec![Panel { border: Border::None, ..Panel::new(b.poly()) }];
+    p.panels = vec![Panel {
+        border: Border::None,
+        ..Panel::new(b.poly())
+    }];
     (p, false)
 }
 
@@ -105,7 +112,16 @@ fn post() -> (Page, bool) {
 fn bar() -> (Page, bool) {
     let mut p = web(114.3, 0.0);
     let t = p.trim();
-    p.panels = [Rect::new(t.x0, t.y0, t.x1, 26.0), Rect::new(t.x0, 26.0, t.x1, t.y1)].into_iter().map(|r| Panel { border: Border::None, ..Panel::new(r.poly()) }).collect();
+    p.panels = [
+        Rect::new(t.x0, t.y0, t.x1, 26.0),
+        Rect::new(t.x0, 26.0, t.x1, t.y1),
+    ]
+    .into_iter()
+    .map(|r| Panel {
+        border: Border::None,
+        ..Panel::new(r.poly())
+    })
+    .collect();
     (p, false)
 }
 
@@ -128,13 +144,19 @@ fn web(h: f32, margin: f32) -> Page {
 pub fn blank_post(h: f32) -> Page {
     let mut p = web(h, 4.0);
     p.name = tr("Post").into();
-    p.panels = vec![Panel { border: Border::None, ..Panel::new(p.trim().poly()) }];
+    p.panels = vec![Panel {
+        border: Border::None,
+        ..Panel::new(p.trim().poly())
+    }];
     p
 }
 
 fn square() -> (Page, bool) {
     let mut p = web(91.44, 4.0);
-    p.panels = vec![Panel { border: Border::None, ..Panel::new(p.trim().poly()) }];
+    p.panels = vec![Panel {
+        border: Border::None,
+        ..Panel::new(p.trim().poly())
+    }];
     (p, false)
 }
 
@@ -166,9 +188,20 @@ fn four() -> (Page, bool) {
 /// A caption that keeps to the width `w` and height `h` around the point `at`.
 fn caption(text: &str, at: P, w: f32, h: f32, em: f32, hold: Hold) -> Object {
     let mut t = TextObj::plain(text);
-    t.text = TextStyle { caps: true, font: "Anton".into(), size_pt: em / crate::text::PT, color: [255; 3], line_h: 1.08, ..t.text };
+    t.text = TextStyle {
+        caps: true,
+        font: "Anton".into(),
+        size_pt: em / crate::text::PT,
+        color: [255; 3],
+        line_h: 1.08,
+        ..t.text
+    };
     (t.outline, t.outline_w) = ([0; 3], em * 0.085);
-    t.fit = Some(Fit { most_pt: t.text.size_pt, height: h, hold });
+    t.fit = Some(Fit {
+        most_pt: t.text.size_pt,
+        height: h,
+        hold,
+    });
     let mut o = Object::new("Meme text", at, [w, 0.0], Kind::Text(t));
     crate::app::refit(&mut o);
     o
@@ -179,7 +212,14 @@ pub fn meme_text(text: &str, r: Rect, top: bool) -> Object {
     let em = (r.h() * 0.14).min(r.w() * 0.14);
     let gap = r.h() * 0.035;
     let at = [r.center()[0], if top { r.y0 + gap } else { r.y1 - gap }];
-    caption(text, at, r.w() * 0.94, r.h().min(r.w() * 1.3) * 0.25, em, if top { Hold::Top } else { Hold::Bottom })
+    caption(
+        text,
+        at,
+        r.w() * 0.94,
+        r.h().min(r.w() * 1.3) * 0.25,
+        em,
+        if top { Hold::Top } else { Hold::Bottom },
+    )
 }
 
 /// A short caption over a head, or in the middle of `r`.
@@ -187,8 +227,16 @@ pub fn label(text: &str, r: Rect, head: Option<[f32; 3]>) -> Object {
     let em = r.h().min(r.w() * 1.3) * 0.075;
     let w = r.w() * 0.29;
     let edge = w / 2.0 + r.w() * 0.045;
-    let at = head.map_or(r.center(), |m| [m[0].clamp(r.x0 + edge, r.x1 - edge), (m[1] - m[2] * 2.1).max(r.y0 + em * 2.6)]);
-    Object { name: "Label".into(), ..caption(text, at, w, em * 2.6, em, Hold::Bottom) }
+    let at = head.map_or(r.center(), |m| {
+        [
+            m[0].clamp(r.x0 + edge, r.x1 - edge),
+            (m[1] - m[2] * 2.1).max(r.y0 + em * 2.6),
+        ]
+    });
+    Object {
+        name: "Label".into(),
+        ..caption(text, at, w, em * 2.6, em, Hold::Bottom)
+    }
 }
 
 /// Ready inscriptions and what stands in them.
@@ -217,12 +265,20 @@ pub fn inscription(i: usize, r: Rect, pt: f32) -> Object {
             l.obj.text.text = text.into();
             l.obj.outline_w *= k;
             l.obj.deco.depth_size *= k;
-            let y = if i == 0 { r.y0 + gap + size[1] * 0.55 } else { r.y1 - gap - size[1] * 0.65 };
+            let y = if i == 0 {
+                r.y0 + gap + size[1] * 0.55
+            } else {
+                r.y1 - gap - size[1] * 0.65
+            };
             Object::new(name, [r.center()[0], y], size, Kind::Text(l.obj))
         }
         1 => {
             let mut t = TextObj::plain(text);
-            t.text = TextStyle { size_pt: pt, align: Align::Center, ..t.text };
+            t.text = TextStyle {
+                size_pt: pt,
+                align: Align::Center,
+                ..t.text
+            };
             (t.outline_w, t.outline) = (pt * 0.03, WHITE);
             let mut o = Object::new(name, r.center(), [r.w() * 0.9, 1.0], Kind::Text(t));
             crate::app::refit(&mut o);
@@ -234,7 +290,11 @@ pub fn inscription(i: usize, r: Rect, pt: f32) -> Object {
             b.text.size_pt = pt;
             let size = crate::bubble::size_within(&b, r.w() * 0.8);
             let half = [size[0] / 2.0 + gap, size[1] / 2.0 + gap];
-            let at = if i == 5 { [r.x1 - half[0], r.y1 - half[1]] } else { [r.x0 + half[0], r.y0 + half[1]] };
+            let at = if i == 5 {
+                [r.x1 - half[0], r.y1 - half[1]]
+            } else {
+                [r.x0 + half[0], r.y0 + half[1]]
+            };
             Object::new(name, at, size, Kind::Bubble(b))
         }
     };
@@ -246,7 +306,8 @@ fn webtoon() -> (Page, bool) {
     let mut p = Page::webtoon("Episode 1", 430.0);
     let mut y = 12.0;
     for (h, gap) in [(70.0, 26.0), (90.0, 14.0), (80.0, 50.0), (100.0, 0.0)] {
-        p.panels.push(Panel::new(Rect::new(4.0, y, 96.0, y + h).poly()));
+        p.panels
+            .push(Panel::new(Rect::new(4.0, y, 96.0, y + h).poly()));
         y += h + gap;
     }
     p.h = y + 16.0;
@@ -259,9 +320,24 @@ pub static STARTERS: &[Starter] = &[
         about: "A short strip for the web",
         page: strip,
         shots: &[
-            Shot { bg: "bg-office", cast: &[(10, Pose::Phone, Face::Happy, 0.7, 0.8)], talk: &[(Oval, "I have a great plan!", Some(0))], sfx: None },
-            Shot { bg: "bg-office", cast: &[(9, Pose::Crossed, Face::Angry, 0.7, 0.8)], talk: &[(Oval, "What is it?", Some(0))], sfx: None },
-            Shot { bg: "bg-sea", cast: &[(10, Pose::Jump, Face::Laugh, 0.62, 0.66)], talk: &[(Shout, "A holiday!", Some(0))], sfx: None },
+            Shot {
+                bg: "bg-office",
+                cast: &[(10, Pose::Phone, Face::Happy, 0.7, 0.8)],
+                talk: &[(Oval, "I have a great plan!", Some(0))],
+                sfx: None,
+            },
+            Shot {
+                bg: "bg-office",
+                cast: &[(9, Pose::Crossed, Face::Angry, 0.7, 0.8)],
+                talk: &[(Oval, "What is it?", Some(0))],
+                sfx: None,
+            },
+            Shot {
+                bg: "bg-sea",
+                cast: &[(10, Pose::Jump, Face::Laugh, 0.62, 0.66)],
+                talk: &[(Shout, "A holiday!", Some(0))],
+                sfx: None,
+            },
         ],
         words: &[],
     },
@@ -270,10 +346,36 @@ pub static STARTERS: &[Starter] = &[
         about: "Four equal A4 panels",
         page: talk,
         shots: &[
-            Shot { bg: "bg-day", cast: &[(1, Pose::Wave, Face::Happy, 0.27, 0.66), (0, Pose::Stand, Face::Calm, 0.74, 0.66)], talk: &[(Oval, "Hi! I haven’t seen you for ages.", Some(0))], sfx: None },
-            Shot { bg: "bg-day", cast: &[(0, Pose::Think, Face::Smug, 0.6, 1.4)], talk: &[(Cloud, "Does he know?", Some(0))], sfx: None },
-            Shot { bg: "bg-room", cast: &[(1, Pose::Shrug, Face::Surprised, 0.6, 0.72)], talk: &[(Oval, "Is something wrong?", Some(0))], sfx: None },
-            Shot { bg: "bg-room", cast: &[(1, Pose::Shock, Face::Surprised, 0.76, 0.64), (0, Pose::Hold, Face::Happy, 0.27, 0.64)], talk: &[(Oval, "Happy birthday!", Some(1))], sfx: None },
+            Shot {
+                bg: "bg-day",
+                cast: &[
+                    (1, Pose::Wave, Face::Happy, 0.27, 0.66),
+                    (0, Pose::Stand, Face::Calm, 0.74, 0.66),
+                ],
+                talk: &[(Oval, "Hi! I haven’t seen you for ages.", Some(0))],
+                sfx: None,
+            },
+            Shot {
+                bg: "bg-day",
+                cast: &[(0, Pose::Think, Face::Smug, 0.6, 1.4)],
+                talk: &[(Cloud, "Does he know?", Some(0))],
+                sfx: None,
+            },
+            Shot {
+                bg: "bg-room",
+                cast: &[(1, Pose::Shrug, Face::Surprised, 0.6, 0.72)],
+                talk: &[(Oval, "Is something wrong?", Some(0))],
+                sfx: None,
+            },
+            Shot {
+                bg: "bg-room",
+                cast: &[
+                    (1, Pose::Shock, Face::Surprised, 0.76, 0.64),
+                    (0, Pose::Hold, Face::Happy, 0.27, 0.64),
+                ],
+                talk: &[(Oval, "Happy birthday!", Some(1))],
+                sfx: None,
+            },
         ],
         words: &[],
     },
@@ -282,10 +384,33 @@ pub static STARTERS: &[Starter] = &[
         about: "A place, a clash and a punchline",
         page: action,
         shots: &[
-            Shot { bg: "bg-night", cast: &[], talk: &[(Caption, "That night the city did not sleep.", None)], sfx: None },
-            Shot { bg: "bg-corridor", cast: &[(5, Pose::Run, Face::Scared, 0.6, 0.8)], talk: &[(Shout, "Run for it!", Some(0))], sfx: None },
-            Shot { bg: "bg-action", cast: &[], talk: &[], sfx: Some(0) },
-            Shot { bg: "bg-night", cast: &[(4, Pose::Shock, Face::Angry, 0.24, 0.72), (0, Pose::Hero, Face::Smug, 0.78, 0.72)], talk: &[(Oval, "This is not over yet!", Some(0))], sfx: None },
+            Shot {
+                bg: "bg-night",
+                cast: &[],
+                talk: &[(Caption, "That night the city did not sleep.", None)],
+                sfx: None,
+            },
+            Shot {
+                bg: "bg-corridor",
+                cast: &[(5, Pose::Run, Face::Scared, 0.6, 0.8)],
+                talk: &[(Shout, "Run for it!", Some(0))],
+                sfx: None,
+            },
+            Shot {
+                bg: "bg-action",
+                cast: &[],
+                talk: &[],
+                sfx: Some(0),
+            },
+            Shot {
+                bg: "bg-night",
+                cast: &[
+                    (4, Pose::Shock, Face::Angry, 0.24, 0.72),
+                    (0, Pose::Hero, Face::Smug, 0.78, 0.72),
+                ],
+                talk: &[(Oval, "This is not over yet!", Some(0))],
+                sfx: None,
+            },
         ],
         words: &[],
     },
@@ -294,11 +419,36 @@ pub static STARTERS: &[Starter] = &[
         about: "B5, read from the right, screentones",
         page: manga,
         shots: &[
-            Shot { bg: "tone", cast: &[(6, Pose::Stand, Face::Surprised, 0.4, 0.78)], talk: &[(Oval, "Who’s there?", Some(0))], sfx: None },
-            Shot { bg: "", cast: &[(11, Pose::Shrug, Face::Smug, 0.42, 0.78)], talk: &[(Oval, "Only me.", Some(0))], sfx: None },
-            Shot { bg: "focus", cast: &[(6, Pose::Shock, Face::Love, 0.5, 0.92)], talk: &[(BubbleShape::Flash, "You’re back!", None)], sfx: None },
-            Shot { bg: "", cast: &[(11, Pose::Think, Face::Calm, 0.6, 0.78)], talk: &[(Cloud, "She remembers me…", Some(0))], sfx: None },
-            Shot { bg: "tone", cast: &[(6, Pose::Wave, Face::Happy, 0.6, 0.78)], talk: &[(Oval, "Come in!", Some(0))], sfx: None },
+            Shot {
+                bg: "tone",
+                cast: &[(6, Pose::Stand, Face::Surprised, 0.4, 0.78)],
+                talk: &[(Oval, "Who’s there?", Some(0))],
+                sfx: None,
+            },
+            Shot {
+                bg: "",
+                cast: &[(11, Pose::Shrug, Face::Smug, 0.42, 0.78)],
+                talk: &[(Oval, "Only me.", Some(0))],
+                sfx: None,
+            },
+            Shot {
+                bg: "focus",
+                cast: &[(6, Pose::Shock, Face::Love, 0.5, 0.92)],
+                talk: &[(BubbleShape::Flash, "You’re back!", None)],
+                sfx: None,
+            },
+            Shot {
+                bg: "",
+                cast: &[(11, Pose::Think, Face::Calm, 0.6, 0.78)],
+                talk: &[(Cloud, "She remembers me…", Some(0))],
+                sfx: None,
+            },
+            Shot {
+                bg: "tone",
+                cast: &[(6, Pose::Wave, Face::Happy, 0.6, 0.78)],
+                talk: &[(Oval, "Come in!", Some(0))],
+                sfx: None,
+            },
         ],
         words: &[],
     },
@@ -306,7 +456,12 @@ pub static STARTERS: &[Starter] = &[
         name: "Cover",
         about: "A title and a hero on a full page",
         page: cover,
-        shots: &[Shot { bg: "bg-sunset", cast: &[(0, Pose::Hero, Face::Smug, 0.5, 0.66)], talk: &[], sfx: None }],
+        shots: &[Shot {
+            bg: "bg-sunset",
+            cast: &[(0, Pose::Hero, Face::Smug, 0.5, 0.66)],
+            talk: &[],
+            sfx: None,
+        }],
         words: &[],
     },
     Starter {
@@ -314,10 +469,30 @@ pub static STARTERS: &[Starter] = &[
         about: "A vertical strip for the phone",
         page: webtoon,
         shots: &[
-            Shot { bg: "bg-mountain", cast: &[], talk: &[(Caption, "The third day of the journey.", None)], sfx: None },
-            Shot { bg: "bg-forest", cast: &[(10, Pose::Stand, Face::Sleepy, 0.66, 0.8)], talk: &[(Cloud, "Where am I?", Some(0))], sfx: None },
-            Shot { bg: "bg-forest", cast: &[(10, Pose::Shock, Face::Scared, 0.66, 0.8)], talk: &[(BubbleShape::Whisper, "Something is moving…", Some(0))], sfx: None },
-            Shot { bg: "bg-castle", cast: &[(7, Pose::Wave, Face::Happy, 0.62, 0.8)], talk: &[(Oval, "Welcome home!", Some(0))], sfx: None },
+            Shot {
+                bg: "bg-mountain",
+                cast: &[],
+                talk: &[(Caption, "The third day of the journey.", None)],
+                sfx: None,
+            },
+            Shot {
+                bg: "bg-forest",
+                cast: &[(10, Pose::Stand, Face::Sleepy, 0.66, 0.8)],
+                talk: &[(Cloud, "Where am I?", Some(0))],
+                sfx: None,
+            },
+            Shot {
+                bg: "bg-forest",
+                cast: &[(10, Pose::Shock, Face::Scared, 0.66, 0.8)],
+                talk: &[(BubbleShape::Whisper, "Something is moving…", Some(0))],
+                sfx: None,
+            },
+            Shot {
+                bg: "bg-castle",
+                cast: &[(7, Pose::Wave, Face::Happy, 0.62, 0.8)],
+                talk: &[(Oval, "Welcome home!", Some(0))],
+                sfx: None,
+            },
         ],
         words: &[],
     },
@@ -326,10 +501,38 @@ pub static STARTERS: &[Starter] = &[
         about: "A process step by step, for school",
         page: lesson,
         shots: &[
-            Shot { bg: "bg-school", cast: &[(3, Pose::Point, Face::Happy, 0.55, 0.72)], talk: &[(Oval, "Where does rain come from?", Some(0))], sfx: None },
-            Shot { bg: "bg-sea", cast: &[], talk: &[(Caption, "1. The sun warms the water and turns it into vapour.", None)], sfx: None },
-            Shot { bg: "bg-mountain", cast: &[], talk: &[(Caption, "2. High up the vapour cools and forms clouds.", None)], sfx: None },
-            Shot { bg: "bg-rain", cast: &[(1, Pose::Open, Face::Laugh, 0.62, 0.66)], talk: &[(Caption, "3. Drops fall to the ground.", None)], sfx: None },
+            Shot {
+                bg: "bg-school",
+                cast: &[(3, Pose::Point, Face::Happy, 0.55, 0.72)],
+                talk: &[(Oval, "Where does rain come from?", Some(0))],
+                sfx: None,
+            },
+            Shot {
+                bg: "bg-sea",
+                cast: &[],
+                talk: &[(
+                    Caption,
+                    "1. The sun warms the water and turns it into vapour.",
+                    None,
+                )],
+                sfx: None,
+            },
+            Shot {
+                bg: "bg-mountain",
+                cast: &[],
+                talk: &[(
+                    Caption,
+                    "2. High up the vapour cools and forms clouds.",
+                    None,
+                )],
+                sfx: None,
+            },
+            Shot {
+                bg: "bg-rain",
+                cast: &[(1, Pose::Open, Face::Laugh, 0.62, 0.66)],
+                talk: &[(Caption, "3. Drops fall to the ground.", None)],
+                sfx: None,
+            },
         ],
         words: &[],
     },
@@ -337,7 +540,12 @@ pub static STARTERS: &[Starter] = &[
         name: "Post for the web",
         about: "One upright 4:5 panel",
         page: post,
-        shots: &[Shot { bg: "bg-day", cast: &[(12, Pose::Jump, Face::Laugh, 0.56, 0.66)], talk: &[(Shout, "It’s *Friday* at last!", Some(0))], sfx: None }],
+        shots: &[Shot {
+            bg: "bg-day",
+            cast: &[(12, Pose::Jump, Face::Laugh, 0.56, 0.66)],
+            talk: &[(Shout, "It’s *Friday* at last!", Some(0))],
+            sfx: None,
+        }],
         words: &[],
     },
     Starter {
@@ -345,10 +553,36 @@ pub static STARTERS: &[Starter] = &[
         about: "One row, as in a newspaper",
         page: four,
         shots: &[
-            Shot { bg: "bg-room", cast: &[(1, Pose::Point, Face::Happy, 0.28, 0.66), (PET + 2, Pose::Stand, Face::Calm, 0.76, 0.42)], talk: &[(Oval, "Sit!", Some(0))], sfx: None },
-            Shot { bg: "focus", cast: &[(1, Pose::Point, Face::Angry, 0.42, 0.66)], talk: &[(Shout, "I said sit!", Some(0))], sfx: None },
-            Shot { bg: "", cast: &[(PET + 2, Pose::Stand, Face::Blank, 0.5, 0.8)], talk: &[], sfx: None },
-            Shot { bg: "bg-room", cast: &[(1, Pose::Shrug, Face::Pain, 0.28, 0.66), (PET + 2, Pose::Stand, Face::Smug, 0.76, 0.42)], talk: &[(Oval, "In writing?!", Some(0))], sfx: None },
+            Shot {
+                bg: "bg-room",
+                cast: &[
+                    (1, Pose::Point, Face::Happy, 0.28, 0.66),
+                    (PET + 2, Pose::Stand, Face::Calm, 0.76, 0.42),
+                ],
+                talk: &[(Oval, "Sit!", Some(0))],
+                sfx: None,
+            },
+            Shot {
+                bg: "focus",
+                cast: &[(1, Pose::Point, Face::Angry, 0.42, 0.66)],
+                talk: &[(Shout, "I said sit!", Some(0))],
+                sfx: None,
+            },
+            Shot {
+                bg: "",
+                cast: &[(PET + 2, Pose::Stand, Face::Blank, 0.5, 0.8)],
+                talk: &[],
+                sfx: None,
+            },
+            Shot {
+                bg: "bg-room",
+                cast: &[
+                    (1, Pose::Shrug, Face::Pain, 0.28, 0.66),
+                    (PET + 2, Pose::Stand, Face::Smug, 0.76, 0.42),
+                ],
+                talk: &[(Oval, "In writing?!", Some(0))],
+                sfx: None,
+            },
         ],
         words: &[],
     },
@@ -356,44 +590,130 @@ pub static STARTERS: &[Starter] = &[
         name: "Meme: a picture with captions",
         about: "Paste your own picture with Ctrl+V",
         page: square,
-        shots: &[Shot { bg: "bg-room", cast: &[(9, Pose::Shock, Face::Scared, 0.5, 1.35)], talk: &[], sfx: None }],
-        words: &[(0, Top, "When you save the file"), (0, Bottom, "and it is not the right one")],
+        shots: &[Shot {
+            bg: "bg-room",
+            cast: &[(9, Pose::Shock, Face::Scared, 0.5, 1.35)],
+            talk: &[],
+            sfx: None,
+        }],
+        words: &[
+            (0, Top, "When you save the file"),
+            (0, Bottom, "and it is not the right one"),
+        ],
     },
     Starter {
         name: "Meme: no and yes",
         about: "One thing rejected, the other approved",
         page: no_yes,
         shots: &[
-            Shot { bg: "#f6b8ae", cast: &[(10, Pose::Stop, Face::Disgust, 0.42, 1.6)], talk: &[], sfx: None },
-            Shot { bg: "", cast: &[], talk: &[], sfx: None },
-            Shot { bg: "#bfe3b4", cast: &[(10, Pose::Good, Face::Happy, 0.42, 1.6)], talk: &[], sfx: None },
-            Shot { bg: "", cast: &[], talk: &[], sfx: None },
+            Shot {
+                bg: "#f6b8ae",
+                cast: &[(10, Pose::Stop, Face::Disgust, 0.42, 1.6)],
+                talk: &[],
+                sfx: None,
+            },
+            Shot {
+                bg: "",
+                cast: &[],
+                talk: &[],
+                sfx: None,
+            },
+            Shot {
+                bg: "#bfe3b4",
+                cast: &[(10, Pose::Good, Face::Happy, 0.42, 1.6)],
+                talk: &[],
+                sfx: None,
+            },
+            Shot {
+                bg: "",
+                cast: &[],
+                talk: &[],
+                sfx: None,
+            },
         ],
-        words: &[(1, Middle, "Homework on Friday"), (3, Middle, "Homework on Sunday at ten in the evening")],
+        words: &[
+            (1, Middle, "Homework on Friday"),
+            (3, Middle, "Homework on Sunday at ten in the evening"),
+        ],
     },
     Starter {
         name: "Meme: more and more",
         about: "Four steps, each one sillier",
         page: steps,
         shots: &[
-            Shot { bg: "", cast: &[], talk: &[], sfx: None },
-            Shot { bg: "bg-room", cast: &[(2, Pose::Stand, Face::Calm, 0.5, 1.5)], talk: &[], sfx: None },
-            Shot { bg: "", cast: &[], talk: &[], sfx: None },
-            Shot { bg: "bg-sunset", cast: &[(2, Pose::Think, Face::Smug, 0.5, 1.5)], talk: &[], sfx: None },
-            Shot { bg: "", cast: &[], talk: &[], sfx: None },
-            Shot { bg: "bg-action", cast: &[(2, Pose::Hero, Face::Laugh, 0.5, 1.5)], talk: &[], sfx: None },
-            Shot { bg: "", cast: &[], talk: &[], sfx: None },
-            Shot { bg: "bg-space", cast: &[(2, Pose::Fly, Face::Love, 0.5, 1.5)], talk: &[], sfx: None },
+            Shot {
+                bg: "",
+                cast: &[],
+                talk: &[],
+                sfx: None,
+            },
+            Shot {
+                bg: "bg-room",
+                cast: &[(2, Pose::Stand, Face::Calm, 0.5, 1.5)],
+                talk: &[],
+                sfx: None,
+            },
+            Shot {
+                bg: "",
+                cast: &[],
+                talk: &[],
+                sfx: None,
+            },
+            Shot {
+                bg: "bg-sunset",
+                cast: &[(2, Pose::Think, Face::Smug, 0.5, 1.5)],
+                talk: &[],
+                sfx: None,
+            },
+            Shot {
+                bg: "",
+                cast: &[],
+                talk: &[],
+                sfx: None,
+            },
+            Shot {
+                bg: "bg-action",
+                cast: &[(2, Pose::Hero, Face::Laugh, 0.5, 1.5)],
+                talk: &[],
+                sfx: None,
+            },
+            Shot {
+                bg: "",
+                cast: &[],
+                talk: &[],
+                sfx: None,
+            },
+            Shot {
+                bg: "bg-space",
+                cast: &[(2, Pose::Fly, Face::Love, 0.5, 1.5)],
+                talk: &[],
+                sfx: None,
+            },
         ],
-        words: &[(0, Middle, "I read the manual"), (2, Middle, "I ask a friend"), (4, Middle, "I click everything"), (6, Middle, "I become the manual")],
+        words: &[
+            (0, Middle, "I read the manual"),
+            (2, Middle, "I ask a friend"),
+            (4, Middle, "I click everything"),
+            (6, Middle, "I become the manual"),
+        ],
     },
     Starter {
         name: "Meme: words on a white bar",
         about: "A comment above a picture. Paste your own with Ctrl+V",
         page: bar,
         shots: &[
-            Shot { bg: "", cast: &[], talk: &[], sfx: None },
-            Shot { bg: "bg-office", cast: &[(9, Pose::Crossed, Face::Aside, 0.5, 1.4)], talk: &[], sfx: None },
+            Shot {
+                bg: "",
+                cast: &[],
+                talk: &[],
+                sfx: None,
+            },
+            Shot {
+                bg: "bg-office",
+                cast: &[(9, Pose::Crossed, Face::Aside, 0.5, 1.4)],
+                talk: &[],
+                sfx: None,
+            },
         ],
         words: &[(0, Middle, "“It will only take five minutes”")],
     },
@@ -401,14 +721,32 @@ pub static STARTERS: &[Starter] = &[
         name: "Meme: who is who",
         about: "Three figures with labels",
         page: square,
-        shots: &[Shot { bg: "bg-day", cast: &[(8, Pose::Hit, Face::Disgust, 0.18, 0.58), (1, Pose::Open, Face::Love, 0.5, 0.58), (0, Pose::Wave, Face::Smug, 0.81, 0.58)], talk: &[], sfx: None }],
-        words: &[(0, Over(0), "The plan for today"), (0, Over(1), "Me"), (0, Over(2), "A new idea")],
+        shots: &[Shot {
+            bg: "bg-day",
+            cast: &[
+                (8, Pose::Hit, Face::Disgust, 0.18, 0.58),
+                (1, Pose::Open, Face::Love, 0.5, 0.58),
+                (0, Pose::Wave, Face::Smug, 0.81, 0.58),
+            ],
+            talk: &[],
+            sfx: None,
+        }],
+        words: &[
+            (0, Over(0), "The plan for today"),
+            (0, Over(1), "Me"),
+            (0, Over(2), "A new idea"),
+        ],
     },
     Starter {
         name: "Meme: a truth on the board",
         about: "Somebody says it as it is",
         page: square,
-        shots: &[Shot { bg: "bg-board", cast: &[(3, Pose::Point, Face::Smug, 0.22, 0.6)], talk: &[], sfx: None }],
+        shots: &[Shot {
+            bg: "bg-board",
+            cast: &[(3, Pose::Point, Face::Smug, 0.22, 0.6)],
+            talk: &[],
+            sfx: None,
+        }],
         words: &[(0, Board, "Saving the file is also work")],
     },
     Starter {
@@ -416,20 +754,55 @@ pub static STARTERS: &[Starter] = &[
         about: "The same person, worse and worse",
         page: faces,
         shots: &[
-            Shot { bg: "#ffe08a", cast: &[(12, Pose::Wave, Face::Happy, 0.5, 1.6)], talk: &[], sfx: None },
-            Shot { bg: "#bfe3f5", cast: &[(12, Pose::Phone, Face::Aside, 0.5, 1.6)], talk: &[], sfx: None },
-            Shot { bg: "#d9c8f0", cast: &[(12, Pose::Hold, Face::Blank, 0.5, 1.6)], talk: &[], sfx: None },
-            Shot { bg: "#f6b8ae", cast: &[(12, Pose::Shrug, Face::Pain, 0.5, 1.6)], talk: &[], sfx: None },
+            Shot {
+                bg: "#ffe08a",
+                cast: &[(12, Pose::Wave, Face::Happy, 0.5, 1.6)],
+                talk: &[],
+                sfx: None,
+            },
+            Shot {
+                bg: "#bfe3f5",
+                cast: &[(12, Pose::Phone, Face::Aside, 0.5, 1.6)],
+                talk: &[],
+                sfx: None,
+            },
+            Shot {
+                bg: "#d9c8f0",
+                cast: &[(12, Pose::Hold, Face::Blank, 0.5, 1.6)],
+                talk: &[],
+                sfx: None,
+            },
+            Shot {
+                bg: "#f6b8ae",
+                cast: &[(12, Pose::Shrug, Face::Pain, 0.5, 1.6)],
+                talk: &[],
+                sfx: None,
+            },
         ],
-        words: &[(0, Bottom, "8:00"), (1, Bottom, "10:00"), (2, Bottom, "14:00"), (3, Bottom, "Monday")],
+        words: &[
+            (0, Bottom, "8:00"),
+            (1, Bottom, "10:00"),
+            (2, Bottom, "14:00"),
+            (3, Bottom, "Monday"),
+        ],
     },
     Starter {
         name: "Meme: expectations and reality",
         about: "Two pictures that do not agree",
         page: two,
         shots: &[
-            Shot { bg: "bg-mountain", cast: &[(0, Pose::Hero, Face::Smug, 0.5, 0.7)], talk: &[], sfx: None },
-            Shot { bg: "bg-room", cast: &[(0, Pose::Sit, Face::Sleepy, 0.5, 0.7)], talk: &[], sfx: None },
+            Shot {
+                bg: "bg-mountain",
+                cast: &[(0, Pose::Hero, Face::Smug, 0.5, 0.7)],
+                talk: &[],
+                sfx: None,
+            },
+            Shot {
+                bg: "bg-room",
+                cast: &[(0, Pose::Sit, Face::Sleepy, 0.5, 0.7)],
+                talk: &[],
+                sfx: None,
+            },
         ],
         words: &[(0, Top, "Expectations"), (1, Top, "Reality")],
     },
@@ -437,18 +810,29 @@ pub static STARTERS: &[Starter] = &[
 
 impl Starter {
     pub fn sort(&self) -> Sort {
-        if self.name.starts_with("Meme") || self.name.starts_with("Post") { Sort::Meme } else { Sort::Comic }
+        if self.name.starts_with("Meme") || self.name.starts_with("Post") {
+            Sort::Meme
+        } else {
+            Sort::Comic
+        }
     }
 
     pub fn project(&self, store: &Store) -> Project {
         let mut pr = Project::new(tr(self.name));
         let (mut p, rtl) = (self.page)();
         pr.rtl = rtl;
-        let ids: Vec<u64> = crate::convert::reading_order(&p.panels, rtl).iter().map(|&i| p.panels[i].id).collect();
+        let ids: Vec<u64> = crate::convert::reading_order(&p.panels, rtl)
+            .iter()
+            .map(|&i| p.panels[i].id)
+            .collect();
         for (id, s) in ids.iter().zip(self.shots) {
             fill(&mut p, *id, s, store);
-            if self.name.starts_with("Meme") && let Some(k) = p.panel_mut(*id) {
-                k.objects_mut().filter(|o| matches!(o.kind, Kind::Character(_))).for_each(|o| o.name = SAMPLE.into());
+            if self.name.starts_with("Meme")
+                && let Some(k) = p.panel_mut(*id)
+            {
+                k.objects_mut()
+                    .filter(|o| matches!(o.kind, Kind::Character(_)))
+                    .for_each(|o| o.name = SAMPLE.into());
             }
             if rtl && let Some(k) = p.panel_mut(*id) {
                 // Manga is black and white.
@@ -472,14 +856,41 @@ impl Starter {
             let r = k.bbox();
             let o = match place {
                 Top | Bottom => meme_text(tr(text), p.open_part(r), *place == Top),
-                Over(n) => label(tr(text), r, k.objects().filter(|o| crate::aim::speaks(o)).nth(*n).map(crate::aim::mouth)),
+                Over(n) => label(
+                    tr(text),
+                    r,
+                    k.objects()
+                        .filter(|o| crate::aim::speaks(o))
+                        .nth(*n)
+                        .map(crate::aim::mouth),
+                ),
                 Middle | Board => {
-                    let at = if *place == Board { [r.x0 + r.w() * 0.62, r.y0 + r.h() * 0.31] } else { r.center() };
-                    let (w, h) = if *place == Board { (r.w() * 0.62, r.h() * 0.32) } else { (r.w() * 0.88, r.h() * 0.72) };
-                    let mut o = caption(tr(text), at, w, h, (r.w() * 0.15).min(h * 0.55), Hold::Middle);
+                    let at = if *place == Board {
+                        [r.x0 + r.w() * 0.62, r.y0 + r.h() * 0.31]
+                    } else {
+                        r.center()
+                    };
+                    let (w, h) = if *place == Board {
+                        (r.w() * 0.62, r.h() * 0.32)
+                    } else {
+                        (r.w() * 0.88, r.h() * 0.72)
+                    };
+                    let mut o = caption(
+                        tr(text),
+                        at,
+                        w,
+                        h,
+                        (r.w() * 0.15).min(h * 0.55),
+                        Hold::Middle,
+                    );
                     if let Kind::Text(t) = &mut o.kind {
-                        (t.text.caps, t.text.font, t.outline_w) = (false, "Comic Neue Bold".into(), 0.0);
-                        t.text.color = if *place == Board { [244, 247, 238] } else { [17; 3] };
+                        (t.text.caps, t.text.font, t.outline_w) =
+                            (false, "Comic Neue Bold".into(), 0.0);
+                        t.text.color = if *place == Board {
+                            [244, 247, 238]
+                        } else {
+                            [17; 3]
+                        };
                         t.text.size_pt = t.fit.map_or(t.text.size_pt, |f| f.most_pt);
                     }
                     crate::app::refit(&mut o);
@@ -505,19 +916,69 @@ fn fill(p: &mut Page, id: u64, s: &Shot, store: &Store) {
             let v = u32::from_str_radix(&c[1..], 16).expect("colour");
             p.panel_mut(id).expect("panel").fill = Some([(v >> 16) as u8, (v >> 8) as u8, v as u8]);
         }
-        "tone" => p.insert(Some(id), L_BG, tone(ToneObj { from: 0.05, to: 0.45, ..ToneObj::new(ToneKind::Dots) })),
-        "focus" => p.insert(Some(id), L_BG, tone(ToneObj { from: 0.35, to: 0.5, ..ToneObj::new(ToneKind::Focus) })),
+        "tone" => p.insert(
+            Some(id),
+            L_BG,
+            tone(ToneObj {
+                from: 0.05,
+                to: 0.45,
+                ..ToneObj::new(ToneKind::Dots)
+            }),
+        ),
+        "focus" => p.insert(
+            Some(id),
+            L_BG,
+            tone(ToneObj {
+                from: 0.35,
+                to: 0.5,
+                ..ToneObj::new(ToneKind::Focus)
+            }),
+        ),
         bg => {
-            let e = assets::upright(assets::catalogue().iter().find(|e| e.id == bg).expect("background"), [b.w(), b.h()]);
-            if let Ok(a) = store.import(e.name, e.svg.clone().into_bytes(), crate::i18n::tr("Artwork built into Kadrino"), "Kadrino", "") {
-                let i = ImageObj { asset: a.id, fill: true, focus: a.focus, zoom: 1.0, tile: None, recolor: Default::default(), photo: Default::default(), origin: None, turn: 0.0, shift: [0.0; 2] };
-                p.insert(Some(id), L_BG, Object::new(e.name, b.center(), [b.w(), b.h()], Kind::Image(i)));
+            let e = assets::upright(
+                assets::catalogue()
+                    .iter()
+                    .find(|e| e.id == bg)
+                    .expect("background"),
+                [b.w(), b.h()],
+            );
+            if let Ok(a) = store.import(
+                e.name,
+                e.svg.clone().into_bytes(),
+                crate::i18n::tr("Artwork built into Kadrino"),
+                "Kadrino",
+                "",
+            ) {
+                let i = ImageObj {
+                    asset: a.id,
+                    fill: true,
+                    focus: a.focus,
+                    zoom: 1.0,
+                    tile: None,
+                    recolor: Default::default(),
+                    photo: Default::default(),
+                    origin: None,
+                    turn: 0.0,
+                    shift: [0.0; 2],
+                };
+                p.insert(
+                    Some(id),
+                    L_BG,
+                    Object::new(e.name, b.center(), [b.w(), b.h()], Kind::Image(i)),
+                );
             }
         }
     }
     let mut who = vec![];
     for (n, pose, face, x, h) in s.cast {
-        let mut c = if *n >= PET { assets::CharSpec { pet: Some(crate::pets::cast()[*n - PET].1.clone()), ..Default::default() } } else { assets::cast()[*n].1.clone() };
+        let mut c = if *n >= PET {
+            assets::CharSpec {
+                pet: Some(crate::pets::cast()[*n - PET].1.clone()),
+                ..Default::default()
+            }
+        } else {
+            assets::cast()[*n].1.clone()
+        };
         (c.pose, c.face) = (*pose, *face);
         // Dark clothes would sink into a dark sky.
         c.rim = matches!(s.bg, "bg-night" | "bg-space");
@@ -525,7 +986,12 @@ fn fill(p: &mut Page, id: u64, s: &Shot, store: &Store) {
         let h = b.h() * h * 1.12;
         // The feet go below the lower edge, so the character does not hang in the air.
         let drop = if *n >= PET { 0.0 } else { h * 0.12 };
-        let mut o = Object::new("Character", [b.x0 + b.w() * x, b.y1 + drop - h / 2.0], [h * fw / fh, h], Kind::Character(c));
+        let mut o = Object::new(
+            "Character",
+            [b.x0 + b.w() * x, b.y1 + drop - h / 2.0],
+            [h * fw / fh, h],
+            Kind::Character(c),
+        );
         // Taller than the panel means from the waist up.
         if h > b.h() * 1.2 && *n < PET {
             crate::aim::frame(&mut o, crate::aim::Shot::Bust, b);
@@ -539,11 +1005,22 @@ fn fill(p: &mut Page, id: u64, s: &Shot, store: &Store) {
         // The type grows with the panel, so that it does not get lost in a big one.
         // A post for the web is read on a phone, so its letters are big.
         let post = (p.w - crate::export::WEB_W).abs() < 0.01;
-        t.text.size_pt *= if web { 1.35 } else if post { 1.7 } else { (p.w / 172.0).clamp(1.0, 1.25) };
+        t.text.size_pt *= if web {
+            1.35
+        } else if post {
+            1.7
+        } else {
+            (p.w / 172.0).clamp(1.0, 1.25)
+        };
         let mut size = crate::bubble::auto_size(&t);
         size[0] = size[0].min(b.w() * 0.9);
         if let Some(k) = by.filter(|_| shape.has_tail()) {
-            t.tails.push(Tail { width: (size[0] * 0.14).clamp(2.5, 6.0), bend: 0.15, to: who[k], ..Tail::default() });
+            t.tails.push(Tail {
+                width: (size[0] * 0.14).clamp(2.5, 6.0),
+                bend: 0.15,
+                to: who[k],
+                ..Tail::default()
+            });
         }
         // The balloon stands on the side opposite to the speaker.
         // With two people the balloon hangs over the one who speaks.
@@ -552,10 +1029,20 @@ fn fill(p: &mut Page, id: u64, s: &Shot, store: &Store) {
             Some(k) if s.cast.len() > 1 => (b.x0 + b.w() * s.cast[*k].3).clamp(lo, hi.max(lo)),
             Some(k) if s.cast[*k].3 < 0.5 => hi,
             Some(_) => lo,
-            None => if i % 2 == 1 { hi } else { lo },
+            None => {
+                if i % 2 == 1 {
+                    hi
+                } else {
+                    lo
+                }
+            }
         };
         // Words of a character look for a place away from the faces.
-        let at = if by.is_some() { crate::aim::free_spot(p.panel(id).expect("panel"), size, by.map(|k| who[k])) } else { [x, y + size[1] / 2.0] };
+        let at = if by.is_some() {
+            crate::aim::free_spot(p.panel(id).expect("panel"), size, by.map(|k| who[k]))
+        } else {
+            [x, y + size[1] / 2.0]
+        };
         let mut o = Object::new("Balloon", at, size, Kind::Bubble(t));
         o.pop = Pop::Full;
         y += size[1] + 3.0;
@@ -564,7 +1051,12 @@ fn fill(p: &mut Page, id: u64, s: &Shot, store: &Store) {
     if let Some(n) = s.sfx {
         let f = &assets::sfx()[n];
         let k = (b.w() * 0.68 / f.size[0]).min(b.h() * 0.6 / f.size[1]);
-        let mut o = Object::new("Sound effect", b.center(), f.size, Kind::Text(f.obj.clone()));
+        let mut o = Object::new(
+            "Sound effect",
+            b.center(),
+            f.size,
+            Kind::Text(f.obj.clone()),
+        );
         o.scale(k);
         o.rot = f.rot;
         o.pop = Pop::Full;

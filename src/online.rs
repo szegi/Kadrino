@@ -34,25 +34,153 @@ pub struct About {
     pub duty: &'static str,
 }
 
-const fn about(source: Source, key: &'static str, name: &'static str, hint: &'static str, license: &'static str, home: &'static str, duty: &'static str) -> About {
-    About { source, key, name, hint, license, home, duty }
+const fn about(
+    source: Source,
+    key: &'static str,
+    name: &'static str,
+    hint: &'static str,
+    license: &'static str,
+    home: &'static str,
+    duty: &'static str,
+) -> About {
+    About {
+        source,
+        key,
+        name,
+        hint,
+        license,
+        home,
+        duty,
+    }
 }
 
 pub const SOURCES: [About; 14] = [
-    about(Source::Commons, "commons", "Wikimedia Commons", "Drawings, vectors and photos", "CC0", "https://commons.wikimedia.org/", ""),
-    about(Source::Cleveland, "cleveland", "Cleveland Museum of Art", "Paintings, engravings and prints, all CC0", "CC0", "https://www.clevelandart.org/open-access", ""),
-    about(Source::Openclipart, "openclipart", "Openclipart", "Drawings by volunteers", "CC0", "https://openclipart.org/", ""),
-    about(Source::PublicDomainVectors, "publicdomainvectors", "PublicDomainVectors", "Drawings and silhouettes as SVG", "CC0", "https://publicdomainvectors.org/", ""),
-    about(Source::SvgRepo, "svgrepo", "SVG Repo", "Icons and simple drawings", "CC0, MIT", "https://www.svgrepo.com/", "MIT asks for a note with the author’s name. The licence list saves it for you."),
-    about(Source::Doodles, "open-doodles", "Open Doodles", "People drawn by hand with a brush, 29 scenes", "CC0", "https://www.opendoodles.com/about", ""),
-    about(Source::Humaaans, "humaaans", "Humaaans", "Flat people, 5 ready scenes", "CC0", "https://www.humaaans.com/", ""),
-    about(Source::Tabler, "tabler", "Tabler Icons", "Simple things in one line: houses, clouds, trees", "MIT", "https://tabler.io/icons", "MIT asks for a note with the author’s name. The licence list saves it for you."),
-    about(Source::Lucide, "lucide", "Lucide", "Simple things with a round outline", "ISC", "https://lucide.dev/", "ISC asks for a note about the licence. The licence list saves it for you."),
-    about(Source::Phosphor, "phosphor", "Phosphor", "Simple things: outline, filled or in two tones", "MIT", "https://phosphoricons.com/", "MIT asks for a note with the author’s name. The licence list saves it for you."),
-    about(Source::Noto, "noto-emoji", "Noto Emoji (Google)", "Colour emoji", "Apache 2.0", "https://github.com/googlefonts/noto-emoji", "Apache 2.0 asks for a note about the licence. The licence list saves it for you."),
-    about(Source::OpenMoji, "openmoji", "OpenMoji", "Emoji in colour or as a black outline", "CC BY-SA 4.0", "https://openmoji.org/", "Credit OpenMoji in the comic. A changed picture has to be shared under the same licence, and that can also cover a comic built around it."),
-    about(Source::Mulberry, "mulberry", "Mulberry Symbols", "Clear pictures for children: animals, food, school, actions", "CC BY-SA 4.0", "https://mulberrysymbols.org/", "Credit Mulberry Symbols in the comic. A changed picture has to be shared under the same licence, and that can also cover a comic built around it."),
-    about(Source::Fonts, "fontsource", "OFL fonts (Fontsource)", "Typefaces with Polish characters", "OFL 1.1", "https://fontsource.org/", ""),
+    about(
+        Source::Commons,
+        "commons",
+        "Wikimedia Commons",
+        "Drawings, vectors and photos",
+        "CC0",
+        "https://commons.wikimedia.org/",
+        "",
+    ),
+    about(
+        Source::Cleveland,
+        "cleveland",
+        "Cleveland Museum of Art",
+        "Paintings, engravings and prints, all CC0",
+        "CC0",
+        "https://www.clevelandart.org/open-access",
+        "",
+    ),
+    about(
+        Source::Openclipart,
+        "openclipart",
+        "Openclipart",
+        "Drawings by volunteers",
+        "CC0",
+        "https://openclipart.org/",
+        "",
+    ),
+    about(
+        Source::PublicDomainVectors,
+        "publicdomainvectors",
+        "PublicDomainVectors",
+        "Drawings and silhouettes as SVG",
+        "CC0",
+        "https://publicdomainvectors.org/",
+        "",
+    ),
+    about(
+        Source::SvgRepo,
+        "svgrepo",
+        "SVG Repo",
+        "Icons and simple drawings",
+        "CC0, MIT",
+        "https://www.svgrepo.com/",
+        "MIT asks for a note with the author’s name. The licence list saves it for you.",
+    ),
+    about(
+        Source::Doodles,
+        "open-doodles",
+        "Open Doodles",
+        "People drawn by hand with a brush, 29 scenes",
+        "CC0",
+        "https://www.opendoodles.com/about",
+        "",
+    ),
+    about(
+        Source::Humaaans,
+        "humaaans",
+        "Humaaans",
+        "Flat people, 5 ready scenes",
+        "CC0",
+        "https://www.humaaans.com/",
+        "",
+    ),
+    about(
+        Source::Tabler,
+        "tabler",
+        "Tabler Icons",
+        "Simple things in one line: houses, clouds, trees",
+        "MIT",
+        "https://tabler.io/icons",
+        "MIT asks for a note with the author’s name. The licence list saves it for you.",
+    ),
+    about(
+        Source::Lucide,
+        "lucide",
+        "Lucide",
+        "Simple things with a round outline",
+        "ISC",
+        "https://lucide.dev/",
+        "ISC asks for a note about the licence. The licence list saves it for you.",
+    ),
+    about(
+        Source::Phosphor,
+        "phosphor",
+        "Phosphor",
+        "Simple things: outline, filled or in two tones",
+        "MIT",
+        "https://phosphoricons.com/",
+        "MIT asks for a note with the author’s name. The licence list saves it for you.",
+    ),
+    about(
+        Source::Noto,
+        "noto-emoji",
+        "Noto Emoji (Google)",
+        "Colour emoji",
+        "Apache 2.0",
+        "https://github.com/googlefonts/noto-emoji",
+        "Apache 2.0 asks for a note about the licence. The licence list saves it for you.",
+    ),
+    about(
+        Source::OpenMoji,
+        "openmoji",
+        "OpenMoji",
+        "Emoji in colour or as a black outline",
+        "CC BY-SA 4.0",
+        "https://openmoji.org/",
+        "Credit OpenMoji in the comic. A changed picture has to be shared under the same licence, and that can also cover a comic built around it.",
+    ),
+    about(
+        Source::Mulberry,
+        "mulberry",
+        "Mulberry Symbols",
+        "Clear pictures for children: animals, food, school, actions",
+        "CC BY-SA 4.0",
+        "https://mulberrysymbols.org/",
+        "Credit Mulberry Symbols in the comic. A changed picture has to be shared under the same licence, and that can also cover a comic built around it.",
+    ),
+    about(
+        Source::Fonts,
+        "fontsource",
+        "OFL fonts (Fontsource)",
+        "Typefaces with Polish characters",
+        "OFL 1.1",
+        "https://fontsource.org/",
+        "",
+    ),
 ];
 
 impl About {
@@ -68,15 +196,30 @@ impl Source {
         matches!(self, Source::Fonts | Source::Doodles | Source::Humaaans)
     }
     pub fn about(self) -> &'static About {
-        SOURCES.iter().find(|a| a.source == self).expect("every source is described")
+        SOURCES
+            .iter()
+            .find(|a| a.source == self)
+            .expect("every source is described")
     }
     /// The kinds of drawings to choose from; the first one is the default.
     pub fn looks(self) -> &'static [(Look, &'static str)] {
         match self {
-            Source::SvgRepo => &[(Look::Mono, "One colour"), (Look::Outline, "Outline"), (Look::Colour, "In colour"), (Look::Any, "Everything")],
-            Source::OpenMoji => &[(Look::Colour, "In colour"), (Look::Outline, "Black outline")],
+            Source::SvgRepo => &[
+                (Look::Mono, "One colour"),
+                (Look::Outline, "Outline"),
+                (Look::Colour, "In colour"),
+                (Look::Any, "Everything"),
+            ],
+            Source::OpenMoji => &[
+                (Look::Colour, "In colour"),
+                (Look::Outline, "Black outline"),
+            ],
             Source::Tabler => &[(Look::Outline, "Outline"), (Look::Mono, "Filled")],
-            Source::Phosphor => &[(Look::Outline, "Outline"), (Look::Mono, "Filled"), (Look::Colour, "Two tones")],
+            Source::Phosphor => &[
+                (Look::Outline, "Outline"),
+                (Look::Mono, "Filled"),
+                (Look::Colour, "Two tones"),
+            ],
             _ => &[],
         }
     }
@@ -133,7 +276,10 @@ pub struct Results {
 pub type Job<T> = Receiver<Result<T, String>>;
 
 /// Runs a network task in the background.
-pub fn spawn<T: Send + 'static>(wake: impl Fn() + Send + 'static, f: impl FnOnce() -> anyhow::Result<T> + Send + 'static) -> Job<T> {
+pub fn spawn<T: Send + 'static>(
+    wake: impl Fn() + Send + 'static,
+    f: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+) -> Job<T> {
     let (tx, rx) = channel();
     std::thread::spawn(move || {
         let _ = tx.send(f().map_err(|e| format!("{e:#}")));
@@ -151,21 +297,26 @@ pub fn translate(q: &str) -> String {
 mod net {
     use super::*;
     pub fn search(_: &Query) -> anyhow::Result<Results> {
-        anyhow::bail!(crate::i18n::tr("This version of the program has no internet access"))
+        anyhow::bail!(crate::i18n::tr(
+            "This version of the program has no internet access"
+        ))
     }
     pub fn fetch(_: &str) -> anyhow::Result<Vec<u8>> {
-        anyhow::bail!(crate::i18n::tr("This version of the program has no internet access"))
+        anyhow::bail!(crate::i18n::tr(
+            "This version of the program has no internet access"
+        ))
     }
     pub fn verified(h: &Hit) -> anyhow::Result<Hit> {
         Ok(h.clone())
     }
     pub fn font(_: &str) -> anyhow::Result<Vec<Vec<u8>>> {
-        anyhow::bail!(crate::i18n::tr("This version of the program has no internet access"))
+        anyhow::bail!(crate::i18n::tr(
+            "This version of the program has no internet access"
+        ))
     }
 }
 
 pub use net::{fetch, font, search, verified};
-
 
 #[cfg(feature = "online")]
 mod net {
@@ -183,7 +334,11 @@ mod net {
             ureq::Agent::config_builder()
                 .timeout_global(Some(Duration::from_secs(60)))
                 .timeout_connect(Some(Duration::from_secs(10)))
-                .user_agent(concat!("Kadrino/", env!("CARGO_PKG_VERSION"), " (desktop comic editor)"))
+                .user_agent(concat!(
+                    "Kadrino/",
+                    env!("CARGO_PKG_VERSION"),
+                    " (desktop comic editor)"
+                ))
                 .https_only(true)
                 .http_status_as_error(false)
                 .build()
@@ -193,7 +348,13 @@ mod net {
 
     fn enc(s: &str) -> String {
         s.bytes()
-            .map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+            .map(|b| {
+                if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+                    (b as char).to_string()
+                } else {
+                    format!("%{b:02X}")
+                }
+            })
             .collect()
     }
 
@@ -224,20 +385,39 @@ mod net {
         queue(url);
         let mut left = 2;
         loop {
-            let mut r = agent().get(url).call().map_err(|e| anyhow::anyhow!(crate::i18n::tf("No connection to the service ({e})", &[&e])))?;
+            let mut r = agent().get(url).call().map_err(|e| {
+                anyhow::anyhow!(crate::i18n::tf("No connection to the service ({e})", &[&e]))
+            })?;
             let code = r.status().as_u16();
             match code {
-                200..=299 => return r.body_mut().with_config().limit(MAX_FILE).read_to_vec().context(crate::i18n::tr("Download interrupted")),
+                200..=299 => {
+                    return r
+                        .body_mut()
+                        .with_config()
+                        .limit(MAX_FILE)
+                        .read_to_vec()
+                        .context(crate::i18n::tr("Download interrupted"));
+                }
                 // The service says how long to wait. A longer pause is not forced on the person.
                 429 | 503 => {
-                    let wait = r.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok()).unwrap_or(5u64);
+                    let wait = r
+                        .headers()
+                        .get("retry-after")
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(5u64);
                     if left == 0 || wait > 30 {
-                        bail!(crate::i18n::tr("The service asks for a break: too many requests. Try again in a minute"));
+                        bail!(crate::i18n::tr(
+                            "The service asks for a break: too many requests. Try again in a minute"
+                        ));
                     }
                     left -= 1;
                     std::thread::sleep(Duration::from_secs(wait + 1));
                 }
-                _ => bail!(crate::i18n::tf("The service answered with error {code}", &[&code])),
+                _ => bail!(crate::i18n::tf(
+                    "The service answered with error {code}",
+                    &[&code]
+                )),
             }
         }
     }
@@ -254,7 +434,12 @@ mod net {
             Source::PublicDomainVectors => public_domain_vectors(q),
             Source::SvgRepo => svg_repo(q),
             Source::OpenMoji | Source::Noto => emoji(q),
-            Source::Doodles | Source::Humaaans | Source::Tabler | Source::Lucide | Source::Phosphor | Source::Mulberry => listed(q),
+            Source::Doodles
+            | Source::Humaaans
+            | Source::Tabler
+            | Source::Lucide
+            | Source::Phosphor
+            | Source::Mulberry => listed(q),
             Source::Fonts => fonts(q),
         }
     }
@@ -271,7 +456,14 @@ mod net {
                 _ => {}
             }
         }
-        out.replace("&amp;", "&").replace("&quot;", "\"").replace("&#039;", "'").replace("&#39;", "'").replace("&#x27;", "'").split_whitespace().collect::<Vec<_>>().join(" ")
+        out.replace("&amp;", "&")
+            .replace("&quot;", "\"")
+            .replace("&#039;", "'")
+            .replace("&#39;", "'")
+            .replace("&#x27;", "'")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     /// An address without statistical additions.
@@ -281,7 +473,11 @@ mod net {
 
     fn commons(q: &Query) -> Result<Results> {
         let searched = translate(&q.text);
-        let license = if q.public_domain { "haswbstatement:P275=Q6938433|P6216=Q19652" } else { "haswbstatement:P275=Q6938433" };
+        let license = if q.public_domain {
+            "haswbstatement:P275=Q6938433|P6216=Q19652"
+        } else {
+            "haswbstatement:P275=Q6938433"
+        };
         let media = match q.media {
             Media::Any => "filetype:bitmap|drawing",
             Media::Vector => "filetype:drawing",
@@ -303,47 +499,79 @@ mod net {
         }
         if let Some(e) = v["error"]["code"].as_str() {
             if e == "cirrussearch-too-busy-error" {
-                bail!(crate::i18n::tr("Wikimedia search is overloaded right now. Try again in a moment"));
+                bail!(crate::i18n::tr(
+                    "Wikimedia search is overloaded right now. Try again in a moment"
+                ));
             }
             bail!("Wikimedia: {e}");
         }
-        Ok(Results { hits: parse_commons(&v, q.public_domain), searched, more: v.get("continue").is_some() })
+        Ok(Results {
+            hits: parse_commons(&v, q.public_domain),
+            searched,
+            more: v.get("continue").is_some(),
+        })
     }
 
     pub(super) fn parse_commons(v: &Value, public_domain: bool) -> Vec<Hit> {
-        let mut pages: Vec<&Value> = v["query"]["pages"].as_object().map(|o| o.values().collect()).unwrap_or_default();
+        let mut pages: Vec<&Value> = v["query"]["pages"]
+            .as_object()
+            .map(|o| o.values().collect())
+            .unwrap_or_default();
         pages.sort_by_key(|p| p["index"].as_i64().unwrap_or(0));
         pages
             .into_iter()
             .filter_map(|p| {
                 let i = &p["imageinfo"][0];
-                let m = |k: &str| i["extmetadata"][k]["value"].as_str().unwrap_or("").to_string();
+                let m = |k: &str| {
+                    i["extmetadata"][k]["value"]
+                        .as_str()
+                        .unwrap_or("")
+                        .to_string()
+                };
                 // A search result is not enough: the licence of the file itself is checked.
                 let code = m("License").to_lowercase();
-                let ok = code == "cc0" || code == "cc-zero" || (public_domain && (code == "pd" || code.starts_with("pd-")));
+                let ok = code == "cc0"
+                    || code == "cc-zero"
+                    || (public_domain && (code == "pd" || code.starts_with("pd-")));
                 if !ok || m("AttributionRequired") == "true" {
                     return None;
                 }
                 let mime = i["mime"].as_str()?;
-                if !matches!(mime, "image/svg+xml" | "image/png" | "image/jpeg" | "image/webp" | "image/gif") {
+                if !matches!(
+                    mime,
+                    "image/svg+xml" | "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+                ) {
                     return None;
                 }
                 let r = m("Restrictions");
-                let warning = [("trademark", "trademarked"), ("personality", "shows a person’s likeness"), ("insignia", "protected insignia"), ("currency", "shows money")]
-                    .iter()
-                    .filter(|w| r.contains(w.0))
-                    .map(|w| w.1)
-                    .collect::<Vec<_>>()
-                    .join(", ");
+                let warning = [
+                    ("trademark", "trademarked"),
+                    ("personality", "shows a person’s likeness"),
+                    ("insignia", "protected insignia"),
+                    ("currency", "shows money"),
+                ]
+                .iter()
+                .filter(|w| r.contains(w.0))
+                .map(|w| w.1)
+                .collect::<Vec<_>>()
+                .join(", ");
                 let title = p["title"].as_str()?.trim_start_matches("File:");
                 // Wikimedia asks to fetch standard sizes instead of originals.
                 // Vectors and small images stay original.
                 let width = i["width"].as_u64().unwrap_or(0);
-                let size = STANDARD.iter().copied().filter(|s| mime != "image/svg+xml" && *s < width).max();
+                let size = STANDARD
+                    .iter()
+                    .copied()
+                    .filter(|s| mime != "image/svg+xml" && *s < width)
+                    .max();
                 Some(Hit {
                     title: title.rsplit_once('.').map_or(title, |t| t.0).into(),
                     author: plain(&m("Artist")),
-                    license: if code.starts_with("pd") { "Public domain".into() } else { "CC0 1.0".into() },
+                    license: if code.starts_with("pd") {
+                        "Public domain".into()
+                    } else {
+                        "CC0 1.0".into()
+                    },
                     page_url: i["descriptionurl"].as_str()?.into(),
                     thumb: bare(i["thumburl"].as_str()?),
                     file: match size {
@@ -361,8 +589,16 @@ mod net {
 
     /// Address of the file to download; for photos it asks for a standard size.
     pub(super) fn resolve(file: &str) -> Result<String> {
-        let Some((size, title)) = file.strip_prefix("commons:").and_then(|f| f.split_once(':')) else { return Ok(file.into()) };
-        let v = json(&format!("https://commons.wikimedia.org/w/api.php?action=query&format=json&prop=imageinfo&iiprop=url&iiurlwidth={size}&titles={}", enc(title)))?;
+        let Some((size, title)) = file
+            .strip_prefix("commons:")
+            .and_then(|f| f.split_once(':'))
+        else {
+            return Ok(file.into());
+        };
+        let v = json(&format!(
+            "https://commons.wikimedia.org/w/api.php?action=query&format=json&prop=imageinfo&iiprop=url&iiurlwidth={size}&titles={}",
+            enc(title)
+        ))?;
         v["query"]["pages"]
             .as_object()
             .and_then(|o| o.values().next())
@@ -388,17 +624,27 @@ mod net {
                 let im = &a["images"];
                 Some(Hit {
                     title: a["title"].as_str()?.into(),
-                    author: a["creators"][0]["description"].as_str().unwrap_or("").into(),
+                    author: a["creators"][0]["description"]
+                        .as_str()
+                        .unwrap_or("")
+                        .into(),
                     license: "CC0 1.0".into(),
                     page_url: a["url"].as_str()?.into(),
                     thumb: im["web"]["url"].as_str()?.into(),
-                    file: im["print"]["url"].as_str().or(im["web"]["url"].as_str())?.into(),
+                    file: im["print"]["url"]
+                        .as_str()
+                        .or(im["web"]["url"].as_str())?
+                        .into(),
                     warning: String::new(),
                 })
             })
             .collect();
         let total = v["info"]["total"].as_u64().unwrap_or(0);
-        Ok(Results { hits, searched, more: total > ((q.page + 1) * per) as u64 })
+        Ok(Results {
+            hits,
+            searched,
+            more: total > ((q.page + 1) * per) as u64,
+        })
     }
 
     fn page(url: &str) -> Result<String> {
@@ -413,13 +659,22 @@ mod net {
 
     fn openclipart(q: &Query) -> Result<Results> {
         let searched = translate(&q.text);
-        let get = |n: u32| Ok::<_, anyhow::Error>(parse_openclipart(&page(&format!("https://openclipart.org/search/?query={}&p={n}", enc(&searched)))?));
+        let get = |n: u32| {
+            Ok::<_, anyhow::Error>(parse_openclipart(&page(&format!(
+                "https://openclipart.org/search/?query={}&p={n}",
+                enc(&searched)
+            ))?))
+        };
         let mut hits = get(q.page + 1)?;
         // The first page of answers is sometimes very short.
         if (1..8).contains(&hits.len()) && q.page == 0 {
             hits.extend(get(2)?);
         }
-        Ok(Results { more: !hits.is_empty(), hits, searched })
+        Ok(Results {
+            more: !hits.is_empty(),
+            hits,
+            searched,
+        })
     }
 
     pub(super) fn parse_openclipart(html: &str) -> Vec<Hit> {
@@ -431,7 +686,10 @@ mod net {
                     return None;
                 }
                 // The program is used by children too.
-                if ["nsfw", "nude", "pinup"].iter().any(|t| b.to_lowercase().contains(&format!("query={t}\""))) {
+                if ["nsfw", "nude", "pinup"]
+                    .iter()
+                    .any(|t| b.to_lowercase().contains(&format!("query={t}\"")))
+                {
                     return None;
                 }
                 let name = between(b, "data-ocal-clip-link=\"", "\"").unwrap_or("");
@@ -450,9 +708,17 @@ mod net {
 
     fn public_domain_vectors(q: &Query) -> Result<Results> {
         let searched = translate(&q.text);
-        let html = page(&format!("https://publicdomainvectors.org/search?lang=en&q={}&page={}", enc(&searched), q.page + 1))?;
+        let html = page(&format!(
+            "https://publicdomainvectors.org/search?lang=en&q={}&page={}",
+            enc(&searched),
+            q.page + 1
+        ))?;
         let more = html.contains(&format!("page={}\"", q.page + 2));
-        Ok(Results { hits: parse_pdv(&html), more, searched })
+        Ok(Results {
+            hits: parse_pdv(&html),
+            more,
+            searched,
+        })
     }
 
     /// Only drawings that can be downloaded as SVG.
@@ -464,7 +730,9 @@ mod net {
                 let b = &b[..b.find("</a>")?];
                 let path = &b[..b.find('"')?];
                 let id = path.strip_suffix(".html")?.rsplit('/').next()?;
-                if !id.bytes().all(|c| c.is_ascii_digit()) || !b.rsplit("<p ").next()?.contains("SVG") {
+                if !id.bytes().all(|c| c.is_ascii_digit())
+                    || !b.rsplit("<p ").next()?.contains("SVG")
+                {
                     return None;
                 }
                 Some(Hit {
@@ -472,7 +740,10 @@ mod net {
                     author: String::new(),
                     license: "CC0 1.0".into(),
                     page_url: format!("https://publicdomainvectors.org/en/free-clipart/{path}"),
-                    thumb: between(b, "<img src=\"", "\"").filter(|u| u.starts_with("https://publicdomainvectors.org/")).unwrap_or("").replace(' ', "%20"),
+                    thumb: between(b, "<img src=\"", "\"")
+                        .filter(|u| u.starts_with("https://publicdomainvectors.org/"))
+                        .unwrap_or("")
+                        .replace(' ', "%20"),
                     file: format!("https://publicdomainvectors.org/download/{id}"),
                     warning: String::new(),
                 })
@@ -483,17 +754,33 @@ mod net {
     fn svg_repo(q: &Query) -> Result<Results> {
         let searched = translate(&q.text);
         // Their guide for programs: lower case, hyphens instead of spaces, one path segment.
-        let term = enc(&searched.trim().to_lowercase().split(|c: char| c.is_whitespace() || c == '/').filter(|w| !w.is_empty()).collect::<Vec<_>>().join("-"));
+        let term = enc(&searched
+            .trim()
+            .to_lowercase()
+            .split(|c: char| c.is_whitespace() || c == '/')
+            .filter(|w| !w.is_empty())
+            .collect::<Vec<_>>()
+            .join("-"));
         let look = match q.look {
             Look::Mono => "monocolor/",
             Look::Outline => "outlined/",
             Look::Colour => "multicolor/",
             Look::Any => "",
         };
-        let number = if q.page > 0 { format!("{}/", q.page + 1) } else { String::new() };
-        let html = page(&format!("https://www.svgrepo.com/vectors/{term}/{look}{number}"))?;
+        let number = if q.page > 0 {
+            format!("{}/", q.page + 1)
+        } else {
+            String::new()
+        };
+        let html = page(&format!(
+            "https://www.svgrepo.com/vectors/{term}/{look}{number}"
+        ))?;
         let more = html.contains(&format!("href=\"/vectors/{term}/{look}{}", q.page + 2));
-        Ok(Results { hits: parse_svg_repo(&html), more, searched })
+        Ok(Results {
+            hits: parse_svg_repo(&html),
+            more,
+            searched,
+        })
     }
 
     pub(super) fn parse_svg_repo(html: &str) -> Vec<Hit> {
@@ -520,13 +807,24 @@ mod net {
 
     /// The licence and the author from the file's page. Only CC0 and MIT are let through.
     pub(super) fn license_svg_repo(html: &str) -> Result<(String, String)> {
-        let code = between(html, "rel=\"license\" href=\"https://www.svgrepo.com/page/licensing/#", "\"").unwrap_or("");
-        let author = plain(between(html, "itemProp=\"copyrightNotice\" content=\"", "\"").unwrap_or(""));
+        let code = between(
+            html,
+            "rel=\"license\" href=\"https://www.svgrepo.com/page/licensing/#",
+            "\"",
+        )
+        .unwrap_or("");
+        let author =
+            plain(between(html, "itemProp=\"copyrightNotice\" content=\"", "\"").unwrap_or(""));
         match code {
             "PD" | "CC0" => Ok(("CC0 1.0".into(), author)),
             "MIT" => Ok(("MIT".into(), author)),
-            "" => bail!(crate::i18n::tr("The page of this picture does not give its licence. Choose another one")),
-            c => bail!(crate::i18n::tf("This picture is under the licence “{c}”, and only CC0 and MIT are allowed here. Choose another one", &[&c])),
+            "" => bail!(crate::i18n::tr(
+                "The page of this picture does not give its licence. Choose another one"
+            )),
+            c => bail!(crate::i18n::tf(
+                "This picture is under the licence “{c}”, and only CC0 and MIT are allowed here. Choose another one",
+                &[&c]
+            )),
         }
     }
 
@@ -536,10 +834,15 @@ mod net {
             return Ok(h.clone());
         }
         let (license, author) = license_svg_repo(&page(&h.page_url)?)?;
-        Ok(Hit { license, author, ..h.clone() })
+        Ok(Hit {
+            license,
+            author,
+            ..h.clone()
+        })
     }
 
-    const NOTO: &str = "https://raw.githubusercontent.com/googlefonts/noto-emoji/v2026-09-24-unicode18_0/2D/svg/";
+    const NOTO: &str =
+        "https://raw.githubusercontent.com/googlefonts/noto-emoji/v2026-09-24-unicode18_0/2D/svg/";
     const OPENMOJI: &str = "https://raw.githubusercontent.com/hfg-gmuend/openmoji/17.0.0/";
 
     /// Emoji are searched in a list that is fetched once.
@@ -549,13 +852,25 @@ mod net {
         let mut g = LISTS.lock().unwrap();
         let list = &mut g[open as usize];
         if list.is_none() {
-            *list = Some(json(&if open { format!("{OPENMOJI}data/openmoji.json") } else { "https://raw.githubusercontent.com/googlefonts/emoji-metadata/main/emoji_17_0_ordering.json".into() })?);
+            *list = Some(json(&if open {
+                format!("{OPENMOJI}data/openmoji.json")
+            } else {
+                "https://raw.githubusercontent.com/googlefonts/emoji-metadata/main/emoji_17_0_ordering.json".into()
+            })?);
         }
         let v = list.as_ref().unwrap();
         let searched = translate(&q.text).to_lowercase();
-        let all = if open { parse_openmoji(v, &searched, q.look) } else { parse_noto(v, &searched) };
+        let all = if open {
+            parse_openmoji(v, &searched, q.look)
+        } else {
+            parse_noto(v, &searched)
+        };
         let start = (q.page * 24) as usize;
-        Ok(Results { more: all.len() > start + 24, hits: all.into_iter().skip(start).take(24).collect(), searched })
+        Ok(Results {
+            more: all.len() > start + 24,
+            hits: all.into_iter().skip(start).take(24).collect(),
+            searched,
+        })
     }
 
     // Fixed versions: a picture found once stays under the same address.
@@ -580,20 +895,33 @@ mod net {
         if !g.iter().any(|l| l.0 == q.source) {
             let text = |u: String| page(&u);
             let items = match q.source {
-                Source::Tabler => parse_tabler(&serde_json::from_str(&text(format!("{TABLER}icons.json"))?)?),
-                Source::Lucide => parse_lucide(&serde_json::from_str(&text(format!("{LUCIDE}tags.json"))?)?),
+                Source::Tabler => parse_tabler(&serde_json::from_str(&text(format!(
+                    "{TABLER}icons.json"
+                ))?)?),
+                Source::Lucide => {
+                    parse_lucide(&serde_json::from_str(&text(format!("{LUCIDE}tags.json"))?)?)
+                }
                 Source::Phosphor => parse_phosphor(&text(format!("{PHOSPHOR}dist/index.mjs"))?),
-                Source::Mulberry => parse_mulberry(&text(format!("{MULBERRY}scripts/data/symbol-info-en.csv"))?),
+                Source::Mulberry => {
+                    parse_mulberry(&text(format!("{MULBERRY}scripts/data/symbol-info-en.csv"))?)
+                }
                 Source::Doodles => own_list(include_str!("../assets/doodles.txt")),
                 _ => own_list(include_str!("../assets/humaaans.txt")),
             };
             g.push((q.source, items));
         }
-        let items = g.iter().find(|l| l.0 == q.source).map_or(&[][..], |l| &l.1[..]);
+        let items = g
+            .iter()
+            .find(|l| l.0 == q.source)
+            .map_or(&[][..], |l| &l.1[..]);
         let searched = translate(&q.text).to_lowercase();
         let all = pick_listed(items, q, &searched);
         let start = (q.page * 24) as usize;
-        Ok(Results { more: all.len() > start + 24, hits: all.into_iter().skip(start).take(24).collect(), searched })
+        Ok(Results {
+            more: all.len() > start + 24,
+            hits: all.into_iter().skip(start).take(24).collect(),
+            searched,
+        })
     }
 
     pub(super) fn pick_listed(items: &[Item], q: &Query, words: &str) -> Vec<Hit> {
@@ -601,7 +929,11 @@ mod net {
             .iter()
             .filter(|i| i.filled || !(q.source == Source::Tabler && q.look == Look::Mono))
             // Small sets show everything, only in a better order.
-            .filter_map(|i| rank(&i.title, &i.tags, words).or(q.source.browsable().then_some(9)).map(|r| (r, i)))
+            .filter_map(|i| {
+                rank(&i.title, &i.tags, words)
+                    .or(q.source.browsable().then_some(9))
+                    .map(|r| (r, i))
+            })
             .collect();
         found.sort_by_key(|f| f.0);
         found.into_iter().map(|(_, i)| hit(i, q)).collect()
@@ -610,24 +942,62 @@ mod net {
     fn hit(i: &Item, q: &Query) -> Hit {
         let f = &i.file;
         let (file, page_url, author) = match q.source {
-            Source::Tabler => (format!("{TABLER}icons/{}/{f}.svg", if q.look == Look::Mono { "filled" } else { "outline" }), format!("https://tabler.io/icons/icon/{f}"), "Paweł Kuna"),
-            Source::Lucide => (format!("{LUCIDE}icons/{f}.svg"), format!("https://lucide.dev/icons/{f}"), "Lucide Icons and Contributors"),
+            Source::Tabler => (
+                format!(
+                    "{TABLER}icons/{}/{f}.svg",
+                    if q.look == Look::Mono {
+                        "filled"
+                    } else {
+                        "outline"
+                    }
+                ),
+                format!("https://tabler.io/icons/icon/{f}"),
+                "Paweł Kuna",
+            ),
+            Source::Lucide => (
+                format!("{LUCIDE}icons/{f}.svg"),
+                format!("https://lucide.dev/icons/{f}"),
+                "Lucide Icons and Contributors",
+            ),
             Source::Phosphor => {
                 let name = match q.look {
                     Look::Mono => format!("fill/{f}-fill"),
                     Look::Colour => format!("duotone/{f}-duotone"),
                     _ => format!("regular/{f}"),
                 };
-                (format!("{PHOSPHOR}assets/{name}.svg"), format!("https://github.com/phosphor-icons/core/blob/main/assets/{name}.svg"), "Phosphor Icons")
+                (
+                    format!("{PHOSPHOR}assets/{name}.svg"),
+                    format!("https://github.com/phosphor-icons/core/blob/main/assets/{name}.svg"),
+                    "Phosphor Icons",
+                )
             }
-            Source::Mulberry => (format!("{MULBERRY}EN/{}.svg", enc(f)), format!("https://github.com/mulberrysymbols/mulberry-symbols/blob/master/EN/{}.svg", enc(f)), "Mulberry Symbols, Steve Lee"),
-            s => (format!("https://cdn.prod.website-files.com/{f}"), s.about().home.into(), "Pablo Stanley"),
+            Source::Mulberry => (
+                format!("{MULBERRY}EN/{}.svg", enc(f)),
+                format!(
+                    "https://github.com/mulberrysymbols/mulberry-symbols/blob/master/EN/{}.svg",
+                    enc(f)
+                ),
+                "Mulberry Symbols, Steve Lee",
+            ),
+            s => (
+                format!("https://cdn.prod.website-files.com/{f}"),
+                s.about().home.into(),
+                "Pablo Stanley",
+            ),
         };
         let license = match q.source.about().license {
             "CC0" => "CC0 1.0",
             l => l,
         };
-        Hit { title: i.title.clone(), author: author.into(), license: license.into(), page_url, thumb: file.clone(), file, warning: String::new() }
+        Hit {
+            title: i.title.clone(),
+            author: author.into(),
+            license: license.into(),
+            page_url,
+            thumb: file.clone(),
+            file,
+            warning: String::new(),
+        }
     }
 
     /// Names go into addresses, so only plain ones pass.
@@ -636,17 +1006,40 @@ mod net {
     }
 
     fn words(v: &Value) -> String {
-        v.as_array().into_iter().flatten().filter_map(|t| t.as_str()).collect::<Vec<_>>().join(" ")
+        v.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| t.as_str())
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     /// Company logos stay out: they are trademarks.
     pub(super) fn parse_tabler(v: &Value) -> Vec<Item> {
-        let all = v.as_object().into_iter().flatten().filter(|(n, e)| tidy(n) && e["category"] != "Brand" && !e["styles"]["outline"].is_null());
-        all.map(|(n, e)| Item { file: n.clone(), title: n.replace('-', " "), tags: words(&e["tags"]), filled: !e["styles"]["filled"].is_null() }).collect()
+        let all = v.as_object().into_iter().flatten().filter(|(n, e)| {
+            tidy(n) && e["category"] != "Brand" && !e["styles"]["outline"].is_null()
+        });
+        all.map(|(n, e)| Item {
+            file: n.clone(),
+            title: n.replace('-', " "),
+            tags: words(&e["tags"]),
+            filled: !e["styles"]["filled"].is_null(),
+        })
+        .collect()
     }
 
     pub(super) fn parse_lucide(v: &Value) -> Vec<Item> {
-        v.as_object().into_iter().flatten().filter(|(n, _)| tidy(n)).map(|(n, t)| Item { file: n.clone(), title: n.replace('-', " "), tags: words(t), filled: false }).collect()
+        v.as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(n, _)| tidy(n))
+            .map(|(n, t)| Item {
+                file: n.clone(),
+                title: n.replace('-', " "),
+                tags: words(t),
+                filled: false,
+            })
+            .collect()
     }
 
     pub(super) fn parse_phosphor(js: &str) -> Vec<Item> {
@@ -655,8 +1048,15 @@ mod net {
             .filter_map(|b| {
                 let name = &b[..b.find('"')?];
                 let brand = between(b, "categories: [", "]").is_some_and(|c| c.contains("BRAND"));
-                let tags = between(b, "tags: [", "]").unwrap_or("").replace(['"', '\n', ','], " ");
-                (tidy(name) && !brand).then(|| Item { file: name.into(), title: name.replace('-', " "), tags, filled: true })
+                let tags = between(b, "tags: [", "]")
+                    .unwrap_or("")
+                    .replace(['"', '\n', ','], " ");
+                (tidy(name) && !brand).then(|| Item {
+                    file: name.into(),
+                    title: name.replace('-', " "),
+                    tags,
+                    filled: true,
+                })
             })
             .collect()
     }
@@ -679,13 +1079,24 @@ mod net {
             .skip(1)
             .map(cells)
             // The sixth column marks pictures for adults.
-            .filter(|c| c.len() >= 7 && c[5] == "0" && !c[1].is_empty() && !c[1].contains(['/', '\\']) && !c[1].starts_with('.'))
+            .filter(|c| {
+                c.len() >= 7
+                    && c[5] == "0"
+                    && !c[1].is_empty()
+                    && !c[1].contains(['/', '\\'])
+                    && !c[1].starts_with('.')
+            })
             .map(|c| {
                 // "shake_,_to" is the verb, "florist_2a" the second picture of a florist.
                 let name = c[1].replace("_,_to", "").replace('_', " ");
                 let title = name.trim_end_matches(|x: char| x.is_ascii_digit()).trim();
                 let title = if title.is_empty() { name.trim() } else { title };
-                Item { title: title.into(), tags: format!("{} {}", c[4], c[6]), file: c[1].clone(), filled: true }
+                Item {
+                    title: title.into(),
+                    tags: format!("{} {}", c[4], c[6]),
+                    file: c[1].clone(),
+                    filled: true,
+                }
             })
             .collect()
     }
@@ -695,21 +1106,33 @@ mod net {
             .filter(|l| !l.starts_with('#'))
             .filter_map(|l| {
                 let mut p = l.split('|').map(str::to_string);
-                Some(Item { file: p.next()?, title: p.next()?, tags: p.next()?, filled: true })
+                Some(Item {
+                    file: p.next()?,
+                    title: p.next()?,
+                    tags: p.next()?,
+                    filled: true,
+                })
             })
             .collect()
     }
 
     /// How well the words match: 0 is the name itself, None is no match.
     fn rank(name: &str, tags: &str, words: &str) -> Option<u8> {
-        let split = |s: &str| s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect::<Vec<_>>();
+        let split = |s: &str| {
+            s.split(|c: char| !c.is_alphanumeric())
+                .filter(|w| !w.is_empty())
+                .map(str::to_lowercase)
+                .collect::<Vec<_>>()
+        };
         let (n, t) = (split(name), split(tags));
         let words = split(words);
         if words.is_empty() {
             return None;
         }
         // "cats" should find "cat", but "car" should not find "carrot".
-        let same = |w: &String, q: &String| w == q || w.strip_suffix('s') == Some(q) || q.strip_suffix('s') == Some(w);
+        let same = |w: &String, q: &String| {
+            w == q || w.strip_suffix('s') == Some(q) || q.strip_suffix('s') == Some(w)
+        };
         let has = |v: &[String]| words.iter().all(|q| v.iter().any(|w| same(w, q)));
         if n == words {
             Some(0)
@@ -721,7 +1144,11 @@ mod net {
     }
 
     pub(super) fn parse_openmoji(v: &Value, words: &str, look: Look) -> Vec<Hit> {
-        let kind = if look == Look::Outline { "black" } else { "color" };
+        let kind = if look == Look::Outline {
+            "black"
+        } else {
+            "color"
+        };
         let mut out: Vec<(u8, Hit)> = v
             .as_array()
             .into_iter()
@@ -729,20 +1156,32 @@ mod net {
             .filter_map(|e| {
                 let s = |k: &str| e[k].as_str().unwrap_or("");
                 let code = s("hexcode");
-                if !s("skintone").is_empty() || code.is_empty() || !code.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-') {
+                if !s("skintone").is_empty()
+                    || code.is_empty()
+                    || !code.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-')
+                {
                     return None;
                 }
-                let r = rank(s("annotation"), &format!("{} {} {}", s("tags"), s("openmoji_tags"), s("subgroups")), words)?;
+                let r = rank(
+                    s("annotation"),
+                    &format!("{} {} {}", s("tags"), s("openmoji_tags"), s("subgroups")),
+                    words,
+                )?;
                 let file = format!("{OPENMOJI}{kind}/svg/{code}.svg");
-                Some((r, Hit {
-                    title: s("annotation").into(),
-                    author: format!("OpenMoji, {}", s("openmoji_author")).trim_end_matches(", ").into(),
-                    license: "CC BY-SA 4.0".into(),
-                    page_url: format!("https://openmoji.org/library/emoji-{code}/"),
-                    thumb: file.clone(),
-                    file,
-                    warning: String::new(),
-                }))
+                Some((
+                    r,
+                    Hit {
+                        title: s("annotation").into(),
+                        author: format!("OpenMoji, {}", s("openmoji_author"))
+                            .trim_end_matches(", ")
+                            .into(),
+                        license: "CC BY-SA 4.0".into(),
+                        page_url: format!("https://openmoji.org/library/emoji-{code}/"),
+                        thumb: file.clone(),
+                        file,
+                        warning: String::new(),
+                    },
+                ))
             })
             .collect();
         out.sort_by_key(|h| h.0);
@@ -752,22 +1191,50 @@ mod net {
     pub(super) fn parse_noto(v: &Value, words: &str) -> Vec<Hit> {
         let mut out: Vec<(u8, Hit)> = vec![];
         // Flags have their own terms, so they stay out.
-        for g in v.as_array().into_iter().flatten().filter(|g| g["group"] != "Flags") {
+        for g in v
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|g| g["group"] != "Flags")
+        {
             for e in g["emoji"].as_array().into_iter().flatten() {
-                let codes: Vec<String> = e["base"].as_array().into_iter().flatten().filter_map(|c| c.as_u64()).filter(|c| *c != 0xfe0f).map(|c| format!("{c:04x}")).collect();
-                let names: Vec<String> = e["shortcodes"].as_array().into_iter().flatten().filter_map(|s| s.as_str()).map(|s| s.trim_matches(':').replace(['-', '_'], " ")).collect();
-                let Some(name) = names.first().filter(|_| !codes.is_empty()) else { continue };
-                let Some(r) = rank(name, &names.join(" "), words) else { continue };
+                let codes: Vec<String> = e["base"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|c| c.as_u64())
+                    .filter(|c| *c != 0xfe0f)
+                    .map(|c| format!("{c:04x}"))
+                    .collect();
+                let names: Vec<String> = e["shortcodes"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|s| s.as_str())
+                    .map(|s| s.trim_matches(':').replace(['-', '_'], " "))
+                    .collect();
+                let Some(name) = names.first().filter(|_| !codes.is_empty()) else {
+                    continue;
+                };
+                let Some(r) = rank(name, &names.join(" "), words) else {
+                    continue;
+                };
                 let file = format!("{NOTO}emoji_u{}.svg", codes.join("_"));
-                out.push((r, Hit {
-                    title: name.clone(),
-                    author: "Google".into(),
-                    license: "Apache 2.0".into(),
-                    page_url: file.replace("raw.githubusercontent.com/googlefonts/noto-emoji/", "github.com/googlefonts/noto-emoji/blob/"),
-                    thumb: file.clone(),
-                    file,
-                    warning: String::new(),
-                }));
+                out.push((
+                    r,
+                    Hit {
+                        title: name.clone(),
+                        author: "Google".into(),
+                        license: "Apache 2.0".into(),
+                        page_url: file.replace(
+                            "raw.githubusercontent.com/googlefonts/noto-emoji/",
+                            "github.com/googlefonts/noto-emoji/blob/",
+                        ),
+                        thumb: file.clone(),
+                        file,
+                        warning: String::new(),
+                    },
+                ));
             }
         }
         out.sort_by_key(|h| h.0);
@@ -778,7 +1245,9 @@ mod net {
         static LIST: Mutex<Option<Value>> = Mutex::new(None);
         let mut g = LIST.lock().unwrap();
         if g.is_none() {
-            *g = Some(json("https://api.fontsource.org/v1/fonts?subsets=latin-ext")?);
+            *g = Some(json(
+                "https://api.fontsource.org/v1/fonts?subsets=latin-ext",
+            )?);
         }
         let t = q.text.trim().to_lowercase();
         let all: Vec<Hit> = g
@@ -791,7 +1260,11 @@ mod net {
                 let cat = f["category"].as_str().unwrap_or("");
                 let name = f["family"].as_str().unwrap_or("").to_lowercase();
                 // Without a query, handwritten and display typefaces are shown, typical for comics.
-                if t.is_empty() { matches!(cat, "handwriting" | "display") } else { name.contains(&t) || cat.contains(&t) }
+                if t.is_empty() {
+                    matches!(cat, "handwriting" | "display")
+                } else {
+                    name.contains(&t) || cat.contains(&t)
+                }
             })
             .filter_map(|f| {
                 let id = f["id"].as_str()?;
@@ -807,7 +1280,11 @@ mod net {
             })
             .collect();
         let start = (q.page * 40) as usize;
-        Ok(Results { more: all.len() > start + 40, hits: all.into_iter().skip(start).take(40).collect(), searched: t })
+        Ok(Results {
+            more: all.len() > start + 40,
+            hits: all.into_iter().skip(start).take(40).collect(),
+            searched: t,
+        })
     }
 
     /// Downloads a typeface: the Latin subset and the extended one, which has the Polish letters.
@@ -819,10 +1296,22 @@ mod net {
         if v["license"] != "OFL-1.1" {
             bail!(crate::i18n::tr("This font is not under the OFL licence"));
         }
-        let weights = v["variants"].as_object().context(crate::i18n::tr("The font has no files"))?;
-        let w = weights.get("400").or_else(|| weights.values().next()).context(crate::i18n::tr("The font has no files"))?;
-        let style = w.get("normal").or_else(|| w.as_object()?.values().next()).context(crate::i18n::tr("The font has no files"))?;
-        ["latin", "latin-ext"].iter().filter_map(|s| style[s]["url"]["ttf"].as_str()).map(fetch).collect()
+        let weights = v["variants"]
+            .as_object()
+            .context(crate::i18n::tr("The font has no files"))?;
+        let w = weights
+            .get("400")
+            .or_else(|| weights.values().next())
+            .context(crate::i18n::tr("The font has no files"))?;
+        let style = w
+            .get("normal")
+            .or_else(|| w.as_object()?.values().next())
+            .context(crate::i18n::tr("The font has no files"))?;
+        ["latin", "latin-ext"]
+            .iter()
+            .filter_map(|s| style[s]["url"]["ttf"].as_str())
+            .map(fetch)
+            .collect()
     }
 }
 
@@ -836,7 +1325,9 @@ pub fn download(hit: &Hit) -> anyhow::Result<(Vec<u8>, Hit)> {
     let mut data = fetch(&url)?;
     // Icons take the colour of the text around them. Here they get their own, which can be changed.
     if data.windows(12).any(|w| w == b"currentColor") {
-        data = String::from_utf8_lossy(&data).replace("currentColor", "#000000").into_bytes();
+        data = String::from_utf8_lossy(&data)
+            .replace("currentColor", "#000000")
+            .into_bytes();
     }
     Ok((data, hit))
 }
@@ -860,33 +1351,76 @@ mod tests {
         // A photo comes in the largest standard size smaller than the original.
         let mut photo = item("cc0", "false");
         photo["imageinfo"][0]["mime"] = "image/jpeg".into();
-        for (w, want) in [(800, "https://x/a.svg"), (1500, "commons:1280:File:A.svg"), (6000, "commons:3840:File:A.svg")] {
+        for (w, want) in [
+            (800, "https://x/a.svg"),
+            (1500, "commons:1280:File:A.svg"),
+            (6000, "commons:3840:File:A.svg"),
+        ] {
             photo["imageinfo"][0]["width"] = w.into();
-            assert_eq!(net::parse_commons(&serde_json::json!({"query": {"pages": {"1": photo.clone()}}}), false)[0].file, want);
+            assert_eq!(
+                net::parse_commons(
+                    &serde_json::json!({"query": {"pages": {"1": photo.clone()}}}),
+                    false
+                )[0]
+                .file,
+                want
+            );
         }
     }
 
     #[test]
     fn pages_of_the_drawing_sites_are_read() {
-        let h = net::parse_openclipart(r#"<div class="artwork" data-ocal-clip-id="12" data-ocal-clip-link="red-cat" ><img src="/image/200px/12" alt="Red &amp; Cat" /><a href="/artist/ann">x</a><a href="/search/?query=cat">
-            <div class="artwork" data-ocal-clip-id="13" data-ocal-clip-link="b"><img alt="B"><a href="/search/?query=NSFW" x>"#);
+        let h = net::parse_openclipart(
+            r#"<div class="artwork" data-ocal-clip-id="12" data-ocal-clip-link="red-cat" ><img src="/image/200px/12" alt="Red &amp; Cat" /><a href="/artist/ann">x</a><a href="/search/?query=cat">
+            <div class="artwork" data-ocal-clip-id="13" data-ocal-clip-link="b"><img alt="B"><a href="/search/?query=NSFW" x>"#,
+        );
         assert_eq!(h.len(), 1);
-        assert_eq!((h[0].title.as_str(), h[0].author.as_str(), h[0].file.as_str()), ("Red & Cat", "ann", "https://openclipart.org/download/12"));
+        assert_eq!(
+            (
+                h[0].title.as_str(),
+                h[0].author.as_str(),
+                h[0].file.as_str()
+            ),
+            ("Red & Cat", "ann", "https://openclipart.org/download/12")
+        );
 
-        let item = |id: u32, kind: &str| format!(r#"<a href="https://publicdomainvectors.org/en/free-clipart/A-cat/{id}.html" class="b"><img src="https://publicdomainvectors.org/tn_img/a cat.webp" alt="A cat"><p class="x">A cat</p><p class="y">{kind}</p></a>"#);
-        let h = net::parse_pdv(&(item(5, "19KB  SVG") + &item(6, "824KB  AI,EPS") + &item(7, "PNG")));
+        let item = |id: u32, kind: &str| {
+            format!(
+                r#"<a href="https://publicdomainvectors.org/en/free-clipart/A-cat/{id}.html" class="b"><img src="https://publicdomainvectors.org/tn_img/a cat.webp" alt="A cat"><p class="x">A cat</p><p class="y">{kind}</p></a>"#
+            )
+        };
+        let h =
+            net::parse_pdv(&(item(5, "19KB  SVG") + &item(6, "824KB  AI,EPS") + &item(7, "PNG")));
         assert_eq!(h.len(), 1);
-        assert_eq!((h[0].file.as_str(), h[0].thumb.as_str()), ("https://publicdomainvectors.org/download/5", "https://publicdomainvectors.org/tn_img/a%20cat.webp"));
+        assert_eq!(
+            (h[0].file.as_str(), h[0].thumb.as_str()),
+            (
+                "https://publicdomainvectors.org/download/5",
+                "https://publicdomainvectors.org/tn_img/a%20cat.webp"
+            )
+        );
 
-        let h = net::parse_svg_repo(r#"<a title="Show Cat Face SVG File" href="/svg/77/cat-face"><img src="/show/77/cat-face.svg"></a><a title="Show X SVG File" href="/svg/../x">"#);
+        let h = net::parse_svg_repo(
+            r#"<a title="Show Cat Face SVG File" href="/svg/77/cat-face"><img src="/show/77/cat-face.svg"></a><a title="Show X SVG File" href="/svg/../x">"#,
+        );
         assert_eq!(h.len(), 1);
-        assert_eq!((h[0].title.as_str(), h[0].license.as_str()), ("Cat Face", UNCHECKED));
+        assert_eq!(
+            (h[0].title.as_str(), h[0].license.as_str()),
+            ("Cat Face", UNCHECKED)
+        );
     }
 
     #[test]
     fn svg_repo_lets_through_only_cc0_and_mit() {
-        let page = |c: &str| format!(r#"<a target="_blank" rel="license" href="https://www.svgrepo.com/page/licensing/#{c}">x</a><meta itemProp="copyrightNotice" content="Ann"/>"#);
-        assert_eq!(net::license_svg_repo(&page("PD")).unwrap(), ("CC0 1.0".into(), "Ann".into()));
+        let page = |c: &str| {
+            format!(
+                r#"<a target="_blank" rel="license" href="https://www.svgrepo.com/page/licensing/#{c}">x</a><meta itemProp="copyrightNotice" content="Ann"/>"#
+            )
+        };
+        assert_eq!(
+            net::license_svg_repo(&page("PD")).unwrap(),
+            ("CC0 1.0".into(), "Ann".into())
+        );
         assert_eq!(net::license_svg_repo(&page("MIT")).unwrap().0, "MIT");
         for c in ["CC%20Attribution", "GPL", "Logo", ""] {
             assert!(net::license_svg_repo(&page(c)).is_err(), "{c}");
@@ -902,19 +1436,37 @@ mod tests {
             {"hexcode": "1F955", "annotation": "carrot", "tags": "food", "skintone": ""},
             {"hexcode": "1F44D-1F3FB", "annotation": "cat", "tags": "", "skintone": "1"}]);
         let h = net::parse_openmoji(&v, "cat", Look::Outline);
-        assert_eq!(h.iter().map(|h| h.title.as_str()).collect::<Vec<_>>(), ["cat", "grinning cat"]);
+        assert_eq!(
+            h.iter().map(|h| h.title.as_str()).collect::<Vec<_>>(),
+            ["cat", "grinning cat"]
+        );
         assert!(h[0].file.ends_with("/black/svg/1F408.svg") && h[0].license == "CC BY-SA 4.0");
         assert!(net::parse_openmoji(&v, "car", Look::Colour).is_empty());
         let v = serde_json::json!([{"group": "Animals", "emoji": [{"base": [128008, 8205, 11035, 65039], "shortcodes": [":black-cat:"]}, {"base": [169], "shortcodes": [":copyright:"]}]}, {"group": "Flags", "emoji": [{"base": [1], "shortcodes": [":cat:"]}]}]);
         let h = net::parse_noto(&v, "cats");
         assert_eq!(h.len(), 1);
-        assert!(h[0].file.ends_with("/emoji_u1f408_200d_2b1b.svg"), "{}", h[0].file);
-        assert!(net::parse_noto(&v, "copyright")[0].file.ends_with("/emoji_u00a9.svg"));
+        assert!(
+            h[0].file.ends_with("/emoji_u1f408_200d_2b1b.svg"),
+            "{}",
+            h[0].file
+        );
+        assert!(
+            net::parse_noto(&v, "copyright")[0]
+                .file
+                .ends_with("/emoji_u00a9.svg")
+        );
     }
 
     #[test]
     fn lists_of_pictures_are_read() {
-        let q = |source, look| Query { text: String::new(), source, media: Media::Any, look, public_domain: false, page: 0 };
+        let q = |source, look| Query {
+            text: String::new(),
+            source,
+            media: Media::Any,
+            look,
+            public_domain: false,
+            page: 0,
+        };
         let v = serde_json::json!({
             "cat": {"category": "Animals", "tags": ["pet"], "styles": {"outline": {}}},
             "pet-bed": {"category": "Animals", "tags": [], "styles": {"outline": {}, "filled": {}}},
@@ -922,27 +1474,55 @@ mod tests {
             "../pet": {"category": "Animals", "tags": ["pet"], "styles": {"outline": {}}}});
         let l = net::parse_tabler(&v);
         let h = net::pick_listed(&l, &q(Source::Tabler, Look::Outline), "pet");
-        assert_eq!(h.iter().map(|h| h.title.as_str()).collect::<Vec<_>>(), ["pet bed", "cat"]);
+        assert_eq!(
+            h.iter().map(|h| h.title.as_str()).collect::<Vec<_>>(),
+            ["pet bed", "cat"]
+        );
         assert!(h[1].file.ends_with("/icons/outline/cat.svg") && h[1].license == "MIT");
-        assert_eq!(net::pick_listed(&l, &q(Source::Tabler, Look::Mono), "pet").len(), 1);
+        assert_eq!(
+            net::pick_listed(&l, &q(Source::Tabler, Look::Mono), "pet").len(),
+            1
+        );
 
-        let l = net::parse_phosphor("[\n  {\n    name: \"cat\",\n    pascal_name: \"Cat\",\n    categories: [e.NATURE],\n    tags: [\"pets\",\n \"kitten\"],\n  },\n  {\n    name: \"cat-logo\",\n    categories: [\n      e.BRAND],\n    tags: []");
+        let l = net::parse_phosphor(
+            "[\n  {\n    name: \"cat\",\n    pascal_name: \"Cat\",\n    categories: [e.NATURE],\n    tags: [\"pets\",\n \"kitten\"],\n  },\n  {\n    name: \"cat-logo\",\n    categories: [\n      e.BRAND],\n    tags: []",
+        );
         let h = net::pick_listed(&l, &q(Source::Phosphor, Look::Colour), "kitten");
         assert_eq!(h.len(), 1);
         assert!(h[0].file.ends_with("/duotone/cat-duotone.svg"));
 
-        let l = net::parse_mulberry("symbol-id,symbol,grammar,category-id,category,rated,tags\n1,\"shake_,_to\",Verb,1,Actions,0,hand\n2,florist_2a,Noun,1,Jobs,0,\n3,gun,Noun,1,X,1,\n4,dog_1,Noun,1,Animal,0,pet\n");
-        assert_eq!(l.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(), ["shake", "florist 2a", "dog"]);
+        let l = net::parse_mulberry(
+            "symbol-id,symbol,grammar,category-id,category,rated,tags\n1,\"shake_,_to\",Verb,1,Actions,0,hand\n2,florist_2a,Noun,1,Jobs,0,\n3,gun,Noun,1,X,1,\n4,dog_1,Noun,1,Animal,0,pet\n",
+        );
+        assert_eq!(
+            l.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(),
+            ["shake", "florist 2a", "dog"]
+        );
         let h = net::pick_listed(&l, &q(Source::Mulberry, Look::Any), "hand");
-        assert!(h.len() == 1 && h[0].file.ends_with("/EN/shake_%2C_to.svg") && h[0].license == "CC BY-SA 4.0");
+        assert!(
+            h.len() == 1
+                && h[0].file.ends_with("/EN/shake_%2C_to.svg")
+                && h[0].license == "CC BY-SA 4.0"
+        );
 
         for (s, n) in [(Source::Doodles, 29), (Source::Humaaans, 5)] {
             let r = search(&q(s, Look::Any)).unwrap();
             assert_eq!(r.hits.len() + if r.more { 5 } else { 0 }, n);
-            assert!(r.hits.iter().all(|h| h.license == "CC0 1.0" && h.file.starts_with("https://") && h.file.ends_with(".svg")));
+            assert!(r.hits.iter().all(|h| h.license == "CC0 1.0"
+                && h.file.starts_with("https://")
+                && h.file.ends_with(".svg")));
         }
         // The best match comes first, the rest stays visible.
-        assert_eq!(search(&Query { text: "zombie".into(), ..q(Source::Doodles, Look::Any) }).unwrap().hits[0].title, "zombieing");
+        assert_eq!(
+            search(&Query {
+                text: "zombie".into(),
+                ..q(Source::Doodles, Look::Any)
+            })
+            .unwrap()
+            .hits[0]
+                .title,
+            "zombieing"
+        );
     }
 
     /// Needs the network: `cargo test -- --ignored`.
@@ -955,18 +1535,36 @@ mod tests {
                 Source::Tabler | Source::Lucide | Source::Phosphor | Source::Mulberry => "kot",
                 _ => "smok",
             };
-            let r = search(&Query { text: text.into(), source, media: Media::Any, look: source.looks().first().map_or(Look::Any, |l| l.0), public_domain: false, page: 0 }).unwrap();
+            let r = search(&Query {
+                text: text.into(),
+                source,
+                media: Media::Any,
+                look: source.looks().first().map_or(Look::Any, |l| l.0),
+                public_domain: false,
+                page: 0,
+            })
+            .unwrap();
             assert!(r.hits.len() > 1, "{source:?}: {}", r.hits.len());
             println!("{source:?}: {} results, e.g. {:?}", r.hits.len(), r.hits[0]);
             if source == Source::Fonts {
                 let f = font("bangers").unwrap();
                 assert!(crate::text::add_font("Test Bangers", f));
-                assert_eq!(crate::text::missing_glyphs("Test Bangers", crate::text::POLISH), "");
+                assert_eq!(
+                    crate::text::missing_glyphs("Test Bangers", crate::text::POLISH),
+                    ""
+                );
             } else {
                 // SVG Repo may refuse one because of its licence.
-                let d = r.hits.iter().take(4).find_map(|h| download(h).map_err(|e| println!("{e:#}")).ok()).unwrap();
+                let d = r
+                    .hits
+                    .iter()
+                    .take(4)
+                    .find_map(|h| download(h).map_err(|e| println!("{e:#}")).ok())
+                    .unwrap();
                 println!("  {} {}", d.1.license, d.1.author);
-                crate::render::Store::default().import("t", d.0, "", "", "").unwrap();
+                crate::render::Store::default()
+                    .import("t", d.0, "", "", "")
+                    .unwrap();
             }
         }
     }

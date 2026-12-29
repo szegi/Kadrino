@@ -8,15 +8,34 @@ fn main() {
     p.panels.clear();
     let mut all: Vec<Object> = vec![];
     for (_, l) in assets::looks() {
-        all.push(Object::new("", [0.0; 2], [40.0, 16.0], Kind::Text({
-            let mut t = TextObj { stretch: true, ..TextObj::plain(&l.obj.text.text) };
-            t.wear(l, [40.0, 16.0]);
-            t
-        })));
+        all.push(Object::new(
+            "",
+            [0.0; 2],
+            [40.0, 16.0],
+            Kind::Text({
+                let mut t = TextObj {
+                    stretch: true,
+                    ..TextObj::plain(&l.obj.text.text)
+                };
+                t.wear(l, [40.0, 16.0]);
+                t
+            }),
+        ));
     }
     for (warp, name) in Warp::ALL.into_iter().skip(1) {
-        let mut t = TextObj { stretch: true, deco: Deco { warp, ..Deco::default() }, ..TextObj::plain(i18n::tr(name)) };
-        t.text = TextStyle { color: [44, 90, 200], font: "Titan One".into(), ..t.text };
+        let mut t = TextObj {
+            stretch: true,
+            deco: Deco {
+                warp,
+                ..Deco::default()
+            },
+            ..TextObj::plain(i18n::tr(name))
+        };
+        t.text = TextStyle {
+            color: [44, 90, 200],
+            font: "Titan One".into(),
+            ..t.text
+        };
         all.push(Object::new("", [0.0; 2], [40.0, 11.0], Kind::Text(t)));
     }
     let n = all.len();
@@ -25,7 +44,10 @@ fn main() {
         let r = Rect::new(x, y, x + 48.0, y + 37.0);
         let mut k = Panel::new(r.poly());
         k.fill = Some([188, 214, 232]);
-        let mut o = if i < n { all[i].clone() } else { starters::inscription(i - n, r, 8.0) };
+        let mut o = all
+            .get(i)
+            .cloned()
+            .unwrap_or_else(|| starters::inscription(i - n, r, 8.0));
         if i < n {
             o.pos = r.center();
         }
@@ -35,5 +57,12 @@ fn main() {
     }
     let store = Store::default();
     export::png("out/letter-tools.png".as_ref(), &p, &store, 200.0, false).unwrap();
-    export::pdf("out/letter-tools.pdf".as_ref(), "Letters", &[&p], &store, false).unwrap();
+    export::pdf(
+        "out/letter-tools.pdf".as_ref(),
+        "Letters",
+        &[&p],
+        &store,
+        false,
+    )
+    .unwrap();
 }

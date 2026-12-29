@@ -1,17 +1,23 @@
 //! Working on several objects at once: selecting, groups, aligning.
-use super::*;
 use super::paste::Place;
+use super::*;
 use crate::geom::bbox;
 use egui::{RichText, Ui};
 
 impl App {
     /// All selected objects, the main one first.
     pub fn picked(&self) -> Vec<u64> {
-        self.object.into_iter().chain(self.more.iter().copied()).collect()
+        self.object
+            .into_iter()
+            .chain(self.more.iter().copied())
+            .collect()
     }
 
     pub fn picked_objects(&self) -> Vec<Object> {
-        self.picked().into_iter().filter_map(|id| self.page().object(id).cloned()).collect()
+        self.picked()
+            .into_iter()
+            .filter_map(|id| self.page().object(id).cloned())
+            .collect()
     }
 
     /// Selects the given objects together with their groups.
@@ -37,7 +43,12 @@ impl App {
         let group = self.page().object(id).map_or(0, |o| o.group);
         let mut v = vec![id];
         if group != 0 {
-            v.extend(self.page().all_objects().filter(|o| o.group == group && o.id != id && !self.page().fixed(o.id)).map(|o| o.id));
+            v.extend(
+                self.page()
+                    .all_objects()
+                    .filter(|o| o.group == group && o.id != id && !self.page().fixed(o.id))
+                    .map(|o| o.id),
+            );
         }
         v
     }
@@ -55,21 +66,37 @@ impl App {
     }
 
     pub fn pick_all(&mut self) {
-        let ids = self.page().all_objects().filter(|o| o.visible && !self.page().fixed(o.id) && !o.fills_panel()).map(|o| o.id).collect();
+        let ids = self
+            .page()
+            .all_objects()
+            .filter(|o| o.visible && !self.page().fixed(o.id) && !o.fills_panel())
+            .map(|o| o.id)
+            .collect();
         self.pick_many(ids);
     }
 
     /// Objects whose centre lies in the rectangle.
     pub fn pick_in(&mut self, r: crate::model::Rect, keep: bool) {
         let mut ids = if keep { self.picked() } else { vec![] };
-        ids.extend(self.page().all_objects().filter(|o| o.visible && !self.page().fixed(o.id) && !o.fills_panel()).filter(|o| (r.x0..=r.x1).contains(&o.pos[0]) && (r.y0..=r.y1).contains(&o.pos[1])).map(|o| o.id));
+        ids.extend(
+            self.page()
+                .all_objects()
+                .filter(|o| o.visible && !self.page().fixed(o.id) && !o.fills_panel())
+                .filter(|o| (r.x0..=r.x1).contains(&o.pos[0]) && (r.y0..=r.y1).contains(&o.pos[1]))
+                .map(|o| o.id),
+        );
         self.pick_many(ids);
     }
 
     /// Moves objects to the top or bottom of their layer.
     pub fn raise(&mut self, ids: &[u64], top: bool) {
         // Selected things keep their order among themselves.
-        let mut ids: Vec<u64> = self.page().all_objects().map(|o| o.id).filter(|id| ids.contains(id)).collect();
+        let mut ids: Vec<u64> = self
+            .page()
+            .all_objects()
+            .map(|o| o.id)
+            .filter(|id| ids.contains(id))
+            .collect();
         if !top {
             ids.reverse();
         }
@@ -86,7 +113,9 @@ impl App {
         ui.set_min_width(190.0);
         let mut done = false;
         let mut item = |ui: &mut Ui, on: bool, n: &str| {
-            let r = ui.add_enabled(on, egui::Button::new(n).shortcut_text(shortcut(n))).clicked();
+            let r = ui
+                .add_enabled(on, egui::Button::new(n).shortcut_text(shortcut(n)))
+                .clicked();
             done |= r;
             r
         };
@@ -109,8 +138,15 @@ impl App {
             if list.len() == 1 && item(ui, !shut, tr("Paste and replace")) {
                 self.paste_from(ui.ctx(), Place::Swap);
             }
-            if list.len() == 1 && matches!(list[0].kind, Kind::Character(_) | Kind::Image(_)) && item(ui, !shut, tr("Replace…")) {
-                self.open_tab(if matches!(list[0].kind, Kind::Image(_)) { Tab::Elements } else { Tab::People });
+            if list.len() == 1
+                && matches!(list[0].kind, Kind::Character(_) | Kind::Image(_))
+                && item(ui, !shut, tr("Replace…"))
+            {
+                self.open_tab(if matches!(list[0].kind, Kind::Image(_)) {
+                    Tab::Elements
+                } else {
+                    Tab::People
+                });
                 self.swap = true;
             }
             if let ([o], true) = (&list[..], matches!(list[0].kind, Kind::Image(_)))
@@ -125,7 +161,11 @@ impl App {
             if item(ui, true, tr("Send to back")) {
                 self.raise(&ids, false);
             }
-            if list.iter().any(|o| !matches!(o.kind, Kind::Bubble(_) | Kind::Text(_))) && item(ui, !shut, tr("Mirror")) {
+            if list
+                .iter()
+                .any(|o| !matches!(o.kind, Kind::Bubble(_) | Kind::Text(_)))
+                && item(ui, !shut, tr("Mirror"))
+            {
                 self.mirror();
             }
             if item(ui, true, if shut { tr("Unlock") } else { tr("Lock") }) {
@@ -159,15 +199,21 @@ impl App {
             if item(ui, true, tr("New panel after this one")) {
                 self.insert_panel(k, true);
             }
-            if self.page().kind == PageKind::Webtoon && item(ui, true, tr("New episode from this panel")) {
+            if self.page().kind == PageKind::Webtoon
+                && item(ui, true, tr("New episode from this panel"))
+            {
                 match crate::convert::episode_from(self.page(), k) {
                     Some(v) => self.put_episodes(v),
-                    None => self.fail("A new episode can start only at a panel with a free gap above it"),
+                    None => self
+                        .fail("A new episode can start only at a panel with a free gap above it"),
                 }
             }
             if self.tab == Tab::Panels {
                 ui.separator();
-                if self.page().kind == PageKind::Print && self.page().panels.len() > 1 && item(ui, true, tr("Delete and close the gap")) {
+                if self.page().kind == PageKind::Print
+                    && self.page().panels.len() > 1
+                    && item(ui, true, tr("Delete and close the gap"))
+                {
                     self.give_place(k);
                 }
                 if item(ui, true, tr("Delete panel")) {
@@ -193,14 +239,22 @@ impl App {
     pub fn insert_panel(&mut self, id: u64, after: bool) {
         let rtl = self.project.rtl;
         let p = self.page_mut();
-        let Some(i) = p.panels.iter().position(|k| k.id == id) else { return };
+        let Some(i) = p.panels.iter().position(|k| k.id == id) else {
+            return;
+        };
         // The place in the layout is shared, not the shape with its stamps.
         let home = crate::fit::homes(&p.panels[i..=i]).remove(0);
         let b = home.bbox();
         let mut new = Panel::new(b.poly());
         {
             let k = &p.panels[i];
-            (new.border, new.border_w, new.border_color, new.radius, new.fill) = (k.border, k.border_w, k.border_color, k.radius, k.fill);
+            (
+                new.border,
+                new.border_w,
+                new.border_color,
+                new.radius,
+                new.fill,
+            ) = (k.border, k.border_w, k.border_color, k.radius, k.fill);
         }
         if p.kind == PageKind::Webtoon {
             let d = b.h() + p.gutter_y;
@@ -225,13 +279,23 @@ impl App {
             let second = after != (wide && rtl);
             let (old, free) = if second { (a, z) } else { (z, a) };
             // A slanted panel keeps its shape in both halves.
-            let fit = |r: crate::model::Rect, q: &[P]| q.iter().map(|v| [r.x0 + (v[0] - b.x0) / b.w() * r.w(), r.y0 + (v[1] - b.y0) / b.h() * r.h()]).collect::<Vec<P>>();
+            let fit = |r: crate::model::Rect, q: &[P]| {
+                q.iter()
+                    .map(|v| {
+                        [
+                            r.x0 + (v[0] - b.x0) / b.w() * r.w(),
+                            r.y0 + (v[1] - b.y0) / b.h() * r.h(),
+                        ]
+                    })
+                    .collect::<Vec<P>>()
+            };
             let k = &mut p.panels[i];
             (new.poly, new.arcs) = (fit(free, &home.poly), home.arcs.clone());
             let was = k.clone();
             k.poly = fit(old, &k.poly);
             k.carry(&was, |v| fit(old, &[v])[0]);
-            k.objects_mut().for_each(|o| crate::convert::remap(o, b, old));
+            k.objects_mut()
+                .for_each(|o| crate::convert::remap(o, b, old));
         }
         let me = new.id;
         p.panels.insert(if after { i + 1 } else { i }, new);
@@ -240,7 +304,11 @@ impl App {
     }
 
     pub fn nudge(&mut self, d: P) {
-        let free: Vec<u64> = self.picked().into_iter().filter(|id| !self.page().fixed(*id)).collect();
+        let free: Vec<u64> = self
+            .picked()
+            .into_iter()
+            .filter(|id| !self.page().fixed(*id))
+            .collect();
         for id in &free {
             if let Some(o) = self.page_mut().object_mut(*id) {
                 o.pos = add(o.pos, d);
@@ -256,7 +324,12 @@ impl App {
             self.rehome(*id);
             self.fetch_back(*id);
         }
-        let moved: Vec<u64> = ids.iter().zip(&was).filter(|(id, w)| self.page().owner(**id) != **w).map(|(id, _)| *id).collect();
+        let moved: Vec<u64> = ids
+            .iter()
+            .zip(&was)
+            .filter(|(id, w)| self.page().owner(**id) != **w)
+            .map(|(id, _)| *id)
+            .collect();
         if !moved.is_empty() {
             aim::retarget(self.page_mut(), &moved);
         }
@@ -264,9 +337,22 @@ impl App {
 
     pub fn many_props(&mut self, ui: &mut Ui) {
         let all: Vec<Object> = self.picked_objects();
-        super::widgets::title(ui, &tf("Selected objects: {}", &[&all.len()]), tr("Drag one and all of them move. Shift and click adds or removes."));
+        super::widgets::title(
+            ui,
+            &tf("Selected objects: {}", &[&all.len()]),
+            tr("Drag one and all of them move. Shift and click adds or removes."),
+        );
         // Several characters at once get the same outfit and colours; faces and poses stay.
-        let people: Vec<(u64, assets::CharSpec)> = all.iter().filter_map(|o| if let Kind::Character(c) = &o.kind { Some((o.id, c.clone())) } else { None }).collect();
+        let people: Vec<(u64, assets::CharSpec)> = all
+            .iter()
+            .filter_map(|o| {
+                if let Kind::Character(c) = &o.kind {
+                    Some((o.id, c.clone()))
+                } else {
+                    None
+                }
+            })
+            .collect();
         if people.len() == all.len() {
             super::widgets::section(ui, "Shared face, pose and look");
             let old = people[0].1.clone();
@@ -278,7 +364,11 @@ impl App {
             }
         }
         // Several texts at once get the same letters; the words stay.
-        let texts: Vec<Object> = all.iter().filter(|o| letters(&o.kind).is_some()).cloned().collect();
+        let texts: Vec<Object> = all
+            .iter()
+            .filter(|o| letters(&o.kind).is_some())
+            .cloned()
+            .collect();
         if texts.len() == all.len() {
             super::widgets::section(ui, "Shared letters");
             let old = letters(&texts[0].kind).cloned().expect("a text");
@@ -312,7 +402,10 @@ impl App {
         });
         if all.len() > 2 {
             ui.horizontal(|ui| {
-                for (name, axis) in [(tr("Space out sideways"), 0), (tr("Space out up and down"), 1)] {
+                for (name, axis) in [
+                    (tr("Space out sideways"), 0),
+                    (tr("Space out up and down"), 1),
+                ] {
                     if ui.button(name).clicked() {
                         spread(&boxes, axis, &mut moves);
                     }
@@ -340,7 +433,11 @@ impl App {
         });
         ui.horizontal_wrapped(|ui| {
             let one = all[0].group != 0 && all.iter().all(|o| o.group == all[0].group);
-            if ui.button(if one { tr("Ungroup") } else { tr("Group") }).on_hover_text("Ctrl+G").clicked() {
+            if ui
+                .button(if one { tr("Ungroup") } else { tr("Group") })
+                .on_hover_text("Ctrl+G")
+                .clicked()
+            {
                 self.regroup();
             }
             if ui.button(tr("Duplicate")).clicked() {
@@ -350,15 +447,29 @@ impl App {
                 self.delete_selection();
             }
         });
-        ui.label(RichText::new(tr("A group is selected with one click.")).size(12.0).color(theme::muted()));
+        ui.label(
+            RichText::new(tr("A group is selected with one click."))
+                .size(12.0)
+                .color(theme::muted()),
+        );
     }
 
     pub fn align_buttons(&mut self, ui: &mut Ui) {
-            for (name, key, axis, k) in [("Left", "Alt+A", 0, 0.0), ("Centres in a column", "Alt+H", 0, 0.5), ("Right", "Alt+D", 0, 1.0), ("Top", "Alt+W", 1, 0.0), ("Centres in a row", "Alt+V", 1, 0.5), ("Bottom", "Alt+S", 1, 1.0)] {
-                if align_icon(ui, axis, k).on_hover_text(format!("{}   {key}", tr(name))).clicked() {
-                    self.align(axis, k);
-                }
+        for (name, key, axis, k) in [
+            ("Left", "Alt+A", 0, 0.0),
+            ("Centres in a column", "Alt+H", 0, 0.5),
+            ("Right", "Alt+D", 0, 1.0),
+            ("Top", "Alt+W", 1, 0.0),
+            ("Centres in a row", "Alt+V", 1, 0.5),
+            ("Bottom", "Alt+S", 1, 1.0),
+        ] {
+            if align_icon(ui, axis, k)
+                .on_hover_text(format!("{}   {key}", tr(name)))
+                .clicked()
+            {
+                self.align(axis, k);
             }
+        }
     }
 
     /// Lines up the selected objects: `k` 0 is the left or upper edge, 1 the other one.
@@ -369,7 +480,13 @@ impl App {
         }
         let boxes: Vec<crate::model::Rect> = all.iter().map(|o| bbox(&o.corners())).collect();
         let whole = boxes.iter().skip(1).fold(boxes[0], |a, b| a.union(b));
-        let at = |r: &crate::model::Rect| if axis == 0 { r.x0 + r.w() * k } else { r.y0 + r.h() * k };
+        let at = |r: &crate::model::Rect| {
+            if axis == 0 {
+                r.x0 + r.w() * k
+            } else {
+                r.y0 + r.h() * k
+            }
+        };
         for (o, b) in all.iter().zip(&boxes) {
             if let Some(x) = self.page_mut().object_mut(o.id).filter(|o| !o.locked) {
                 x.pos[axis] += at(&whole) - at(b);
@@ -415,30 +532,63 @@ fn letters_mut(k: &mut Kind) -> Option<&mut TextStyle> {
 fn align_icon(ui: &mut Ui, axis: usize, k: f32) -> egui::Response {
     let r = ui.add_sized([36.0, 28.0], egui::Button::new(""));
     let c = r.rect.center();
-    let turn = |x: f32, y: f32| if axis == 0 { egui::vec2(x, y) } else { egui::vec2(y, x) };
+    let turn = |x: f32, y: f32| {
+        if axis == 0 {
+            egui::vec2(x, y)
+        } else {
+            egui::vec2(y, x)
+        }
+    };
     let ink = egui::Stroke::new(1.5, theme::ink());
     let line = k * 14.0 - 7.0;
-    ui.painter().line_segment([c + turn(line, -8.0), c + turn(line, 8.0)], ink);
+    ui.painter()
+        .line_segment([c + turn(line, -8.0), c + turn(line, 8.0)], ink);
     for (y, w) in [(-3.5, 13.0), (3.5, 8.0)] {
         let x = line - w * (k - 0.5);
-        ui.painter().rect_filled(egui::Rect::from_center_size(c + turn(x, y), turn(w, 4.0)), 1, theme::muted());
+        ui.painter().rect_filled(
+            egui::Rect::from_center_size(c + turn(x, y), turn(w, 4.0)),
+            1,
+            theme::muted(),
+        );
     }
     r
 }
 
 /// The key next to an item of the menu.
 fn shortcut(name: &str) -> &'static str {
-    [("Copy", "Ctrl+C"), ("Duplicate", "Ctrl+D"), ("Paste", "Ctrl+V"), ("Copy the panel", "Ctrl+C"), ("Paste into the panel", "Ctrl+V"), ("Paste and replace", "Ctrl+Shift+R"), ("Bring to front", "Ctrl+]"), ("Send to back", "Ctrl+["), ("Mirror", "H"), ("Group or ungroup", "Ctrl+G"), ("Delete", "Del")].into_iter().find(|x| tr(x.0) == name).map_or("", |x| x.1)
+    [
+        ("Copy", "Ctrl+C"),
+        ("Duplicate", "Ctrl+D"),
+        ("Paste", "Ctrl+V"),
+        ("Copy the panel", "Ctrl+C"),
+        ("Paste into the panel", "Ctrl+V"),
+        ("Paste and replace", "Ctrl+Shift+R"),
+        ("Bring to front", "Ctrl+]"),
+        ("Send to back", "Ctrl+["),
+        ("Mirror", "H"),
+        ("Group or ungroup", "Ctrl+G"),
+        ("Delete", "Del"),
+    ]
+    .into_iter()
+    .find(|x| tr(x.0) == name)
+    .map_or("", |x| x.1)
 }
 
 /// Equal gaps between rectangles; the outer ones stay in place.
 fn spread(boxes: &[crate::model::Rect], axis: usize, moves: &mut [P]) {
     let lo = |i: usize| if axis == 0 { boxes[i].x0 } else { boxes[i].y0 };
-    let size = |i: usize| if axis == 0 { boxes[i].w() } else { boxes[i].h() };
+    let size = |i: usize| {
+        if axis == 0 {
+            boxes[i].w()
+        } else {
+            boxes[i].h()
+        }
+    };
     let mut order: Vec<usize> = (0..boxes.len()).collect();
     order.sort_by(|&a, &b| (lo(a) + size(a) / 2.0).total_cmp(&(lo(b) + size(b) / 2.0)));
     let (first, last) = (order[0], order[order.len() - 1]);
-    let gap = (lo(last) + size(last) - lo(first) - order.iter().map(|&i| size(i)).sum::<f32>()) / (order.len() - 1) as f32;
+    let gap = (lo(last) + size(last) - lo(first) - order.iter().map(|&i| size(i)).sum::<f32>())
+        / (order.len() - 1) as f32;
     let mut at = lo(first);
     for i in order {
         moves[i][axis] = at - lo(i);
@@ -452,10 +602,20 @@ mod tests {
     fn content_follows_its_panel_into_a_half() {
         // Moving the contents to half a panel keeps their place relative to the frame.
         use crate::model::*;
-        let (a, b) = (Rect::new(10.0, 10.0, 200.0, 90.0), Rect::new(10.0, 10.0, 103.5, 90.0));
-        let mut o = Object::new("t", [105.0, 50.0], [20.0, 40.0], Kind::Text(TextObj::plain("t")));
+        let (a, b) = (
+            Rect::new(10.0, 10.0, 200.0, 90.0),
+            Rect::new(10.0, 10.0, 103.5, 90.0),
+        );
+        let mut o = Object::new(
+            "t",
+            [105.0, 50.0],
+            [20.0, 40.0],
+            Kind::Text(TextObj::plain("t")),
+        );
         crate::convert::remap(&mut o, a, b);
-        assert!((o.pos[0] - 56.75).abs() < 0.01 && (o.pos[1] - 50.0).abs() < 0.01 && o.size[1] <= 40.01);
+        assert!(
+            (o.pos[0] - 56.75).abs() < 0.01 && (o.pos[1] - 50.0).abs() < 0.01 && o.size[1] <= 40.01
+        );
     }
 
     use super::*;
@@ -463,7 +623,11 @@ mod tests {
 
     #[test]
     fn equal_gaps_keep_the_ends() {
-        let b = [Rect::new(0.0, 0.0, 10.0, 5.0), Rect::new(80.0, 0.0, 100.0, 5.0), Rect::new(12.0, 0.0, 22.0, 5.0)];
+        let b = [
+            Rect::new(0.0, 0.0, 10.0, 5.0),
+            Rect::new(80.0, 0.0, 100.0, 5.0),
+            Rect::new(12.0, 0.0, 22.0, 5.0),
+        ];
         let mut m = vec![[0.0; 2]; 3];
         spread(&b, 0, &mut m);
         assert_eq!((m[0][0], m[1][0], m[2][0]), (0.0, 0.0, 28.0));

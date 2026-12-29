@@ -26,7 +26,11 @@ fn at(c: &Cubic, t: f32) -> P {
 }
 
 fn halves(c: &Cubic, t: f32) -> (Cubic, Cubic) {
-    let (a, b, d) = (lerp(c[0], c[1], t), lerp(c[1], c[2], t), lerp(c[2], c[3], t));
+    let (a, b, d) = (
+        lerp(c[0], c[1], t),
+        lerp(c[1], c[2], t),
+        lerp(c[2], c[3], t),
+    );
     let (e, f) = (lerp(a, b, t), lerp(b, d, t));
     let m = lerp(e, f, t);
     ([c[0], a, e, m], [m, f, d, c[3]])
@@ -34,13 +38,19 @@ fn halves(c: &Cubic, t: f32) -> (Cubic, Cubic) {
 
 fn part(c: &Cubic, a: f32, b: f32) -> Cubic {
     let left = halves(c, b).0;
-    if a <= 0.0 { left } else { halves(&left, (a / b.max(1e-6)).min(1.0)).1 }
+    if a <= 0.0 {
+        left
+    } else {
+        halves(&left, (a / b.max(1e-6)).min(1.0)).1
+    }
 }
 
 /// Edge `e` as a curve. A straight one has its handles at one third and two thirds.
 pub fn cubic(v: &[Node], e: usize) -> Cubic {
     let (a, b) = (v[e].p, v[(e + 1) % v.len()].p);
-    let [c, d] = v[e].out.unwrap_or([lerp(a, b, 1.0 / 3.0), lerp(a, b, 2.0 / 3.0)]);
+    let [c, d] = v[e]
+        .out
+        .unwrap_or([lerp(a, b, 1.0 / 3.0), lerp(a, b, 2.0 / 3.0)]);
     [a, c, d, b]
 }
 
@@ -81,10 +91,17 @@ impl Panel {
                 i += 1;
                 continue;
             }
-            let (x, y, b) = (self.poly[i + STEPS / 3], self.poly[i + STEPS * 2 / 3], self.poly[(i + STEPS) % n]);
+            let (x, y, b) = (
+                self.poly[i + STEPS / 3],
+                self.poly[i + STEPS * 2 / 3],
+                self.poly[(i + STEPS) % n],
+            );
             let c = [0, 1].map(|k| (18.0 * x[k] - 9.0 * y[k] - 5.0 * p[k] + 2.0 * b[k]) / 6.0);
             let d = [0, 1].map(|k| (18.0 * y[k] - 9.0 * x[k] - 5.0 * b[k] + 2.0 * p[k]) / 6.0);
-            out.push(Node { p, out: Some([c, d]) });
+            out.push(Node {
+                p,
+                out: Some([c, d]),
+            });
             i += STEPS;
         }
         out
@@ -126,7 +143,11 @@ impl Panel {
 
     /// Vertices without the points inside curves.
     pub fn corners(&self) -> Vec<P> {
-        if self.arcs.is_empty() { self.poly.clone() } else { self.nodes().iter().map(|n| n.p).collect() }
+        if self.arcs.is_empty() {
+            self.poly.clone()
+        } else {
+            self.nodes().iter().map(|n| n.p).collect()
+        }
     }
 
     /// Moves the vertices; the curves travel with them.
@@ -155,8 +176,21 @@ impl Panel {
             (0..=k).map(|i| at(&c, i as f32 / k as f32)).collect()
         };
         let mut lines: Vec<Vec<P>> = (0..n).map(line).collect();
-        let long: Vec<f32> = lines.iter().map(|l| l.windows(2).map(|w| len(sub(w[1], w[0]))).sum()).collect();
-        let cut: Vec<f32> = (0..n).map(|i| if smooth(&v, i) { 0.0 } else { self.radius.min(long[i] / 2.0).min(long[(i + n - 1) % n] / 2.0) }).collect();
+        let long: Vec<f32> = lines
+            .iter()
+            .map(|l| l.windows(2).map(|w| len(sub(w[1], w[0]))).sum())
+            .collect();
+        let cut: Vec<f32> = (0..n)
+            .map(|i| {
+                if smooth(&v, i) {
+                    0.0
+                } else {
+                    self.radius
+                        .min(long[i] / 2.0)
+                        .min(long[(i + n - 1) % n] / 2.0)
+                }
+            })
+            .collect();
         for e in 0..n {
             shorten(&mut lines[e], cut[e]);
             lines[e].reverse();
@@ -166,7 +200,10 @@ impl Panel {
         let mut out = vec![];
         for i in 0..n {
             if cut[i] > 0.0 {
-                let (p, q) = (lines[(i + n - 1) % n].last().copied().unwrap_or(v[i].p), lines[i][0]);
+                let (p, q) = (
+                    lines[(i + n - 1) % n].last().copied().unwrap_or(v[i].p),
+                    lines[i][0],
+                );
                 geom::corner(&mut out, p, v[i].p, q);
             }
             out.extend(&lines[i][..lines[i].len() - 1]);
@@ -195,7 +232,14 @@ fn shorten(l: &mut Vec<P>, r: f32) {
 pub fn slide(v: &[Node], to: &[P]) -> Vec<Node> {
     let n = v.len();
     let d: Vec<P> = v.iter().zip(to).map(|(a, b)| sub(*b, a.p)).collect();
-    (0..n).map(|i| Node { p: to[i], out: v[i].out.map(|[a, b]| [add(a, d[i]), add(b, d[(i + 1) % n])]) }).collect()
+    (0..n)
+        .map(|i| Node {
+            p: to[i],
+            out: v[i]
+                .out
+                .map(|[a, b]| [add(a, d[i]), add(b, d[(i + 1) % n])]),
+        })
+        .collect()
 }
 
 /// Directions in and out at a point.
@@ -216,7 +260,10 @@ fn tidy(v: &mut [Node], e: usize) {
     let c = cubic(v, e);
     let d = sub(c[3], c[0]);
     let l = dot(d, d).max(1e-9);
-    let on = |p: P| cross(sub(p, c[0]), norm(d)).abs() < 0.03 && (-0.1..1.1).contains(&(dot(sub(p, c[0]), d) / l));
+    let on = |p: P| {
+        cross(sub(p, c[0]), norm(d)).abs() < 0.03
+            && (-0.1..1.1).contains(&(dot(sub(p, c[0]), d) / l))
+    };
     if on(c[1]) && on(c[2]) {
         v[e].out = None;
     }
@@ -227,7 +274,13 @@ pub fn split(v: &mut Vec<Node>, e: usize, t: f32) -> usize {
     let (a, b) = halves(&cubic(v, e), t.clamp(0.02, 0.98));
     let bent = v[e].out.is_some();
     v[e].out = bent.then_some([a[1], a[2]]);
-    v.insert(e + 1, Node { p: a[3], out: bent.then_some([b[1], b[2]]) });
+    v.insert(
+        e + 1,
+        Node {
+            p: a[3],
+            out: bent.then_some([b[1], b[2]]),
+        },
+    );
     e + 1
 }
 
@@ -240,9 +293,16 @@ pub fn remove(v: &mut Vec<Node>, i: usize) -> bool {
     let h = (i + n - 1) % n;
     if v[i].out.is_some() || v[h].out.is_some() {
         let (a, b) = (cubic(v, h), cubic(v, i));
-        let l = |c: &Cubic| (0..8).map(|k| len(sub(at(c, (k + 1) as f32 / 8.0), at(c, k as f32 / 8.0)))).sum::<f32>();
+        let l = |c: &Cubic| {
+            (0..8)
+                .map(|k| len(sub(at(c, (k + 1) as f32 / 8.0), at(c, k as f32 / 8.0))))
+                .sum::<f32>()
+        };
         let t = (l(&a) / (l(&a) + l(&b)).max(1e-6)).clamp(0.05, 0.95);
-        v[h].out = Some([add(a[0], mul(sub(a[1], a[0]), 1.0 / t)), add(b[3], mul(sub(b[2], b[3]), 1.0 / (1.0 - t)))]);
+        v[h].out = Some([
+            add(a[0], mul(sub(a[1], a[0]), 1.0 / t)),
+            add(b[3], mul(sub(b[2], b[3]), 1.0 / (1.0 - t))),
+        ]);
     }
     v.remove(i);
     let h = if h > i { h - 1 } else { h };
@@ -332,7 +392,10 @@ pub fn arc(v: &mut [Node], e: usize, k: f32) {
     let d = sub(c[3], c[0]);
     let sign = if geom::area(&flat(v).0) >= 0.0 { k } else { -k };
     let n = mul([d[1], -d[0]], sign);
-    v[e].out = Some([add(lerp(c[0], c[3], 1.0 / 3.0), n), add(lerp(c[0], c[3], 2.0 / 3.0), n)]);
+    v[e].out = Some([
+        add(lerp(c[0], c[3], 1.0 / 3.0), n),
+        add(lerp(c[0], c[3], 2.0 / 3.0), n),
+    ]);
 }
 
 /// Distance from the edge and the place on it.
@@ -341,7 +404,10 @@ pub fn nearest(v: &[Node], e: usize, p: P) -> (f32, f32) {
     let k = if v[e].out.is_some() { STEPS } else { 1 };
     let mut best = (f32::MAX, 0.0);
     for i in 0..k {
-        let (a, b) = (at(&c, i as f32 / k as f32), at(&c, (i + 1) as f32 / k as f32));
+        let (a, b) = (
+            at(&c, i as f32 / k as f32),
+            at(&c, (i + 1) as f32 / k as f32),
+        );
         let ab = sub(b, a);
         let s = (dot(sub(p, a), ab) / dot(ab, ab).max(1e-9)).clamp(0.0, 1.0);
         let d = len(sub(p, lerp(a, b, s)));
@@ -371,7 +437,11 @@ pub fn clip(v: &[Node], o: P, n: P) -> Vec<Vec<Node>> {
             }
             for _ in 0..24 {
                 let m = (a + b) / 2.0;
-                if side(at(&c, m)) * sa > 0.0 { a = m } else { b = m }
+                if side(at(&c, m)) * sa > 0.0 {
+                    a = m
+                } else {
+                    b = m
+                }
             }
             cuts.push((a + b) / 2.0);
         }
@@ -389,7 +459,14 @@ pub fn clip(v: &[Node], o: P, n: P) -> Vec<Vec<Node>> {
     let touch = |a: &Cubic, b: &Cubic| len(sub(b[0], a[3])) < 1e-3;
     let k = keep.len();
     let Some(first) = (0..k).find(|&i| !touch(&keep[(i + k - 1) % k].0, &keep[i].0)) else {
-        return vec![lean(keep.iter().map(|(c, bent)| Node { p: c[0], out: bent.then_some([c[1], c[2]]) }).collect())];
+        return vec![lean(
+            keep.iter()
+                .map(|(c, bent)| Node {
+                    p: c[0],
+                    out: bent.then_some([c[1], c[2]]),
+                })
+                .collect(),
+        )];
     };
     let mut runs: Vec<Vec<(Cubic, bool)>> = vec![];
     for i in 0..k {
@@ -401,7 +478,11 @@ pub fn clip(v: &[Node], o: P, n: P) -> Vec<Vec<Node>> {
     }
     // The ends lie on the cut line. The inside of the panel is between the first and second, third and fourth, and so on.
     let u = |p: P| cross(sub(p, o), n);
-    let mut ends: Vec<(f32, usize, bool)> = runs.iter().enumerate().flat_map(|(i, r)| [(u(r[0].0[0]), i, false), (u(r[r.len() - 1].0[3]), i, true)]).collect();
+    let mut ends: Vec<(f32, usize, bool)> = runs
+        .iter()
+        .enumerate()
+        .flat_map(|(i, r)| [(u(r[0].0[0]), i, false), (u(r[r.len() - 1].0[3]), i, true)])
+        .collect();
     ends.sort_by(|a, b| a.0.total_cmp(&b.0));
     let next = |i: usize| {
         let at = ends.iter().position(|e| e.1 == i && e.2).unwrap_or(0);
@@ -414,8 +495,14 @@ pub fn clip(v: &[Node], o: P, n: P) -> Vec<Vec<Node>> {
         let (mut i, mut ring) = (start, vec![]);
         while !done[i] {
             done[i] = true;
-            ring.extend(runs[i].iter().map(|(c, bent)| Node { p: c[0], out: bent.then_some([c[1], c[2]]) }));
-            ring.push(Node { p: runs[i][runs[i].len() - 1].0[3], out: None });
+            ring.extend(runs[i].iter().map(|(c, bent)| Node {
+                p: c[0],
+                out: bent.then_some([c[1], c[2]]),
+            }));
+            ring.push(Node {
+                p: runs[i][runs[i].len() - 1].0[3],
+                out: None,
+            });
             i = next(i);
         }
         if ring.len() > 2 {
@@ -433,7 +520,12 @@ fn lean(mut v: Vec<Node>) -> Vec<Node> {
         let h = (i + n - 1) % n;
         let (a, b) = ways(&v, i);
         let twin = v[i].out.is_none() && len(sub(v[(i + 1) % n].p, v[i].p)) < 1e-3;
-        if twin || (v[i].out.is_none() && v[h].out.is_none() && cross(a, b).abs() < 1e-4 && dot(a, b) > 0.0) {
+        if twin
+            || (v[i].out.is_none()
+                && v[h].out.is_none()
+                && cross(a, b).abs() < 1e-4
+                && dot(a, b) > 0.0)
+        {
             v.remove(i);
         } else {
             i += 1;
@@ -455,11 +547,17 @@ pub fn fit(poly: &[P], tol: f32) -> Vec<Node> {
     let mut order = long.clone();
     order.sort_by(f32::total_cmp);
     let big = (order[n / 2] * 5.0).max(2.0);
-    let sharp: Vec<bool> = (0..n).map(|i| dot(norm(sub(p(i), p(i + n - 1))), norm(sub(p(i + 1), p(i)))) < 0.906).collect();
-    let mut stop: Vec<bool> = (0..n).map(|i| sharp[i] || long[i] > big || long[(i + n - 1) % n] > big).collect();
+    let sharp: Vec<bool> = (0..n)
+        .map(|i| dot(norm(sub(p(i), p(i + n - 1))), norm(sub(p(i + 1), p(i)))) < 0.906)
+        .collect();
+    let mut stop: Vec<bool> = (0..n)
+        .map(|i| sharp[i] || long[i] > big || long[(i + n - 1) % n] > big)
+        .collect();
     for axis in 0..2 {
         for sign in [1.0, -1.0] {
-            let i = (0..n).max_by(|a, b| (poly[*a][axis] * sign).total_cmp(&(poly[*b][axis] * sign))).unwrap_or(0);
+            let i = (0..n)
+                .max_by(|a, b| (poly[*a][axis] * sign).total_cmp(&(poly[*b][axis] * sign)))
+                .unwrap_or(0);
             if !(0..5).any(|k| stop[(i + n + k - 2) % n]) {
                 stop[i] = true;
             }
@@ -473,8 +571,16 @@ pub fn fit(poly: &[P], tol: f32) -> Vec<Node> {
             b += n;
         }
         let pts: Vec<P> = (a..=b).map(p).collect();
-        let from = if sharp[a] { sub(p(a + 1), p(a)) } else { sub(p(a + 1), p(a + n - 1)) };
-        let to = if sharp[b % n] { sub(p(b - 1), p(b)) } else { sub(p(b - 1), p(b + 1)) };
+        let from = if sharp[a] {
+            sub(p(a + 1), p(a))
+        } else {
+            sub(p(a + 1), p(a + n - 1))
+        };
+        let to = if sharp[b % n] {
+            sub(p(b - 1), p(b))
+        } else {
+            sub(p(b - 1), p(b + 1))
+        };
         fit_run(&pts, norm(from), norm(to), tol, &mut out);
     }
     if out.len() < 3 { plain(poly) } else { out }
@@ -483,7 +589,9 @@ pub fn fit(poly: &[P], tol: f32) -> Vec<Node> {
 fn fit_run(pts: &[P], from: P, to: P, tol: f32, out: &mut Vec<Node>) {
     let (a, b) = (pts[0], pts[pts.len() - 1]);
     let dir = norm(sub(b, a));
-    if pts.len() == 2 || (len(sub(b, a)) > 1e-3 && pts.iter().all(|p| cross(sub(*p, a), dir).abs() < 0.02)) {
+    if pts.len() == 2
+        || (len(sub(b, a)) > 1e-3 && pts.iter().all(|p| cross(sub(*p, a), dir).abs() < 0.02))
+    {
         out.push(Node { p: a, out: None });
         return;
     }
@@ -505,7 +613,11 @@ fn fit_run(pts: &[P], from: P, to: P, tol: f32, out: &mut Vec<Node>) {
                 m.min(len(sub(*p, add(w[0], mul(d, t)))))
             })
         };
-        pts.iter().map(gap).enumerate().max_by(|x, y| x.1.total_cmp(&y.1)).unwrap_or((0, 0.0))
+        pts.iter()
+            .map(gap)
+            .enumerate()
+            .max_by(|x, y| x.1.total_cmp(&y.1))
+            .unwrap_or((0, 0.0))
     };
     for _ in 0..8 {
         // Least squares with fixed directions at the ends.
@@ -519,7 +631,14 @@ fn fit_run(pts: &[P], from: P, to: P, tol: f32, out: &mut Vec<Node>) {
             x = [x[0] + dot(e, r), x[1] + dot(f, r)];
         }
         let det = c[0] * c[2] - c[1] * c[1];
-        let (mut k, mut l) = if det.abs() > 1e-9 { ((x[0] * c[2] - x[1] * c[1]) / det, (x[1] * c[0] - x[0] * c[1]) / det) } else { (0.0, 0.0) };
+        let (mut k, mut l) = if det.abs() > 1e-9 {
+            (
+                (x[0] * c[2] - x[1] * c[1]) / det,
+                (x[1] * c[0] - x[0] * c[1]) / det,
+            )
+        } else {
+            (0.0, 0.0)
+        };
         if k < total * 0.01 || l < total * 0.01 || k > total * 2.0 || l > total * 2.0 {
             (k, l) = (total / 3.0, total / 3.0);
         }
@@ -542,7 +661,10 @@ fn fit_run(pts: &[P], from: P, to: P, tol: f32, out: &mut Vec<Node>) {
     // A quarter of an ellipse has known handle lengths: a part of the way to where the tangents meet.
     let turn = cross(from, to);
     if worst.0 >= tol && turn.abs() > 0.1 {
-        let (k, l) = (cross(sub(b, a), to) / turn * 0.5523, cross(sub(b, a), from) / turn * 0.5523);
+        let (k, l) = (
+            cross(sub(b, a), to) / turn * 0.5523,
+            cross(sub(b, a), from) / turn * 0.5523,
+        );
         if k > 0.0 && l > 0.0 {
             let q = [a, add(a, mul(from, k)), add(b, mul(to, l)), b];
             let f = far(&q);
@@ -555,15 +677,32 @@ fn fit_run(pts: &[P], from: P, to: P, tol: f32, out: &mut Vec<Node>) {
     let mut step = total * 0.1;
     while (tol..tol * 12.0).contains(&worst.0) && step > total * 0.002 {
         let (k, l) = (len(sub(best[1], a)), len(sub(best[2], b)));
-        let near = [(step, 0.0), (-step, 0.0), (0.0, step), (0.0, -step), (step, -step), (-step, step), (step, step), (-step, -step)];
-        let found = near.iter().filter(|d| k + d.0 > 0.0 && l + d.1 > 0.0).map(|d| [a, add(a, mul(from, k + d.0)), add(b, mul(to, l + d.1)), b]).map(|q| (far(&q), q)).min_by(|x, y| x.0.1.total_cmp(&y.0.1));
+        let near = [
+            (step, 0.0),
+            (-step, 0.0),
+            (0.0, step),
+            (0.0, -step),
+            (step, -step),
+            (-step, step),
+            (step, step),
+            (-step, -step),
+        ];
+        let found = near
+            .iter()
+            .filter(|d| k + d.0 > 0.0 && l + d.1 > 0.0)
+            .map(|d| [a, add(a, mul(from, k + d.0)), add(b, mul(to, l + d.1)), b])
+            .map(|q| (far(&q), q))
+            .min_by(|x, y| x.0.1.total_cmp(&y.0.1));
         match found {
             Some((f, q)) if f.1 < worst.0 => (worst, best) = ((f.1, f.0), q),
             _ => step *= 0.5,
         }
     }
     if worst.0 < tol {
-        out.push(Node { p: a, out: Some([best[1], best[2]]) });
+        out.push(Node {
+            p: a,
+            out: Some([best[1], best[2]]),
+        });
         return;
     }
     let m = worst.1.clamp(1, pts.len() - 2);
@@ -604,7 +743,10 @@ impl Look {
             }
         }
         let u = |q: P| dot(q, self.along);
-        let (lo, hi) = bits.iter().flat_map(|b| [u(b.3), u(b.4)]).fold((f32::MAX, f32::MIN), |m, x| (m.0.min(x), m.1.max(x)));
+        let (lo, hi) = bits
+            .iter()
+            .flat_map(|b| [u(b.3), u(b.4)])
+            .fold((f32::MAX, f32::MIN), |m, x| (m.0.min(x), m.1.max(x)));
         let x = u(p);
         if x < lo - 1.5 || x > hi + 1.5 {
             return None;
@@ -616,7 +758,11 @@ impl Look {
                 let k = (x - u(*a)) / (u(*b) - u(*a));
                 (-1e-3..=1.001).contains(&k).then(|| {
                     let k = k.clamp(0.0, 1.0);
-                    Hit { e: *e, t: s + (t - s) * k, p: lerp(*a, *b, k) }
+                    Hit {
+                        e: *e,
+                        t: s + (t - s) * k,
+                        p: lerp(*a, *b, k),
+                    }
                 })
             })
             .filter(|q| dot(q.p, self.up) <= h + 0.3)
@@ -656,26 +802,47 @@ impl Look {
 
 /// New shapes of the panels facing the changed edges of panel `i`,
 /// so that the gutter stays even. `old` and `new` have the same points.
-pub fn follow(panels: &[Panel], i: usize, old: &[Node], new: &[Node], gutter: impl Fn(P) -> f32) -> Vec<(usize, Vec<Node>)> {
+pub fn follow(
+    panels: &[Panel],
+    i: usize,
+    old: &[Node],
+    new: &[Node],
+    gutter: impl Fn(P) -> f32,
+) -> Vec<(usize, Vec<Node>)> {
     let n = old.len();
     let changed: Vec<bool> = (0..n).map(|e| cubic(old, e) != cubic(new, e)).collect();
-    let Some(first) = (0..n).find(|&e| changed[e] && !changed[(e + n - 1) % n]) else { return vec![] };
+    let Some(first) = (0..n).find(|&e| changed[e] && !changed[(e + n - 1) % n]) else {
+        return vec![];
+    };
     let count = (0..n).take_while(|k| changed[(first + k) % n]).count();
     if new.len() != n || changed.iter().filter(|c| **c).count() != count {
         return vec![];
     }
-    let sign_of = |v: &[Node]| if geom::area(&flat(v).0) >= 0.0 { 1.0 } else { -1.0 };
+    let sign_of = |v: &[Node]| {
+        if geom::area(&flat(v).0) >= 0.0 {
+            1.0
+        } else {
+            -1.0
+        }
+    };
     let sign = sign_of(old);
     let run = sub(old[(first + count) % n].p, old[first].p);
     let up = mul(norm([run[1], -run[0]]), sign);
-    let axis = if up[0].abs() > up[1].abs() { [up[0].signum(), 0.0] } else { [0.0, up[1].signum()] };
+    let axis = if up[0].abs() > up[1].abs() {
+        [up[0].signum(), 0.0]
+    } else {
+        [0.0, up[1].signum()]
+    };
     // A corner of a panel is not the same as a point added on an edge.
     let corner = (1..count).any(|k| {
         let (a, b) = ways(old, (first + k) % n);
         dot(a, b) < 0.26
     });
     for up in [up, axis] {
-        let look = Look { along: [-up[1], up[0]], up };
+        let look = Look {
+            along: [-up[1], up[0]],
+            up,
+        };
         let most = gutter(up) * 1.3 + 0.5;
         let mut out = vec![];
         let mut covered = vec![false; n];
@@ -700,14 +867,22 @@ pub fn follow(panels: &[Panel], i: usize, old: &[Node], new: &[Node], gutter: im
                     })
                     .collect();
                 let Some(hits) = hits else { continue };
-                let (lo, hi) = hits.iter().fold((f32::MAX, f32::MIN), |m, h| (m.0.min(h.1), m.1.max(h.1)));
-                if hi - lo > 0.6 || lo < -0.3 || hi > most || !hits[1..8].iter().any(|h| changed[h.0.e]) {
+                let (lo, hi) = hits
+                    .iter()
+                    .fold((f32::MAX, f32::MIN), |m, h| (m.0.min(h.1), m.1.max(h.1)));
+                if hi - lo > 0.6
+                    || lo < -0.3
+                    || hi > most
+                    || !hits[1..8].iter().any(|h| changed[h.0.e])
+                {
                     continue;
                 }
                 hits[1..8].iter().for_each(|h| mine[h.0.e] = true);
                 ends[f] = Some((hits[0].0, hits[8].0, (lo + hi) / 2.0));
             }
-            if ends.iter().all(|e| e.is_none()) || (corner && !(0..n).all(|e| mine[e] || !changed[e])) {
+            if ends.iter().all(|e| e.is_none())
+                || (corner && !(0..n).all(|e| mine[e] || !changed[e]))
+            {
                 continue;
             }
             // The ends first, then the bend between them.
@@ -725,7 +900,10 @@ pub fn follow(panels: &[Panel], i: usize, old: &[Node], new: &[Node], gutter: im
                     ring.push(base[f]);
                     continue;
                 };
-                let (a, b) = ((a.e, look.after(old, new, a).0), (b.e, look.after(old, new, b).0));
+                let (a, b) = (
+                    (a.e, look.after(old, new, a).0),
+                    (b.e, look.after(old, new, b).0),
+                );
                 let same = sign == qs;
                 let mut path = walk(new, if same { b } else { a }, if same { a } else { b });
                 if same {
@@ -738,7 +916,10 @@ pub fn follow(panels: &[Panel], i: usize, old: &[Node], new: &[Node], gutter: im
                 }
                 for (k, (c, bent)) in path.iter().enumerate() {
                     let c = c.map(|p| add(p, mul(up, *h)));
-                    ring.push(Node { p: if k == 0 { base[f].p } else { c[0] }, out: bent.then_some([c[1], c[2]]) });
+                    ring.push(Node {
+                        p: if k == 0 { base[f].p } else { c[0] },
+                        out: bent.then_some([c[1], c[2]]),
+                    });
                 }
             }
             let area = geom::area(&flat(&ring).0);
@@ -790,16 +971,23 @@ mod tests {
     fn page(cuts: &[(P, P)]) -> Page {
         let mut p = Page::print("t", 210.0, 297.0);
         (p.gutter_x, p.gutter_y) = (5.0, 5.0);
-        cuts.iter().for_each(|(a, b)| assert_eq!(geom::knife(&mut p, *a, *b), 1));
+        cuts.iter()
+            .for_each(|(a, b)| assert_eq!(geom::knife(&mut p, *a, *b), 1));
         p
     }
 
     fn edge(k: &Panel, side: P) -> usize {
-        (0..k.poly.len()).find(|&i| dot(geom::edge_normal(&k.poly, i), side) > 0.9).unwrap()
+        (0..k.poly.len())
+            .find(|&i| dot(geom::edge_normal(&k.poly, i), side) > 0.9)
+            .unwrap()
     }
 
     fn gap(a: &Panel, b: &Panel) -> (f32, f32) {
-        a.poly.iter().filter(|p| p[1] > 90.0 && p[0] > 20.0 && p[0] < 190.0).map(|p| geom::dist_to_poly(&b.poly, *p)).fold((f32::MAX, 0.0), |m, d| (m.0.min(d), m.1.max(d)))
+        a.poly
+            .iter()
+            .filter(|p| p[1] > 90.0 && p[0] > 20.0 && p[0] < 190.0)
+            .map(|p| geom::dist_to_poly(&b.poly, *p))
+            .fold((f32::MAX, 0.0), |m, d| (m.0.min(d), m.1.max(d)))
     }
 
     #[test]
@@ -807,7 +995,10 @@ mod tests {
         let mut k = Panel::new(Rect::new(10.0, 10.0, 110.0, 60.0).poly());
         let v = bend(&k.nodes(), 1, 0.4, [15.0, 3.0], 0.0);
         k.set_nodes(&v);
-        assert_eq!((k.arcs.len(), k.corners().len(), k.poly.len()), (1, 4, 3 + STEPS));
+        assert_eq!(
+            (k.arcs.len(), k.corners().len(), k.poly.len()),
+            (1, 4, 3 + STEPS)
+        );
         crate::aim::shift(&mut k, [300.0, 7.0]);
         for (a, b) in k.nodes().iter().zip(&v) {
             assert!(len(sub(sub(a.p, b.p), [300.0, 7.0])) < 1e-3);
@@ -838,7 +1029,10 @@ mod tests {
 
     #[test]
     fn neighbours_bend_with_the_edge() {
-        let mut p = page(&[([0.0, 100.0], [210.0, 100.0]), ([100.0, 105.0], [100.0, 290.0])]);
+        let mut p = page(&[
+            ([0.0, 100.0], [210.0, 100.0]),
+            ([100.0, 105.0], [100.0, 290.0]),
+        ]);
         let g = |p: &Page, i: usize, new: &[Node]| {
             let old = p.panels[i].nodes();
             follow(&p.panels, i, &old, new, |n| geom::gutter_for(p, n))
@@ -851,7 +1045,12 @@ mod tests {
         p.panels[0].set_nodes(&new);
         f.into_iter().for_each(|(i, v)| p.panels[i].set_nodes(&v));
         for i in [1, 2] {
-            assert!(p.panels[i].poly.iter().all(|v| !geom::contains(&p.panels[0].poly, *v)));
+            assert!(
+                p.panels[i]
+                    .poly
+                    .iter()
+                    .all(|v| !geom::contains(&p.panels[0].poly, *v))
+            );
             assert!(p.panels[i].bbox().y0 > 102.0, "{:?}", p.panels[i].bbox());
         }
         // Going back to a straight line straightens the neighbours.
@@ -862,7 +1061,12 @@ mod tests {
         p.panels[0].set_nodes(&back);
         f.into_iter().for_each(|(i, v)| p.panels[i].set_nodes(&v));
         for i in [1, 2] {
-            assert!((p.panels[i].bbox().y0 - 102.5).abs() < 0.3 && p.panels[i].nodes().iter().all(|n| n.out.is_none()), "{:?}", p.panels[i].nodes());
+            assert!(
+                (p.panels[i].bbox().y0 - 102.5).abs() < 0.3
+                    && p.panels[i].nodes().iter().all(|n| n.out.is_none()),
+                "{:?}",
+                p.panels[i].nodes()
+            );
         }
     }
 
@@ -872,7 +1076,11 @@ mod tests {
         let e = edge(&p.panels[0], [0.0, 1.0]);
         for d in [[0.0, 20.0], [15.0, 10.0], [-30.0, -40.0]] {
             let mut old = p.panels[0].nodes();
-            let i = if old.len() == 4 { split(&mut old, e, 0.5) } else { e + 1 };
+            let i = if old.len() == 4 {
+                split(&mut old, e, 0.5)
+            } else {
+                e + 1
+            };
             let mut to: Vec<P> = old.iter().map(|n| n.p).collect();
             to[i] = add(to[i], d);
             let new = slide(&old, &to);
@@ -887,7 +1095,12 @@ mod tests {
         let old = p.panels[0].nodes();
         let mut to: Vec<P> = old.iter().map(|n| n.p).collect();
         to[e] = add(to[e], [-8.0, 6.0]);
-        assert!(follow(&p.panels, 0, &old, &slide(&old, &to), |n| geom::gutter_for(&p, n)).is_empty());
+        assert!(
+            follow(&p.panels, 0, &old, &slide(&old, &to), |n| geom::gutter_for(
+                &p, n
+            ))
+            .is_empty()
+        );
     }
 
     #[test]
@@ -899,8 +1112,21 @@ mod tests {
         assert_eq!(geom::knife(&mut p, [80.0, 0.0], [80.0, 297.0]), 1);
         let sum: f32 = p.panels.iter().map(|k| geom::area(&k.poly).abs()).sum();
         assert!((whole - sum - 5.0 * 255.0).abs() < 60.0, "{whole} {sum}");
-        assert!(p.panels.iter().all(|k| k.arcs.len() == 1 && k.corners().len() == 4));
-        assert_eq!(geom::knife_shaped(&mut p, [0.0, 180.0], [210.0, 180.0], geom::Cut::Wave, &|_| None), 2);
+        assert!(
+            p.panels
+                .iter()
+                .all(|k| k.arcs.len() == 1 && k.corners().len() == 4)
+        );
+        assert_eq!(
+            geom::knife_shaped(
+                &mut p,
+                [0.0, 180.0],
+                [210.0, 180.0],
+                geom::Cut::Wave,
+                &|_| None
+            ),
+            2
+        );
         assert_eq!(p.panels.iter().map(|k| k.arcs.len()).sum::<usize>(), 2);
     }
 
@@ -912,10 +1138,21 @@ mod tests {
             assert!(v.len() <= MANY, "{name}: {}", v.len());
             let (a, b) = (geom::area(&k.poly), geom::area(&flat(&v).0));
             assert!((a - b).abs() < a.abs() * 0.01, "{name}: {a} {b}");
-            assert!(k.poly.iter().all(|p| (0..v.len()).map(|e| nearest(&v, e, *p).0).fold(f32::MAX, f32::min) < 0.6), "{name}");
+            assert!(
+                k.poly.iter().all(|p| (0..v.len())
+                    .map(|e| nearest(&v, e, *p).0)
+                    .fold(f32::MAX, f32::min)
+                    < 0.6),
+                "{name}"
+            );
         }
         for h in [90.0, 45.0, 180.0] {
-            assert_eq!(Panel::new(geom::shape("Circle", Rect::new(0.0, 0.0, 90.0, h))).edit_nodes().len(), 4);
+            assert_eq!(
+                Panel::new(geom::shape("Circle", Rect::new(0.0, 0.0, 90.0, h)))
+                    .edit_nodes()
+                    .len(),
+                4
+            );
         }
     }
 
@@ -927,14 +1164,24 @@ mod tests {
         k.radius = 6.0;
         let o = k.outline();
         assert!((geom::bbox(&o).y0 - k.bbox().y0).abs() < 0.2);
-        assert!(k.corners().iter().all(|c| o.iter().all(|p| len(sub(*p, *c)) > 0.5)));
+        assert!(
+            k.corners()
+                .iter()
+                .all(|c| o.iter().all(|p| len(sub(*p, *c)) > 0.5))
+        );
         assert!(geom::area(&o).abs() < geom::area(&k.poly).abs());
     }
 
     #[test]
     fn edges_move_together_with_their_arcs() {
         let mut p = page(&[([0.0, 100.0], [210.0, 100.0])]);
-        let v = bend(&p.panels[0].nodes(), edge(&p.panels[0], [0.0, -1.0]), 0.5, [0.0, 20.0], 0.0);
+        let v = bend(
+            &p.panels[0].nodes(),
+            edge(&p.panels[0], [0.0, -1.0]),
+            0.5,
+            [0.0, 20.0],
+            0.0,
+        );
         p.panels[0].set_nodes(&v);
         let c = p.panels[0].corners();
         let e = (0..4).find(|&i| geom::edge_normal(&c, i)[1] > 0.9).unwrap();

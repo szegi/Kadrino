@@ -30,7 +30,11 @@ pub enum Look {
 }
 
 impl Look {
-    pub const ALL: [(Look, &'static str, &'static str); 3] = [(Look::Light, "Light", "light"), (Look::Dark, "Dark", "dark"), (Look::System, "As the system", "system")];
+    pub const ALL: [(Look, &'static str, &'static str); 3] = [
+        (Look::Light, "Light", "light"),
+        (Look::Dark, "Dark", "dark"),
+        (Look::System, "As the system", "system"),
+    ];
 }
 
 fn of(dark: bool, light: u32, night: u32) -> Color32 {
@@ -71,7 +75,11 @@ colours! {
 
 /// How bright a card is: in the dark theme it rests a little and lights up under the mouse.
 pub fn tint(up: f32) -> Color32 {
-    let v = if DARK.load(Relaxed) { 196.0 + 59.0 * up } else { 255.0 };
+    let v = if DARK.load(Relaxed) {
+        196.0 + 59.0 * up
+    } else {
+        255.0
+    };
     Color32::from_gray(v as u8)
 }
 
@@ -122,8 +130,24 @@ fn calm() -> Option<bool> {
 
 #[cfg(not(windows))]
 fn calm() -> Option<bool> {
-    let (cmd, args, yes): (_, &[&str], _) = if cfg!(target_os = "macos") { ("defaults", &["read", "com.apple.universalaccess", "reduceMotion"], "1") } else { ("gsettings", &["get", "org.gnome.desktop.interface", "enable-animations"], "false") };
-    let out = std::process::Command::new(cmd).args(args).stderr(std::process::Stdio::null()).output().ok()?;
+    let (cmd, args, yes): (_, &[&str], _) = if cfg!(target_os = "macos") {
+        (
+            "defaults",
+            &["read", "com.apple.universalaccess", "reduceMotion"],
+            "1",
+        )
+    } else {
+        (
+            "gsettings",
+            &["get", "org.gnome.desktop.interface", "enable-animations"],
+            "false",
+        )
+    };
+    let out = std::process::Command::new(cmd)
+        .args(args)
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
     Some(String::from_utf8_lossy(&out.stdout).trim() == yes)
 }
 
@@ -138,8 +162,18 @@ fn style(s: &mut egui::Style, dark: bool) {
     v.window_stroke = Stroke::new(1.0, line());
     // Shadows fall straight down.
     let deep = if dark { 110 } else { 36 };
-    v.window_shadow = egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(deep) };
-    v.popup_shadow = egui::Shadow { offset: [0, 4], blur: 16, spread: 0, color: Color32::from_black_alpha(deep) };
+    v.window_shadow = egui::Shadow {
+        offset: [0, 8],
+        blur: 24,
+        spread: 0,
+        color: Color32::from_black_alpha(deep),
+    };
+    v.popup_shadow = egui::Shadow {
+        offset: [0, 4],
+        blur: 16,
+        spread: 0,
+        color: Color32::from_black_alpha(deep),
+    };
     v.selection.bg_fill = accent_soft();
     // The frame of a field being typed in.
     v.selection.stroke = Stroke::new(2.0, focus());
@@ -147,7 +181,13 @@ fn style(s: &mut egui::Style, dark: bool) {
     v.handle_shape = egui::style::HandleShape::Circle;
     v.text_edit_bg_color = Some(panel());
     let w = &mut v.widgets;
-    for w in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open, &mut w.noninteractive] {
+    for w in [
+        &mut w.inactive,
+        &mut w.hovered,
+        &mut w.active,
+        &mut w.open,
+        &mut w.noninteractive,
+    ] {
         w.corner_radius = 6.into();
         w.expansion = 0.0;
         w.fg_stroke = Stroke::new(1.5, muted());
@@ -165,7 +205,11 @@ fn style(s: &mut egui::Style, dark: bool) {
     w.hovered.weak_bg_fill = hover();
     w.active.weak_bg_fill = hover();
     // Slider tracks and scroll bars.
-    w.inactive.bg_fill = if dark { of(true, 0, 0x5A5253) } else { of(false, 0xD0CAC6, 0) };
+    w.inactive.bg_fill = if dark {
+        of(true, 0, 0x5A5253)
+    } else {
+        of(false, 0xD0CAC6, 0)
+    };
     w.hovered.bg_fill = edge();
     w.active.bg_fill = edge();
     s.spacing.window_margin = 16.into();
@@ -178,7 +222,13 @@ fn style(s: &mut egui::Style, dark: bool) {
     s.spacing.slider_width = 130.0;
     s.spacing.slider_rail_height = 4.0;
     use egui::TextStyle::*;
-    for (t, size) in [(Small, 12.0), (Body, 14.0), (Button, 14.0), (Heading, 22.0), (Monospace, 14.0)] {
+    for (t, size) in [
+        (Small, 12.0),
+        (Body, 14.0),
+        (Button, 14.0),
+        (Heading, 22.0),
+        (Monospace, 14.0),
+    ] {
         if let Some(f) = s.text_styles.get_mut(&t) {
             f.size = size;
         }
@@ -190,8 +240,14 @@ fn style(s: &mut egui::Style, dark: bool) {
 pub fn chip(on: bool, text: egui::WidgetText) -> Button<'static> {
     use egui::class::HasClasses;
     // A colour given to the whole window would win over the one of the style.
-    let text: egui::WidgetText = if on { egui::RichText::new(text.text()).color(panel()).into() } else { text };
-    Button::selectable(on, text).frame_when_inactive(true).with_class(CHIP)
+    let text: egui::WidgetText = if on {
+        egui::RichText::new(text.text()).color(panel()).into()
+    } else {
+        text
+    };
+    Button::selectable(on, text)
+        .frame_when_inactive(true)
+        .with_class(CHIP)
 }
 
 /// A thin arrow: to the right when `open` is 0, down when it is 1.
@@ -203,13 +259,20 @@ pub fn chevron(p: &egui::Painter, c: egui::Pos2, open: f32, col: Color32) {
 
 /// The arrow of a part that folds away.
 pub fn fold_icon(ui: &mut egui::Ui, open: f32, r: &egui::Response) {
-    chevron(ui.painter(), r.rect.center(), open, ui.style().interact(r).fg_stroke.color);
+    chevron(
+        ui.painter(),
+        r.rect.center(),
+        open,
+        ui.style().interact(r).fg_stroke.color,
+    );
 }
 
 /// A list to choose from; it looks like a field.
 pub fn combo(id: impl std::hash::Hash + std::fmt::Debug) -> egui::ComboBox<'static> {
     use egui::class::HasClasses;
-    egui::ComboBox::from_id_salt(id).with_class(FIELD).icon(|ui, r, v, _| chevron(ui.painter(), r.center(), 1.0, v.fg_stroke.color))
+    egui::ComboBox::from_id_salt(id)
+        .with_class(FIELD)
+        .icon(|ui, r, v, _| chevron(ui.painter(), r.center(), 1.0, v.fg_stroke.color))
 }
 
 /// One line of text stands in the middle of its field.

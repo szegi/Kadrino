@@ -8,7 +8,11 @@ pub enum Item {
     Heading(String),
     /// A scene description; it does not go into a balloon.
     Note(String),
-    Line { who: String, text: String, shape: BubbleShape },
+    Line {
+        who: String,
+        text: String,
+        shape: BubbleShape,
+    },
     Sfx(String),
 }
 
@@ -31,8 +35,15 @@ pub fn parse(src: &str) -> Vec<Item> {
             continue;
         }
         let up = l.to_uppercase();
-        let first = up.split(|c: char| !c.is_alphanumeric()).next().unwrap_or("");
-        if l.starts_with('#') || ((matches!(first, "PAGE" | "PANEL" | "SCENE") || script_words("heading").contains(&first)) && !is_speech(l)) {
+        let first = up
+            .split(|c: char| !c.is_alphanumeric())
+            .next()
+            .unwrap_or("");
+        if l.starts_with('#')
+            || ((matches!(first, "PAGE" | "PANEL" | "SCENE")
+                || script_words("heading").contains(&first))
+                && !is_speech(l))
+        {
             out.push(Item::Heading(l.trim_start_matches('#').trim().into()));
             pending = None;
             continue;
@@ -72,16 +83,23 @@ pub fn parse(src: &str) -> Vec<Item> {
 fn is_name(w: &str) -> bool {
     let w = w.trim();
     let base = w.split('(').next().unwrap_or("").trim();
-    !base.is_empty() && base.chars().count() <= 28 && base.split_whitespace().count() <= 4 && base.chars().next().is_some_and(|c| c.is_uppercase())
+    !base.is_empty()
+        && base.chars().count() <= 28
+        && base.split_whitespace().count() <= 4
+        && base.chars().next().is_some_and(|c| c.is_uppercase())
 }
 
 fn is_speech(l: &str) -> bool {
-    l.split_once(':').is_some_and(|(w, t)| !t.trim().is_empty() && !w.chars().any(|c| c.is_ascii_digit()))
+    l.split_once(':')
+        .is_some_and(|(w, t)| !t.trim().is_empty() && !w.chars().any(|c| c.is_ascii_digit()))
 }
 
 fn is_caps_name(l: &str) -> bool {
     let base = l.split('(').next().unwrap_or("").trim();
-    is_name(l) && base.chars().any(|c| c.is_alphabetic()) && !base.chars().any(|c| c.is_lowercase()) && !base.ends_with(['!', '?', '.', '…'])
+    is_name(l)
+        && base.chars().any(|c| c.is_alphabetic())
+        && !base.chars().any(|c| c.is_lowercase())
+        && !base.ends_with(['!', '?', '.', '…'])
 }
 
 fn split_mood(w: &str) -> (String, Option<BubbleShape>) {
@@ -116,16 +134,28 @@ fn push_line(out: &mut Vec<Item>, who: String, text: &str, mood: Option<BubbleSh
         _ => (mood, text),
     };
     let up = who.to_uppercase();
-    if matches!(up.as_str(), "SFX" | "FX" | "SOUND") || script_words("sound").contains(&up.as_str()) {
+    if matches!(up.as_str(), "SFX" | "FX" | "SOUND") || script_words("sound").contains(&up.as_str())
+    {
         return out.push(Item::Sfx(text.into()));
     }
-    let shape = if matches!(up.as_str(), "NARRATOR" | "CAPTION" | "NARRATION") || script_words("caption").contains(&up.as_str()) {
+    let shape = if matches!(up.as_str(), "NARRATOR" | "CAPTION" | "NARRATION")
+        || script_words("caption").contains(&up.as_str())
+    {
         BubbleShape::Caption
     } else {
-        let caps = text.chars().filter(|c| c.is_alphabetic()).count() > 3 && !text.chars().any(|c| c.is_lowercase());
-        mood.unwrap_or(if caps && text.ends_with('!') { BubbleShape::Shout } else { BubbleShape::Oval })
+        let caps = text.chars().filter(|c| c.is_alphabetic()).count() > 3
+            && !text.chars().any(|c| c.is_lowercase());
+        mood.unwrap_or(if caps && text.ends_with('!') {
+            BubbleShape::Shout
+        } else {
+            BubbleShape::Oval
+        })
     };
-    out.push(Item::Line { who, text: text.trim_matches(['„', '”', '"']).into(), shape });
+    out.push(Item::Line {
+        who,
+        text: text.trim_matches(['„', '”', '"']).into(),
+        shape,
+    });
 }
 
 #[cfg(test)]
@@ -135,7 +165,11 @@ mod tests {
     #[test]
     fn reads_common_scripts() {
         let s = "PAGE 1\nPanel 1: A dark street in the rain.\nNARRATOR: The city never sleeps.\nANNA (whispers): Do you hear that?\nMark: (shouts) Run!\nSFX: BOOM!\n\nANNA\n(thinks)\nThis is the end.\n\nThe rain stops.\nMARK: NO!!! STOP!";
-        let line = |w: &str, t: &str, shape| Item::Line { who: w.into(), text: t.into(), shape };
+        let line = |w: &str, t: &str, shape| Item::Line {
+            who: w.into(),
+            text: t.into(),
+            shape,
+        };
         let want = vec![
             Item::Heading("PAGE 1".into()),
             Item::Heading("Panel 1: A dark street in the rain.".into()),
@@ -149,7 +183,23 @@ mod tests {
         ];
         assert_eq!(parse(s), want);
         // The same script in Polish gives the same kinds of lines.
-        let kinds = |v: Vec<Item>| -> Vec<_> { v.iter().map(|i| (std::mem::discriminant(i), if let Item::Line { shape, .. } = i { Some(*shape) } else { None })).collect() };
-        assert_eq!(kinds(parse(include_str!("../assets/lang/pl-script-sample.txt"))), kinds(want));
+        let kinds = |v: Vec<Item>| -> Vec<_> {
+            v.iter()
+                .map(|i| {
+                    (
+                        std::mem::discriminant(i),
+                        if let Item::Line { shape, .. } = i {
+                            Some(*shape)
+                        } else {
+                            None
+                        },
+                    )
+                })
+                .collect()
+        };
+        assert_eq!(
+            kinds(parse(include_str!("../assets/lang/pl-script-sample.txt"))),
+            kinds(want)
+        );
     }
 }

@@ -1,8 +1,8 @@
 //! "My library": downloaded and imported assets available in every
 //! project, also without the internet.
 use crate::model::{Asset, P, Page, PageKind, Panel};
-use serde::{Deserialize, Serialize};
 use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -22,17 +22,42 @@ pub struct MyLayout {
 impl MyLayout {
     pub fn from_page(name: &str, page: &Page) -> Self {
         let r = page.safe();
-        let polys = page.panels.iter().map(|k| k.poly.iter().map(|v| [(v[0] - r.x0) / r.w(), (v[1] - r.y0) / r.h()]).collect()).collect();
-        MyLayout { name: name.into(), polys, arcs: page.panels.iter().map(|k| k.arcs.clone()).collect(), ratio: r.h() / r.w() }
+        let polys = page
+            .panels
+            .iter()
+            .map(|k| {
+                k.poly
+                    .iter()
+                    .map(|v| [(v[0] - r.x0) / r.w(), (v[1] - r.y0) / r.h()])
+                    .collect()
+            })
+            .collect();
+        MyLayout {
+            name: name.into(),
+            polys,
+            arcs: page.panels.iter().map(|k| k.arcs.clone()).collect(),
+            ratio: r.h() / r.w(),
+        }
     }
 
     pub fn panels(&self, page: &Page) -> Vec<Panel> {
         let r = page.safe();
-        let h = if page.kind == PageKind::Webtoon { r.w() * self.ratio } else { r.h() };
+        let h = if page.kind == PageKind::Webtoon {
+            r.w() * self.ratio
+        } else {
+            r.h()
+        };
         self.polys
             .iter()
             .enumerate()
-            .map(|(i, k)| Panel { arcs: self.arcs.get(i).cloned().unwrap_or_default(), ..Panel::new(k.iter().map(|v| [r.x0 + v[0] * r.w(), r.y0 + v[1] * h]).collect()) })
+            .map(|(i, k)| Panel {
+                arcs: self.arcs.get(i).cloned().unwrap_or_default(),
+                ..Panel::new(
+                    k.iter()
+                        .map(|v| [r.x0 + v[0] * r.w(), r.y0 + v[1] * h])
+                        .collect(),
+                )
+            })
             .collect()
     }
 }
@@ -57,26 +82,64 @@ impl Library {
     }
 
     pub fn at(dir: Option<PathBuf>) -> Self {
-        let mut l = Library { dir, items: vec![], layouts: vec![], people: vec![], balloons: vec![], letters: vec![], stamps: vec![] };
+        let mut l = Library {
+            dir,
+            items: vec![],
+            layouts: vec![],
+            people: vec![],
+            balloons: vec![],
+            letters: vec![],
+            stamps: vec![],
+        };
         if let Some(d) = &l.dir {
             let _ = std::fs::create_dir_all(d.join("fonts"));
-            l.items = std::fs::read(d.join("index.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-            l.layouts = std::fs::read(d.join("layouts.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-            l.people = std::fs::read(d.join("characters.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-            l.balloons = std::fs::read(d.join("balloons.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-            l.letters = std::fs::read(d.join("letters.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-            l.stamps = std::fs::read(d.join("stamps.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+            l.items = std::fs::read(d.join("index.json"))
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default();
+            l.layouts = std::fs::read(d.join("layouts.json"))
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default();
+            l.people = std::fs::read(d.join("characters.json"))
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default();
+            l.balloons = std::fs::read(d.join("balloons.json"))
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default();
+            l.letters = std::fs::read(d.join("letters.json"))
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default();
+            l.stamps = std::fs::read(d.join("stamps.json"))
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default();
             // A font is a set of files "Name.0.ttf", "Name.1.ttf".
             let mut fonts: std::collections::BTreeMap<String, Vec<PathBuf>> = Default::default();
-            for e in std::fs::read_dir(d.join("fonts")).into_iter().flatten().flatten() {
+            for e in std::fs::read_dir(d.join("fonts"))
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
                 let p = e.path();
-                if let Some(name) = p.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".ttf")).and_then(|n| n.rsplit_once('.')) {
+                if let Some(name) = p
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .and_then(|n| n.strip_suffix(".ttf"))
+                    .and_then(|n| n.rsplit_once('.'))
+                {
                     fonts.entry(name.0.into()).or_default().push(p.clone());
                 }
             }
             for (name, mut files) in fonts {
                 files.sort();
-                crate::text::add_font(&name, files.iter().filter_map(|f| std::fs::read(f).ok()).collect());
+                crate::text::add_font(
+                    &name,
+                    files.iter().filter_map(|f| std::fs::read(f).ok()).collect(),
+                );
             }
         }
         l
@@ -86,24 +149,54 @@ impl Library {
         if self.items.iter().any(|i| i.id == a.id) {
             return Ok(());
         }
-        let d = self.dir.as_ref().context(crate::i18n::tr("No data folder"))?;
+        let d = self
+            .dir
+            .as_ref()
+            .context(crate::i18n::tr("No data folder"))?;
         std::fs::write(d.join(format!("{}.{}", a.id, a.ext)), &**a.data)?;
-        self.items.insert(0, Asset { data: Default::default(), ..a.clone() });
-        std::fs::write(d.join("index.json"), serde_json::to_vec_pretty(&self.items)?)?;
+        self.items.insert(
+            0,
+            Asset {
+                data: Default::default(),
+                ..a.clone()
+            },
+        );
+        std::fs::write(
+            d.join("index.json"),
+            serde_json::to_vec_pretty(&self.items)?,
+        )?;
         Ok(())
     }
 
     pub fn read(&self, id: &str) -> Result<Asset> {
-        let a = self.items.iter().find(|i| i.id == id).context(crate::i18n::tr("No such asset"))?;
-        let d = self.dir.as_ref().context(crate::i18n::tr("No data folder"))?;
-        Ok(Asset { data: Arc::new(std::fs::read(d.join(format!("{}.{}", a.id, a.ext)))?), ..a.clone() })
+        let a = self
+            .items
+            .iter()
+            .find(|i| i.id == id)
+            .context(crate::i18n::tr("No such asset"))?;
+        let d = self
+            .dir
+            .as_ref()
+            .context(crate::i18n::tr("No data folder"))?;
+        Ok(Asset {
+            data: Arc::new(std::fs::read(d.join(format!("{}.{}", a.id, a.ext)))?),
+            ..a.clone()
+        })
     }
 
     pub fn remove(&mut self, id: &str) -> Result<()> {
-        let Some(i) = self.items.iter().position(|a| a.id == id) else { return Ok(()) };
+        let Some(i) = self.items.iter().position(|a| a.id == id) else {
+            return Ok(());
+        };
         let a = self.items.remove(i);
-        let d = self.dir.as_ref().context(crate::i18n::tr("No data folder"))?;
-        std::fs::write(d.join("index.json"), serde_json::to_vec_pretty(&self.items)?)?;
+        let d = self
+            .dir
+            .as_ref()
+            .context(crate::i18n::tr("No data folder"))?;
+        std::fs::write(
+            d.join("index.json"),
+            serde_json::to_vec_pretty(&self.items)?,
+        )?;
         std::fs::remove_file(d.join(format!("{}.{}", a.id, a.ext)))?;
         Ok(())
     }
@@ -151,8 +244,14 @@ impl Library {
     }
 
     fn save_balloons(&self) -> Result<()> {
-        let d = self.dir.as_ref().context(crate::i18n::tr("No data folder"))?;
-        std::fs::write(d.join("balloons.json"), serde_json::to_vec_pretty(&self.balloons)?)?;
+        let d = self
+            .dir
+            .as_ref()
+            .context(crate::i18n::tr("No data folder"))?;
+        std::fs::write(
+            d.join("balloons.json"),
+            serde_json::to_vec_pretty(&self.balloons)?,
+        )?;
         Ok(())
     }
 
@@ -171,49 +270,106 @@ impl Library {
     }
 
     fn save_letters(&self) -> Result<()> {
-        let d = self.dir.as_ref().context(crate::i18n::tr("No data folder"))?;
-        std::fs::write(d.join("letters.json"), serde_json::to_vec_pretty(&self.letters)?)?;
+        let d = self
+            .dir
+            .as_ref()
+            .context(crate::i18n::tr("No data folder"))?;
+        std::fs::write(
+            d.join("letters.json"),
+            serde_json::to_vec_pretty(&self.letters)?,
+        )?;
         Ok(())
     }
 
     /// Adds things cut out of a picture; the newest come first.
     pub fn add_stamps(&mut self, new: Vec<Asset>) -> Result<()> {
-        let d = self.dir.clone().context(crate::i18n::tr("No data folder"))?;
+        let d = self
+            .dir
+            .clone()
+            .context(crate::i18n::tr("No data folder"))?;
         for a in new.into_iter().rev() {
             std::fs::write(d.join(format!("stamp-{}.{}", a.id, a.ext)), &**a.data)?;
             self.stamps.retain(|s| s.id != a.id);
-            self.stamps.insert(0, Asset { data: Default::default(), ..a });
+            self.stamps.insert(
+                0,
+                Asset {
+                    data: Default::default(),
+                    ..a
+                },
+            );
         }
-        Ok(std::fs::write(d.join("stamps.json"), serde_json::to_vec_pretty(&self.stamps)?)?)
+        Ok(std::fs::write(
+            d.join("stamps.json"),
+            serde_json::to_vec_pretty(&self.stamps)?,
+        )?)
     }
 
     pub fn read_stamp(&self, id: &str) -> Result<Asset> {
-        let a = self.stamps.iter().find(|i| i.id == id).context(crate::i18n::tr("No such asset"))?;
-        let d = self.dir.as_ref().context(crate::i18n::tr("No data folder"))?;
-        Ok(Asset { data: Arc::new(std::fs::read(d.join(format!("stamp-{}.{}", a.id, a.ext)))?), ..a.clone() })
+        let a = self
+            .stamps
+            .iter()
+            .find(|i| i.id == id)
+            .context(crate::i18n::tr("No such asset"))?;
+        let d = self
+            .dir
+            .as_ref()
+            .context(crate::i18n::tr("No data folder"))?;
+        Ok(Asset {
+            data: Arc::new(std::fs::read(d.join(format!("stamp-{}.{}", a.id, a.ext)))?),
+            ..a.clone()
+        })
     }
 
     pub fn remove_stamp(&mut self, id: &str) -> Result<()> {
-        let Some(i) = self.stamps.iter().position(|a| a.id == id) else { return Ok(()) };
+        let Some(i) = self.stamps.iter().position(|a| a.id == id) else {
+            return Ok(());
+        };
         let a = self.stamps.remove(i);
-        let d = self.dir.as_ref().context(crate::i18n::tr("No data folder"))?;
-        std::fs::write(d.join("stamps.json"), serde_json::to_vec_pretty(&self.stamps)?)?;
-        Ok(std::fs::remove_file(d.join(format!("stamp-{}.{}", a.id, a.ext)))?)
+        let d = self
+            .dir
+            .as_ref()
+            .context(crate::i18n::tr("No data folder"))?;
+        std::fs::write(
+            d.join("stamps.json"),
+            serde_json::to_vec_pretty(&self.stamps)?,
+        )?;
+        Ok(std::fs::remove_file(
+            d.join(format!("stamp-{}.{}", a.id, a.ext)),
+        )?)
     }
 
     fn save_people(&self) -> Result<()> {
-        let d = self.dir.as_ref().context(crate::i18n::tr("No data folder"))?;
-        Ok(std::fs::write(d.join("characters.json"), serde_json::to_vec(&self.people)?)?)
+        let d = self
+            .dir
+            .as_ref()
+            .context(crate::i18n::tr("No data folder"))?;
+        Ok(std::fs::write(
+            d.join("characters.json"),
+            serde_json::to_vec(&self.people)?,
+        )?)
     }
 
     fn save_layouts(&self) -> Result<()> {
-        let d = self.dir.as_ref().context(crate::i18n::tr("No data folder"))?;
-        Ok(std::fs::write(d.join("layouts.json"), serde_json::to_vec(&self.layouts)?)?)
+        let d = self
+            .dir
+            .as_ref()
+            .context(crate::i18n::tr("No data folder"))?;
+        Ok(std::fs::write(
+            d.join("layouts.json"),
+            serde_json::to_vec(&self.layouts)?,
+        )?)
     }
 
     pub fn add_font(&self, name: &str, files: &[Vec<u8>]) -> Result<()> {
-        let d = self.dir.as_ref().context(crate::i18n::tr("No data folder"))?.join("fonts");
-        let safe: String = name.chars().filter(|c| c.is_alphanumeric() || " -_".contains(*c)).collect();
+        let d = self
+            .dir
+            .as_ref()
+            .context(crate::i18n::tr("No data folder"))?
+            .join("fonts");
+        let safe: String = name
+            .chars()
+            .filter(|c| c.is_alphanumeric() || " -_".contains(*c))
+            .collect();
         for (i, f) in files.iter().enumerate() {
             std::fs::write(d.join(format!("{safe}.{i}.ttf")), f)?;
         }
@@ -230,7 +386,9 @@ mod tests {
         let d = std::env::temp_dir().join(format!("kadrino-lib-{}", std::process::id()));
         let mut l = Library::at(Some(d.clone()));
         let svg = crate::assets::catalogue()[0].svg.clone().into_bytes();
-        let a = crate::render::Store::default().import("City", svg.clone(), "CC0 1.0", "https://example.org", "Ann").unwrap();
+        let a = crate::render::Store::default()
+            .import("City", svg.clone(), "CC0 1.0", "https://example.org", "Ann")
+            .unwrap();
         l.add(&a).unwrap();
         l.add(&a).unwrap();
         let mut m = Library::at(Some(d.clone()));
@@ -250,14 +408,18 @@ mod tests {
         l.add_layout(MyLayout::from_page("Mine", &p)).unwrap();
         let again = Library::at(Some(dir.clone()));
         assert_eq!(again.layouts, l.layouts);
-        l.add_person("Zoe", crate::assets::cast()[0].1.clone()).unwrap();
+        l.add_person("Zoe", crate::assets::cast()[0].1.clone())
+            .unwrap();
         assert_eq!(Library::at(Some(dir.clone())).people, l.people);
         l.remove_person(0).unwrap();
         assert!(Library::at(Some(dir.clone())).people.is_empty());
         let small = Page::print("", 105.0, 148.0);
         let k = again.layouts[0].panels(&small);
         assert_eq!(k.len(), 4);
-        assert!((k[0].bbox().x0 - small.safe().x0).abs() < 1e-3 && (k[3].bbox().y1 - small.safe().y1).abs() < 1e-3);
+        assert!(
+            (k[0].bbox().x0 - small.safe().x0).abs() < 1e-3
+                && (k[3].bbox().y1 - small.safe().y1).abs() < 1e-3
+        );
         l.remove_layout(0).unwrap();
         assert!(Library::at(Some(dir.clone())).layouts.is_empty());
         let _ = std::fs::remove_dir_all(dir);

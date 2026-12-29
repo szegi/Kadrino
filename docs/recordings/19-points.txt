@@ -1,0 +1,25 @@
+wait 40
+key ctrl N
+wait 60
+click 331 200
+wait 60
+key R
+wait 30
+film target/film/19-points
+wait 10
+path 550 500 670 440 790 520 910 450
+wait 20
+click 343 150
+wait 15
+click 550 500
+wait 25
+drag 670 440 660 230
+wait 25
+drag 790 520 800 660
+wait 25
+click 194 391
+wait 30
+wait 45
+cut
+wait 30
+quit

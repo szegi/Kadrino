@@ -58,14 +58,17 @@ fn foreign_options(with_fonts: bool) -> Options<'static> {
 
 fn parse_svg(data: &[u8]) -> Result<Tree> {
     let has_text = data.windows(5).any(|w| w == b"<text");
-    Tree::from_data(data, &foreign_options(has_text)).context(crate::i18n::tr("Could not read the SVG file"))
+    Tree::from_data(data, &foreign_options(has_text))
+        .context(crate::i18n::tr("Could not read the SVG file"))
 }
 
 pub const MAX_IMAGE_PX: u64 = 120_000_000;
 
 pub fn decode(data: &[u8]) -> Result<image::DynamicImage> {
     let r = image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format()?;
-    let (w, h) = r.into_dimensions().context(crate::i18n::tr("Unknown image format"))?;
+    let (w, h) = r
+        .into_dimensions()
+        .context(crate::i18n::tr("Unknown image format"))?;
     if w as u64 * h as u64 > MAX_IMAGE_PX {
         bail!(crate::i18n::tf("The image is too big ({w}×{h})", &[&w, &h]));
     }
@@ -74,27 +77,45 @@ pub fn decode(data: &[u8]) -> Result<image::DynamicImage> {
 
 impl Store {
     /// Checks the file, measures it and finds the most important point.
-    pub fn import(&self, name: &str, data: Vec<u8>, license: &str, source: &str, author: &str) -> Result<Asset> {
+    pub fn import(
+        &self,
+        name: &str,
+        data: Vec<u8>,
+        license: &str,
+        source: &str,
+        author: &str,
+    ) -> Result<Asset> {
         let id = format!("{:016x}", hash(&data));
         if let Some(a) = self.get(&id) {
             return Ok(a);
         }
         let head = &data[..data.len().min(1024)];
-        let is_svg = head.windows(4).any(|w| w == b"<svg") || head.starts_with(b"<?xml") || head.starts_with(&[0x1f, 0x8b]);
+        let is_svg = head.windows(4).any(|w| w == b"<svg")
+            || head.starts_with(b"<?xml")
+            || head.starts_with(&[0x1f, 0x8b]);
         let (ext, w, h, focus, data) = if is_svg {
             let t = parse_svg(&data)?;
             let s = t.size();
             let k = (256.0 / s.width().max(s.height())).min(4.0);
-            let mut pm = Pixmap::new((s.width() * k).ceil().max(1.0) as u32, (s.height() * k).ceil().max(1.0) as u32)
-                .ok_or_else(|| anyhow!(crate::i18n::tr("Empty SVG drawing")))?;
+            let mut pm = Pixmap::new(
+                (s.width() * k).ceil().max(1.0) as u32,
+                (s.height() * k).ceil().max(1.0) as u32,
+            )
+            .ok_or_else(|| anyhow!(crate::i18n::tr("Empty SVG drawing")))?;
             resvg::render(&t, Transform::from_scale(k, k), &mut pm.as_mut());
             let f = crate::saliency::focus(&to_image(&pm));
             ("svg".to_string(), s.width(), s.height(), f, data)
         } else {
-            let fmt = image::guess_format(&data).context(crate::i18n::tr("Supported files: PNG, JPG, WEBP, GIF, BMP and SVG"))?;
+            let fmt = image::guess_format(&data).context(crate::i18n::tr(
+                "Supported files: PNG, JPG, WEBP, GIF, BMP and SVG",
+            ))?;
             let mut img = decode(&data)?;
             // A phone saves the photo lying on its side and notes how to turn it.
-            let turn = image::ImageReader::new(std::io::Cursor::new(&data)).with_guessed_format().ok().and_then(|r| r.into_decoder().ok()).and_then(|mut d| image::ImageDecoder::orientation(&mut d).ok());
+            let turn = image::ImageReader::new(std::io::Cursor::new(&data))
+                .with_guessed_format()
+                .ok()
+                .and_then(|r| r.into_decoder().ok())
+                .and_then(|mut d| image::ImageDecoder::orientation(&mut d).ok());
             let turn = turn.filter(|t| *t != image::metadata::Orientation::NoTransforms);
             if let Some(t) = turn {
                 img.apply_orientation(t);
@@ -105,7 +126,9 @@ impl Store {
             let (ext, data) = match fmt {
                 image::ImageFormat::Jpeg if turn.is_some() => {
                     let mut out = vec![];
-                    img.to_rgb8().write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 95))?;
+                    img.to_rgb8().write_with_encoder(
+                        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 95),
+                    )?;
                     ("jpg", out)
                 }
                 _ if turn.is_some() => ("png", encode_png(&img)?),
@@ -135,7 +158,9 @@ impl Store {
 
     /// A changed copy of a photo that keeps the information about its source.
     pub fn restyle(&self, id: &str, p: crate::model::Photo) -> Result<Asset> {
-        let a = self.get(id).context(crate::i18n::tr("The photo is missing from the project"))?;
+        let a = self
+            .get(id)
+            .context(crate::i18n::tr("The photo is missing from the project"))?;
         let img = crate::photo::apply(&decode(&a.data)?, p);
         let mut new = self.import(&a.name, encode_png(&img)?, &a.license, &a.source, &a.author)?;
         // The crop does not jump after a change of look.
@@ -145,8 +170,13 @@ impl Store {
     }
 
     pub fn put(&self, asset: Asset) {
-        let proxy = (asset.ext != "svg" && asset.w.max(asset.h) > PROXY_PX as f32).then(|| make_proxy(&asset.data)).flatten();
-        self.items.write().unwrap().insert(asset.id.clone(), Stored { asset, proxy });
+        let proxy = (asset.ext != "svg" && asset.w.max(asset.h) > PROXY_PX as f32)
+            .then(|| make_proxy(&asset.data))
+            .flatten();
+        self.items
+            .write()
+            .unwrap()
+            .insert(asset.id.clone(), Stored { asset, proxy });
     }
 
     pub fn get(&self, id: &str) -> Option<Asset> {
@@ -154,11 +184,21 @@ impl Store {
     }
 
     pub fn all(&self) -> Vec<Asset> {
-        self.items.read().unwrap().values().map(|s| s.asset.clone()).collect()
+        self.items
+            .read()
+            .unwrap()
+            .values()
+            .map(|s| s.asset.clone())
+            .collect()
     }
 
     pub fn sizes(&self) -> HashMap<String, P> {
-        self.items.read().unwrap().iter().map(|(k, s)| (k.clone(), [s.asset.w, s.asset.h])).collect()
+        self.items
+            .read()
+            .unwrap()
+            .iter()
+            .map(|(k, s)| (k.clone(), [s.asset.w, s.asset.h]))
+            .collect()
     }
 
     fn resolve(&self, href: &str, full: bool) -> Option<ImageKind> {
@@ -168,7 +208,11 @@ impl Store {
         let (id, recolor) = plain.split_once('?').unwrap_or((plain, ""));
         let items = self.items.read().unwrap();
         let s = items.get(id)?;
-        let data = if full { s.asset.data.clone() } else { s.proxy.clone().unwrap_or_else(|| s.asset.data.clone()) };
+        let data = if full {
+            s.asset.data.clone()
+        } else {
+            s.proxy.clone().unwrap_or_else(|| s.asset.data.clone())
+        };
         Some(match s.asset.ext.as_str() {
             "svg" => {
                 let mut cache = self.svg.lock().unwrap();
@@ -178,9 +222,14 @@ impl Store {
                 let t = if recolor.is_empty() {
                     parse_svg(&data).ok()?
                 } else {
-                    parse_svg(apply_recolor(&String::from_utf8_lossy(&data), recolor).as_bytes()).ok()?
+                    parse_svg(apply_recolor(&String::from_utf8_lossy(&data), recolor).as_bytes())
+                        .ok()?
                 };
-                let t = if recolor.contains(LINES) { redrawn(&t, crate::sketch::outlines(&t)).unwrap_or(t) } else { t };
+                let t = if recolor.contains(LINES) {
+                    redrawn(&t, crate::sketch::outlines(&t)).unwrap_or(t)
+                } else {
+                    t
+                };
                 let t = sketched(&t, hand).unwrap_or(t);
                 if cache.len() > 200 {
                     cache.clear();
@@ -203,7 +252,8 @@ impl Store {
             return *v;
         }
         let Some(a) = self.get(id) else { return false };
-        let v = a.ext == "svg" && parse_svg(&a.data).is_ok_and(|t| !crate::sketch::foreign(t.root()));
+        let v =
+            a.ext == "svg" && parse_svg(&a.data).is_ok_and(|t| !crate::sketch::foreign(t.root()));
         self.plain.lock().unwrap().insert(id.into(), v);
         v
     }
@@ -223,13 +273,23 @@ impl Store {
     pub fn solid(&self, o: &crate::model::Object, p: crate::model::P) -> bool {
         use crate::model::Kind;
         // Pictures along a line reach beyond the size of the object, and `hit` follows the line already.
-        if o.fills_panel() || o.track.is_some() || !matches!(o.kind, Kind::Image(_) | Kind::Character(_)) {
+        if o.fills_panel()
+            || o.track.is_some()
+            || !matches!(o.kind, Kind::Image(_) | Kind::Character(_))
+        {
             return true;
         }
-        let key = format!("{}|{:.3}", serde_json::to_string(&o.kind).unwrap_or_default(), o.size[0] / o.size[1].max(0.01));
+        let key = format!(
+            "{}|{:.3}",
+            serde_json::to_string(&o.kind).unwrap_or_default(),
+            o.size[0] / o.size[1].max(0.01)
+        );
         let known = self.masks.lock().unwrap().get(&key).cloned();
         let mask = known.unwrap_or_else(|| {
-            let m = Arc::new(self.mask(o).unwrap_or_else(|| vec![true; (GRID * GRID) as usize]));
+            let m = Arc::new(
+                self.mask(o)
+                    .unwrap_or_else(|| vec![true; (GRID * GRID) as usize]),
+            );
             let mut all = self.masks.lock().unwrap();
             if all.len() > 400 {
                 all.clear();
@@ -238,51 +298,110 @@ impl Store {
             m
         });
         let l = o.to_local(p);
-        let at = |i: usize| ((if i == 0 && o.flip { -l[0] } else { l[i] } / o.size[i] + 0.5) * GRID as f32) as i32;
+        let at = |i: usize| {
+            ((if i == 0 && o.flip { -l[0] } else { l[i] } / o.size[i] + 0.5) * GRID as f32) as i32
+        };
         let (x, y) = (at(0), at(1));
         // Neighbouring cells catch thin strokes.
-        (-1..=1).any(|i| (-1..=1).any(|j| (0..GRID as i32).contains(&(x + i)) && (0..GRID as i32).contains(&(y + j)) && mask[((y + j) * GRID as i32 + x + i) as usize]))
+        (-1..=1).any(|i| {
+            (-1..=1).any(|j| {
+                (0..GRID as i32).contains(&(x + i))
+                    && (0..GRID as i32).contains(&(y + j))
+                    && mask[((y + j) * GRID as i32 + x + i) as usize]
+            })
+        })
     }
 
     fn mask(&self, o: &crate::model::Object) -> Option<Vec<bool>> {
         let sizes = self.sizes();
         let [w, h] = o.size;
-        let v = View { rect: Rect::new(-w / 2.0, -h / 2.0, w / 2.0, h / 2.0), scale: 1.0, export: false, sizes: &sizes };
+        let v = View {
+            rect: Rect::new(-w / 2.0, -h / 2.0, w / 2.0, h / 2.0),
+            scale: 1.0,
+            export: false,
+            sizes: &sizes,
+        };
         let tree = self.tree(&crate::scene::object_svg(o, &v), false).ok()?;
         let s = tree.size();
         let mut pm = Pixmap::new(GRID, GRID)?;
-        resvg::render(&tree, Transform::from_scale(GRID as f32 / s.width(), GRID as f32 / s.height()), &mut pm.as_mut());
+        resvg::render(
+            &tree,
+            Transform::from_scale(GRID as f32 / s.width(), GRID as f32 / s.height()),
+            &mut pm.as_mut(),
+        );
         Some(pm.pixels().iter().map(|p| p.alpha() > 25).collect())
     }
 
     pub fn render(&self, page: &Page, rect: Rect, scale: f32, export: bool) -> Result<Pixmap> {
         let sizes = self.sizes();
-        let (w, h) = ((rect.w() * scale).round().max(1.0) as u32, (rect.h() * scale).round().max(1.0) as u32);
+        let (w, h) = (
+            (rect.w() * scale).round().max(1.0) as u32,
+            (rect.h() * scale).round().max(1.0) as u32,
+        );
         if w as u64 * h as u64 > 400_000_000 {
-            bail!(crate::i18n::tf("An image of {w}×{h} px is too big", &[&w, &h]));
+            bail!(crate::i18n::tf(
+                "An image of {w}×{h} px is too big",
+                &[&w, &h]
+            ));
         }
         // The whole last pixel, so that the edge of the file is not half transparent.
-        let rect = Rect::new(rect.x0, rect.y0, rect.x0 + w as f32 / scale, rect.y0 + h as f32 / scale);
-        let mut pm = Pixmap::new(w, h).ok_or_else(|| anyhow!(crate::i18n::tf("Bad image size {w}×{h}", &[&w, &h])))?;
+        let rect = Rect::new(
+            rect.x0,
+            rect.y0,
+            rect.x0 + w as f32 / scale,
+            rect.y0 + h as f32 / scale,
+        );
+        let mut pm = Pixmap::new(w, h)
+            .ok_or_else(|| anyhow!(crate::i18n::tf("Bad image size {w}×{h}", &[&w, &h])))?;
         // The preview is drawn in bands on several cores, and every band describes only
         // what shows in it. The export goes in one piece, because each band
         // would unpack the full photos separately.
-        let cores = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8) as u32;
-        let step = if export || h < 256 { h } else { h.div_ceil(cores) };
+        let cores = std::thread::available_parallelism()
+            .map_or(1, |n| n.get())
+            .min(8) as u32;
+        let step = if export || h < 256 {
+            h
+        } else {
+            h.div_ceil(cores)
+        };
         let one = |y: u32, out: &mut [u8]| -> Result<()> {
             let rows = (h - y).min(step);
             let y0 = rect.y0 + y as f32 / scale;
             // With one band the exact rectangle stays, without rounding.
-            let part = if rows == h { rect } else { Rect::new(rect.x0, y0, rect.x1, y0 + rows as f32 / scale) };
-            let svg = page_svg(page, &View { rect: part, scale, export, sizes: &sizes });
-            let mut px = resvg::tiny_skia::PixmapMut::from_bytes(out, w, rows).ok_or_else(|| anyhow!(crate::i18n::tr("Bad image band")))?;
+            let part = if rows == h {
+                rect
+            } else {
+                Rect::new(rect.x0, y0, rect.x1, y0 + rows as f32 / scale)
+            };
+            let svg = page_svg(
+                page,
+                &View {
+                    rect: part,
+                    scale,
+                    export,
+                    sizes: &sizes,
+                },
+            );
+            let mut px = resvg::tiny_skia::PixmapMut::from_bytes(out, w, rows)
+                .ok_or_else(|| anyhow!(crate::i18n::tr("Bad image band")))?;
             resvg::render(&self.tree(&svg, export)?, Transform::identity(), &mut px);
             Ok(())
         };
         let bands = pm.data_mut().chunks_mut(w as usize * 4 * step as usize);
         std::thread::scope(|s| {
-            let jobs: Vec<_> = bands.enumerate().map(|(i, out)| s.spawn({ let one = &one; move || one(i as u32 * step, out) })).collect();
-            jobs.into_iter().try_for_each(|j| j.join().unwrap_or_else(|_| Err(anyhow!(crate::i18n::tr("Drawing interrupted")))))
+            let jobs: Vec<_> = bands
+                .enumerate()
+                .map(|(i, out)| {
+                    s.spawn({
+                        let one = &one;
+                        move || one(i as u32 * step, out)
+                    })
+                })
+                .collect();
+            jobs.into_iter().try_for_each(|j| {
+                j.join()
+                    .unwrap_or_else(|_| Err(anyhow!(crate::i18n::tr("Drawing interrupted"))))
+            })
         })?;
         Ok(pm)
     }
@@ -294,7 +413,11 @@ pub fn svg_colors(data: &[u8]) -> Vec<String> {
     let b = s.as_bytes();
     let mut n: Vec<(String, usize)> = vec![];
     for (i, _) in s.match_indices('#') {
-        let l = b[i + 1..].iter().take(7).take_while(|c| c.is_ascii_hexdigit()).count();
+        let l = b[i + 1..]
+            .iter()
+            .take(7)
+            .take_while(|c| c.is_ascii_hexdigit())
+            .count();
         if l != 6 {
             continue;
         }
@@ -312,7 +435,13 @@ pub fn svg_colors(data: &[u8]) -> Vec<String> {
 fn sketched(t: &Tree, hand: &str) -> Option<Tree> {
     let mut v = hand.split(',').map(|x| x.parse::<f32>().ok());
     let mut next = || v.next().flatten();
-    let how = crate::model::Sketch { rough: next()?, fill: crate::model::Hatch::ALL.get(next()? as usize)?.0, gap: next()?, seed: next()? as u32, inside: true };
+    let how = crate::model::Sketch {
+        rough: next()?,
+        fill: crate::model::Hatch::ALL.get(next()? as usize)?.0,
+        gap: next()?,
+        seed: next()? as u32,
+        inside: true,
+    };
     redrawn(t, crate::sketch::redraw(t, &how, "h"))
 }
 
@@ -328,7 +457,9 @@ fn apply_recolor(svg: &str, spec: &str) -> String {
     let mut out = String::with_capacity(svg.len());
     let mut last = 0;
     for (i, _) in svg.match_indices('#') {
-        let Some(c) = svg.get(i + 1..i + 7) else { continue };
+        let Some(c) = svg.get(i + 1..i + 7) else {
+            continue;
+        };
         if let Some(n) = map.get(c.to_lowercase().as_str()) {
             out.push_str(&svg[last..=i]);
             out.push_str(n);
@@ -340,12 +471,16 @@ fn apply_recolor(svg: &str, spec: &str) -> String {
 }
 
 fn make_proxy(data: &[u8]) -> Option<Arc<Vec<u8>>> {
-    let img = decode(data).ok()?.resize(PROXY_PX, PROXY_PX, image::imageops::FilterType::Triangle);
+    let img = decode(data)
+        .ok()?
+        .resize(PROXY_PX, PROXY_PX, image::imageops::FilterType::Triangle);
     if img.color().has_alpha() {
         return encode_png(&img).ok().map(Arc::new);
     }
     let mut v = vec![];
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut v, 88).encode_image(&img.to_rgb8()).ok()?;
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut v, 88)
+        .encode_image(&img.to_rgb8())
+        .ok()?;
     Some(Arc::new(v))
 }
 
@@ -360,7 +495,9 @@ pub fn to_image(pm: &Pixmap) -> image::DynamicImage {
         let c = p.demultiply();
         [c.red(), c.green(), c.blue(), c.alpha()]
     });
-    image::DynamicImage::ImageRgba8(image::RgbaImage::from_raw(pm.width(), pm.height(), v.collect()).expect("size"))
+    image::DynamicImage::ImageRgba8(
+        image::RgbaImage::from_raw(pm.width(), pm.height(), v.collect()).expect("size"),
+    )
 }
 
 pub fn hash(d: &[u8]) -> u64 {
@@ -380,7 +517,10 @@ pub fn thumb(svg: &str, max_px: f32) -> Option<Pixmap> {
     let t = parse_svg(svg.as_bytes()).ok()?;
     let s = t.size();
     let k = max_px / s.width().max(s.height());
-    let mut pm = Pixmap::new((s.width() * k).ceil() as u32, (s.height() * k).ceil() as u32)?;
+    let mut pm = Pixmap::new(
+        (s.width() * k).ceil() as u32,
+        (s.height() * k).ceil() as u32,
+    )?;
     resvg::render(&t, Transform::from_scale(k, k), &mut pm.as_mut());
     Some(pm)
 }
@@ -441,7 +581,13 @@ impl Worker {
                     match store.render(&req.page, req.rect, req.scale, false) {
                         Ok(pixmap) => {
                             let millis = t.elapsed().as_secs_f32() * 1000.0;
-                            *d.lock().unwrap() = Some(Frame { page: req.page.id, rect: req.rect, serial: req.serial, pixmap, millis });
+                            *d.lock().unwrap() = Some(Frame {
+                                page: req.page.id,
+                                rect: req.rect,
+                                serial: req.serial,
+                                pixmap,
+                                millis,
+                            });
                             wake();
                         }
                         Err(e) => eprintln!("Preview: {e:#}"),
@@ -468,28 +614,64 @@ mod tests {
 
     #[test]
     fn recolor_swaps_without_chaining() {
-        assert_eq!(apply_recolor("#ff0000 #00FF00 #123", "ff0000-00ff00,00ff00-0000ff"), "#00ff00 #0000ff #123");
-        assert_eq!(svg_colors(b"#AABBCC #aabbcc #112233 #fff"), ["#aabbcc", "#112233"]);
+        assert_eq!(
+            apply_recolor("#ff0000 #00FF00 #123", "ff0000-00ff00,00ff00-0000ff"),
+            "#00ff00 #0000ff #123"
+        );
+        assert_eq!(
+            svg_colors(b"#AABBCC #aabbcc #112233 #fff"),
+            ["#aabbcc", "#112233"]
+        );
     }
 
     /// A background with opacity below 100% used to vanish in low preview bands and at high zoom.
     #[test]
     fn faded_backgrounds_reach_every_corner() {
         let store = Store::default();
-        let e = crate::assets::catalogue().iter().find(|e| e.id == "bg-sea").unwrap();
-        let a = store.import(e.name, e.svg.clone().into_bytes(), "", "", "").unwrap();
-        for (zoom, turn, band) in [(1.0, 0.0, false), (1.0, 55.0, false), (6.3, 0.0, true), (5.0, -50.0, true)] {
+        let e = crate::assets::catalogue()
+            .iter()
+            .find(|e| e.id == "bg-sea")
+            .unwrap();
+        let a = store
+            .import(e.name, e.svg.clone().into_bytes(), "", "", "")
+            .unwrap();
+        for (zoom, turn, band) in [
+            (1.0, 0.0, false),
+            (1.0, 55.0, false),
+            (6.3, 0.0, true),
+            (5.0, -50.0, true),
+        ] {
             let mut p = Page::print("", 120.0, 160.0);
             let mut k = crate::model::Panel::new(Rect::new(10.0, 10.0, 110.0, 150.0).poly());
             k.border = crate::model::Border::None;
             k.fill = Some([255, 0, 255]);
-            let i = crate::model::ImageObj { asset: a.id.clone(), fill: true, focus: [0.5; 2], zoom, tile: None, recolor: Default::default(), photo: Default::default(), origin: None, turn, shift: [0.0; 2] };
-            let mut o = crate::model::Object::new("", [60.0, 80.0], [50.0, 50.0], crate::model::Kind::Image(i));
+            let i = crate::model::ImageObj {
+                asset: a.id.clone(),
+                fill: true,
+                focus: [0.5; 2],
+                zoom,
+                tile: None,
+                recolor: Default::default(),
+                photo: Default::default(),
+                origin: None,
+                turn,
+                shift: [0.0; 2],
+            };
+            let mut o = crate::model::Object::new(
+                "",
+                [60.0, 80.0],
+                [50.0, 50.0],
+                crate::model::Kind::Image(i),
+            );
             o.opacity = 0.83;
             k.layers[0].objects.push(o);
             p.panels = vec![k];
             let pm = store.render(&p, p.trim(), 5.0, band).unwrap();
-            let bare = pm.pixels().iter().filter(|c| c.red() > 250 && c.green() < 5 && c.blue() > 250).count();
+            let bare = pm
+                .pixels()
+                .iter()
+                .filter(|c| c.red() > 250 && c.green() < 5 && c.blue() > 250)
+                .count();
             assert_eq!(bare, 0, "zoom {zoom}, turn {turn}");
         }
     }
@@ -498,20 +680,48 @@ mod tests {
     #[test]
     fn hand_drawn_backgrounds_reach_the_border() {
         let store = Store::default();
-        let e = crate::assets::catalogue().iter().find(|e| e.id == "bg-city-night").or(crate::assets::catalogue().iter().find(|e| e.id == "bg-sea")).unwrap();
-        let a = store.import(e.name, e.svg.clone().into_bytes(), "", "", "").unwrap();
+        let e = crate::assets::catalogue()
+            .iter()
+            .find(|e| e.id == "bg-city-night")
+            .or(crate::assets::catalogue().iter().find(|e| e.id == "bg-sea"))
+            .unwrap();
+        let a = store
+            .import(e.name, e.svg.clone().into_bytes(), "", "", "")
+            .unwrap();
         for seed in 1..5 {
             for panels in [true, false] {
-                let look = Some(crate::model::Sketch { rough: 2.0, fill: crate::model::Hatch::Solid, seed, ..Default::default() });
+                let look = Some(crate::model::Sketch {
+                    rough: 2.0,
+                    fill: crate::model::Hatch::Solid,
+                    seed,
+                    ..Default::default()
+                });
                 let mut p = Page::print("", 120.0, 160.0);
                 // Pink is what must not be seen: the panel's own colour, or the paper of a page without panels.
                 p.bg = if panels { [0, 90, 0] } else { [255, 0, 255] };
-                let i = crate::model::ImageObj { asset: a.id.clone(), fill: panels, focus: [0.5; 2], zoom: 1.0, tile: None, recolor: Default::default(), photo: Default::default(), origin: None, turn: 0.0, shift: [0.0; 2] };
+                let i = crate::model::ImageObj {
+                    asset: a.id.clone(),
+                    fill: panels,
+                    focus: [0.5; 2],
+                    zoom: 1.0,
+                    tile: None,
+                    recolor: Default::default(),
+                    photo: Default::default(),
+                    origin: None,
+                    turn: 0.0,
+                    shift: [0.0; 2],
+                };
                 let r = p.bleed_rect();
                 let k = (r.w() / a.w).max(r.h() / a.h);
-                let mut o = crate::model::Object::new("", r.center(), [a.w * k, a.h * k], crate::model::Kind::Image(i));
+                let mut o = crate::model::Object::new(
+                    "",
+                    r.center(),
+                    [a.w * k, a.h * k],
+                    crate::model::Kind::Image(i),
+                );
                 if panels {
-                    let mut k = crate::model::Panel::new(Rect::new(10.0, 10.0, 110.0, 150.0).poly());
+                    let mut k =
+                        crate::model::Panel::new(Rect::new(10.0, 10.0, 110.0, 150.0).poly());
                     (k.fill, k.border_w, k.sketch) = (Some([255, 0, 255]), 0.1, look);
                     k.layers[0].objects.push(o);
                     p.panels = vec![k];
@@ -521,9 +731,17 @@ mod tests {
                     o.loose = crate::model::L_BG.into();
                     p.objects = vec![o];
                 }
-                let area = if panels { Rect::new(5.0, 5.0, 115.0, 155.0) } else { r };
+                let area = if panels {
+                    Rect::new(5.0, 5.0, 115.0, 155.0)
+                } else {
+                    r
+                };
                 let pm = store.render(&p, area, 5.0, true).unwrap();
-                let holes = pm.pixels().iter().filter(|c| c.red() > 250 && c.green() < 5 && c.blue() > 250).count();
+                let holes = pm
+                    .pixels()
+                    .iter()
+                    .filter(|c| c.red() > 250 && c.green() < 5 && c.blue() > 250)
+                    .count();
                 assert_eq!(holes, 0, "seed {seed}, panels {panels}");
             }
         }
@@ -533,19 +751,47 @@ mod tests {
     #[test]
     fn tiles_leave_no_lines_between_them() {
         let store = Store::default();
-        let img = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(40, 40, image::Rgb([200, 160, 90])));
-        let a = store.import("", encode_png(&img).unwrap(), "", "", "").unwrap();
-        for (turn, scale, flip) in [(0.0, 11.811, false), (0.0, 5.3, true), (33.0, 11.811, false)] {
+        let img = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            40,
+            40,
+            image::Rgb([200, 160, 90]),
+        ));
+        let a = store
+            .import("", encode_png(&img).unwrap(), "", "", "")
+            .unwrap();
+        for (turn, scale, flip) in [
+            (0.0, 11.811, false),
+            (0.0, 5.3, true),
+            (33.0, 11.811, false),
+        ] {
             let mut p = Page::print("", 120.0, 160.0);
             let mut k = crate::model::Panel::new(Rect::new(10.0, 10.0, 110.0, 150.0).poly());
             k.border = crate::model::Border::None;
             k.fill = Some([0, 0, 0]);
-            let i = crate::model::ImageObj { asset: a.id.clone(), fill: false, focus: [0.5; 2], zoom: 1.0, tile: Some(17.3), recolor: Default::default(), photo: Default::default(), origin: None, turn, shift: [3.1, -4.7] };
-            let mut o = crate::model::Object::new("", [60.0, 80.0], [50.0, 50.0], crate::model::Kind::Image(i));
+            let i = crate::model::ImageObj {
+                asset: a.id.clone(),
+                fill: false,
+                focus: [0.5; 2],
+                zoom: 1.0,
+                tile: Some(17.3),
+                recolor: Default::default(),
+                photo: Default::default(),
+                origin: None,
+                turn,
+                shift: [3.1, -4.7],
+            };
+            let mut o = crate::model::Object::new(
+                "",
+                [60.0, 80.0],
+                [50.0, 50.0],
+                crate::model::Kind::Image(i),
+            );
             o.flip = flip;
             k.layers[0].objects.push(o);
             p.panels = vec![k];
-            let pm = store.render(&p, Rect::new(12.0, 12.0, 108.0, 148.0), scale, true).unwrap();
+            let pm = store
+                .render(&p, Rect::new(12.0, 12.0, 108.0, 148.0), scale, true)
+                .unwrap();
             let bad = pm.pixels().iter().filter(|c| c.red() < 190).count();
             assert_eq!(bad, 0, "turn {turn}, scale {scale}");
         }
@@ -564,9 +810,21 @@ mod tests {
         let store = Store::default();
         let pr = crate::demo::project(&store);
         let p = &pr.pages[0];
-        let (a, b) = (store.render(p, p.trim(), 2.0, false).unwrap(), store.render(p, p.trim(), 2.0, true).unwrap());
-        let off = a.data().iter().zip(b.data()).filter(|(x, y)| x.abs_diff(**y) > 24).count();
-        assert!(off * 1000 < a.data().len(), "different bytes: {off} of {}", a.data().len());
+        let (a, b) = (
+            store.render(p, p.trim(), 2.0, false).unwrap(),
+            store.render(p, p.trim(), 2.0, true).unwrap(),
+        );
+        let off = a
+            .data()
+            .iter()
+            .zip(b.data())
+            .filter(|(x, y)| x.abs_diff(**y) > 24)
+            .count();
+        assert!(
+            off * 1000 < a.data().len(),
+            "different bytes: {off} of {}",
+            a.data().len()
+        );
     }
 
     #[test]
@@ -585,7 +843,9 @@ mod tests {
             p.panels = vec![k];
             let pm = Store::default().render(&p, p.trim(), 4.0, false).unwrap();
             // The middle of the connector must be white over the whole width of both balloons.
-            (30 * 4 * pm.width() + 80..30 * 4 * pm.width() + 300).filter(|&i| pm.pixels()[i as usize].red() < 128).count()
+            (30 * 4 * pm.width() + 80..30 * 4 * pm.width() + 300)
+                .filter(|&i| pm.pixels()[i as usize].red() < 128)
+                .count()
         };
         assert!(ink_between(0) > 0);
         assert_eq!(ink_between(5), 0);
@@ -606,7 +866,12 @@ mod tests {
             k.layer_mut(L_COLOR).objects.push(o);
             p.panels = vec![k];
             let pm = Store::default().render(&p, p.trim(), 2.0, false).unwrap();
-            let ink = |from: u32, to: u32| (0..pm.height()).flat_map(|y| (from..to).map(move |x| (x, y))).filter(|&(x, y)| pm.pixel(x, y).is_some_and(|p| p.red() < 128)).count();
+            let ink = |from: u32, to: u32| {
+                (0..pm.height())
+                    .flat_map(|y| (from..to).map(move |x| (x, y)))
+                    .filter(|&(x, y)| pm.pixel(x, y).is_some_and(|p| p.red() < 128))
+                    .count()
+            };
             (ink(0, 56), ink(144, 200))
         };
         assert_eq!(outside(Pop::None, false), (0, 0));

@@ -1,6 +1,6 @@
 # Notes on the code
 
-The program should always compile. After every change: `cargo test --lib`.
+The program should always compile. After every change: `cargo fmt`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test --lib`.
 
 ## Where things are
 

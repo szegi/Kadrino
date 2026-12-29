@@ -14,13 +14,17 @@ fn app(p: &Page) -> App {
 fn facing(k: &Panel, side: P) -> Option<usize> {
     let v = k.corners();
     let long = |i: usize| geom::len(sub(v[(i + 1) % v.len()], v[i]));
-    (0..v.len()).filter(|&i| geom::movable(&v, i) && geom::dot(geom::edge_normal(&v, i), side) > 0.8).max_by(|a, b| long(*a).total_cmp(&long(*b)))
+    (0..v.len())
+        .filter(|&i| geom::movable(&v, i) && geom::dot(geom::edge_normal(&v, i), side) > 0.8)
+        .max_by(|a, b| long(*a).total_cmp(&long(*b)))
 }
 
 impl App {
     fn drag_edge(&mut self, i: usize, side: P, d: f32) {
         let orig = self.page().panels.clone();
-        let Some(e) = facing(&orig[i], side) else { return };
+        let Some(e) = facing(&orig[i], side) else {
+            return;
+        };
         let (group, places) = self.edge_group((i, e));
         self.push_edge(&orig, places.as_deref(), &group, d, true);
     }
@@ -59,7 +63,13 @@ fn neighbours_follow_every_change() {
             let side = sides[n % 4];
             let mut a = app(page);
             let id = |a: &App, i: usize| a.page().panels[i].id;
-            let check = |a: &App, what: &str| assert!(worst(a.page()).0 > 0.6, "{name} {s}, panel {i} {side:?}, {what}: {:?}", worst(a.page()));
+            let check = |a: &App, what: &str| {
+                assert!(
+                    worst(a.page()).0 > 0.6,
+                    "{name} {s}, panel {i} {side:?}, {what}: {:?}",
+                    worst(a.page())
+                )
+            };
             let k = id(&a, i);
             a.give_shape(&[k], s);
             check(&a, "shape");

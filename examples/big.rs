@@ -14,7 +14,11 @@ fn main() {
     let f = std::env::temp_dir().join(format!("kadrino-big-{}.comic", std::process::id()));
     let t = Instant::now();
     storage::save(&f, &p, &store).unwrap();
-    println!("save: {:?}, {} kB", t.elapsed(), std::fs::metadata(&f).unwrap().len() / 1024);
+    println!(
+        "save: {:?}, {} kB",
+        t.elapsed(),
+        std::fs::metadata(&f).unwrap().len() / 1024
+    );
     let t = Instant::now();
     storage::load(&f, &store).unwrap();
     println!("load: {:?}", t.elapsed());

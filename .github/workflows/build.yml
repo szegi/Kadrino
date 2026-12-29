@@ -7,6 +7,20 @@ on:
 permissions:
   contents: read
 jobs:
+  # The look of the code and the advice of Clippy; a warning fails the job.
+  style:
+    runs-on: ubuntu-22.04
+    steps:
+      # The repository uses SHA-256 names, which actions/checkout@v4 does not find.
+      - name: Get the code
+        run: |
+          git config --global core.autocrlf false
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\r\n')" clone --depth 1 --branch "$GITHUB_REF_NAME" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" .
+        env:
+          TOKEN: ${{ github.token }}
+      - run: rustup update stable && rustup default stable && rustup component add clippy rustfmt
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --all-features --locked -- -D warnings
   build:
     strategy:
       fail-fast: false

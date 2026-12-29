@@ -46,12 +46,21 @@ pub const BUNDLED: &[(&str, &[u8])] = &[
 /// Emoji in one colour, from the set that comes with egui (Noto Emoji, SIL OFL).
 fn emoji() -> Option<&'static Arc<Vec<u8>>> {
     static E: OnceLock<Option<Arc<Vec<u8>>>> = OnceLock::new();
-    E.get_or_init(|| egui::FontDefinitions::default().font_data.get("NotoEmoji-Regular").map(|f| Arc::new((*f.font).as_ref().to_vec()))).as_ref()
+    E.get_or_init(|| {
+        egui::FontDefinitions::default()
+            .font_data
+            .get("NotoEmoji-Regular")
+            .map(|f| Arc::new((*f.font).as_ref().to_vec()))
+    })
+    .as_ref()
 }
 
 /// Marks that only join or colour emoji and have no shape of their own.
 fn unseen(c: char) -> bool {
-    matches!(c, '\u{FE0E}' | '\u{FE0F}' | '\u{200D}' | '\u{1F3FB}'..='\u{1F3FF}')
+    matches!(
+        c,
+        '\u{FE0E}' | '\u{FE0F}' | '\u{200D}' | '\u{1F3FB}'..='\u{1F3FF}'
+    )
 }
 
 pub fn font_names() -> Vec<String> {
@@ -67,7 +76,10 @@ pub fn add_font(name: &str, files: Vec<Vec<u8>>) -> bool {
     if files.is_empty() || files.iter().any(|f| Face::from_slice(f, 0).is_none()) {
         return false;
     }
-    registry().write().unwrap().insert(name.into(), Arc::new(files.into_iter().map(Arc::new).collect()));
+    registry().write().unwrap().insert(
+        name.into(),
+        Arc::new(files.into_iter().map(Arc::new).collect()),
+    );
     true
 }
 
@@ -77,9 +89,19 @@ pub fn font_files(name: &str) -> Option<Files> {
 
 /// Characters of `text` that the typeface cannot draw.
 pub fn missing_glyphs(font: &str, text: &str) -> String {
-    let Some(files) = font_files(font) else { return text.into() };
-    let faces: Vec<Face> = files.iter().chain(emoji()).filter_map(|f| Face::from_slice(f, 0)).collect();
-    text.chars().filter(|c| !c.is_whitespace() && !unseen(*c) && !faces.iter().any(|f| f.glyph_index(*c).is_some())).collect()
+    let Some(files) = font_files(font) else {
+        return text.into();
+    };
+    let faces: Vec<Face> = files
+        .iter()
+        .chain(emoji())
+        .filter_map(|f| Face::from_slice(f, 0))
+        .collect();
+    text.chars()
+        .filter(|c| {
+            !c.is_whitespace() && !unseen(*c) && !faces.iter().any(|f| f.glyph_index(*c).is_some())
+        })
+        .collect()
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -112,7 +134,11 @@ pub fn to_d(cmds: &[Cmd]) -> String {
             Cmd::L(a) => write!(s, "L{:.3} {:.3}", a[0], a[1]),
             Cmd::Q(a, b) => write!(s, "Q{:.3} {:.3} {:.3} {:.3}", a[0], a[1], b[0], b[1]),
             Cmd::C(a, b, d) => {
-                write!(s, "C{:.3} {:.3} {:.3} {:.3} {:.3} {:.3}", a[0], a[1], b[0], b[1], d[0], d[1])
+                write!(
+                    s,
+                    "C{:.3} {:.3} {:.3} {:.3} {:.3} {:.3}",
+                    a[0], a[1], b[0], b[1], d[0], d[1]
+                )
             }
             Cmd::Z => write!(s, "Z"),
         };
@@ -135,7 +161,11 @@ fn rings(c: &[Cmd]) -> Vec<(std::ops::Range<usize>, Vec<P>, f32)> {
         }
     }
     for r in &mut all {
-        r.2 = (0..r.1.len()).map(|i| (r.1[i], r.1[(i + 1) % r.1.len()])).map(|(a, b)| a[0] * b[1] - a[1] * b[0]).sum::<f32>() / 2.0;
+        r.2 = (0..r.1.len())
+            .map(|i| (r.1[i], r.1[(i + 1) % r.1.len()]))
+            .map(|(a, b)| a[0] * b[1] - a[1] * b[0])
+            .sum::<f32>()
+            / 2.0;
     }
     all
 }
@@ -143,10 +173,28 @@ fn rings(c: &[Cmd]) -> Vec<(std::ops::Range<usize>, Vec<P>, f32)> {
 /// Contours that run like a hole although they stick out of the letter.
 fn stray(c: &[Cmd]) -> Vec<std::ops::Range<usize>> {
     let all = rings(c);
-    let Some(main) = all.iter().map(|r| r.2).max_by(|a, b| a.abs().total_cmp(&b.abs())) else { return vec![] };
-    let solid: Vec<&Vec<P>> = all.iter().filter(|r| r.2 * main > 0.0).map(|r| &r.1).collect();
+    let Some(main) = all
+        .iter()
+        .map(|r| r.2)
+        .max_by(|a, b| a.abs().total_cmp(&b.abs()))
+    else {
+        return vec![];
+    };
+    let solid: Vec<&Vec<P>> = all
+        .iter()
+        .filter(|r| r.2 * main > 0.0)
+        .map(|r| &r.1)
+        .collect();
     all.iter()
-        .filter(|r| r.2 * main < 0.0 && r.1.iter().filter(|p| !solid.iter().any(|s| crate::geom::contains(s, **p))).count() * 4 > r.1.len())
+        .filter(|r| {
+            r.2 * main < 0.0
+                && r.1
+                    .iter()
+                    .filter(|p| !solid.iter().any(|s| crate::geom::contains(s, **p)))
+                    .count()
+                    * 4
+                    > r.1.len()
+        })
         .map(|r| r.0.clone())
         .collect()
 }
@@ -198,7 +246,8 @@ impl OutlineBuilder for Pen<'_> {
         self.out.push(Cmd::Q(self.p(a, b), self.p(x, y)));
     }
     fn curve_to(&mut self, a: f32, b: f32, c: f32, d: f32, x: f32, y: f32) {
-        self.out.push(Cmd::C(self.p(a, b), self.p(c, d), self.p(x, y)));
+        self.out
+            .push(Cmd::C(self.p(a, b), self.p(c, d), self.p(x, y)));
     }
     fn close(&mut self) {
         self.out.push(Cmd::Z);
@@ -230,13 +279,37 @@ impl Fonts {
     pub fn get(name: &str) -> Self {
         let r = registry().read().unwrap();
         let fallback = r["Comic Neue Bold"].clone();
-        Fonts { main: r.get(name).cloned().unwrap_or_else(|| fallback.clone()), fallback, strong: r.get(&heavier(name)).cloned(), gap: 0.0, words: vec![], wild: (0.0, 0) }
+        Fonts {
+            main: r.get(name).cloned().unwrap_or_else(|| fallback.clone()),
+            fallback,
+            strong: r.get(&heavier(name)).cloned(),
+            gap: 0.0,
+            words: vec![],
+            wild: (0.0, 0),
+        }
     }
 
     pub fn of(st: &TextStyle) -> Self {
         let main = Self::get(&st.font);
-        let words = crate::words::parse(&st.text).1.into_iter().map(|f| (font_files(&f.font).unwrap_or_else(|| main.fallback.clone()), f.scale)).collect();
-        Fonts { gap: if st.spacing.is_finite() { st.spacing.clamp(-0.1, 1.0) } else { 0.0 }, words, ..main }
+        let words = crate::words::parse(&st.text)
+            .1
+            .into_iter()
+            .map(|f| {
+                (
+                    font_files(&f.font).unwrap_or_else(|| main.fallback.clone()),
+                    f.scale,
+                )
+            })
+            .collect();
+        Fonts {
+            gap: if st.spacing.is_finite() {
+                st.spacing.clamp(-0.1, 1.0)
+            } else {
+                0.0
+            },
+            words,
+            ..main
+        }
     }
 
     /// Lines with bigger words stand further apart.
@@ -250,20 +323,58 @@ impl Fonts {
     }
 
     /// The same with the start, middle and width of every letter.
-    pub fn glyphs(&self, text: &str, size_mm: f32, out: &mut Vec<Cmd>, marks: &mut Vec<(usize, f32, f32)>) -> f32 {
+    pub fn glyphs(
+        &self,
+        text: &str,
+        size_mm: f32,
+        out: &mut Vec<Cmd>,
+        marks: &mut Vec<(usize, f32, f32)>,
+    ) -> f32 {
         self.run(text, size_mm, Some(out), Some(marks))
     }
 
-    fn run(&self, text: &str, size_mm: f32, mut out: Option<&mut Vec<Cmd>>, mut marks: Option<&mut Vec<(usize, f32, f32)>>) -> f32 {
-        let faces: Vec<Face> =
-            self.main.iter().chain(self.fallback.iter()).chain(emoji()).filter_map(|f| Face::from_slice(f, 0)).collect();
+    fn run(
+        &self,
+        text: &str,
+        size_mm: f32,
+        mut out: Option<&mut Vec<Cmd>>,
+        mut marks: Option<&mut Vec<(usize, f32, f32)>>,
+    ) -> f32 {
+        let faces: Vec<Face> = self
+            .main
+            .iter()
+            .chain(self.fallback.iter())
+            .chain(emoji())
+            .filter_map(|f| Face::from_slice(f, 0))
+            .collect();
         let plain = faces.len();
         // Spaces in the emoji set are very wide.
         let icons = if emoji().is_some() { plain - 1 } else { plain };
-        let bold: Vec<Face> = self.strong.iter().flat_map(|f| f.iter()).filter_map(|f| Face::from_slice(f, 0)).collect();
-        let other: Vec<(Vec<Face>, f32)> = self.words.iter().map(|(f, k)| (f.iter().filter_map(|f| Face::from_slice(f, 0)).collect(), *k)).collect();
+        let bold: Vec<Face> = self
+            .strong
+            .iter()
+            .flat_map(|f| f.iter())
+            .filter_map(|f| Face::from_slice(f, 0))
+            .collect();
+        let other: Vec<(Vec<Face>, f32)> = self
+            .words
+            .iter()
+            .map(|(f, k)| {
+                (
+                    f.iter().filter_map(|f| Face::from_slice(f, 0)).collect(),
+                    *k,
+                )
+            })
+            .collect();
         // Spaced-out letters must not stick together into ligatures.
-        let features = if self.gap == 0.0 { vec![] } else { ["liga", "clig"].iter().filter_map(|t| format!("-{t}").parse().ok()).collect::<Vec<rustybuzz::Feature>>() };
+        let features = if self.gap == 0.0 {
+            vec![]
+        } else {
+            ["liga", "clig"]
+                .iter()
+                .filter_map(|t| format!("-{t}").parse().ok())
+                .collect::<Vec<rustybuzz::Feature>>()
+        };
         let mut x = 0.0;
         let mut run = String::new();
         // A run has one typeface: a number in `faces` or `bold`, or in the word's own typeface.
@@ -271,12 +382,26 @@ impl Fonts {
         let mut strong = false;
         let mut word: Option<usize> = None;
         let mut count = 0u32;
-        let mut flush = |run: &mut String, (fi, own): (usize, Option<usize>), strong: bool, word: Option<usize>, x: &mut f32| {
+        let mut flush = |run: &mut String,
+                         (fi, own): (usize, Option<usize>),
+                         strong: bool,
+                         word: Option<usize>,
+                         x: &mut f32| {
             if run.is_empty() {
                 return;
             }
-            let face = if let Some(o) = own { &other[o].0[fi] } else if fi < plain { &faces[fi] } else { &bold[fi - plain] };
-            let slant = if bold.is_empty() || word.is_some() { 0.22 } else { 0.0 };
+            let face = if let Some(o) = own {
+                &other[o].0[fi]
+            } else if fi < plain {
+                &faces[fi]
+            } else {
+                &bold[fi - plain]
+            };
+            let slant = if bold.is_empty() || word.is_some() {
+                0.22
+            } else {
+                0.0
+            };
             // The space after a bigger word is bigger too.
             let k = size_mm * own.or(word).map_or(1.0, |w| other[w].1) / face.units_per_em() as f32;
             let mut b = UnicodeBuffer::new();
@@ -301,16 +426,35 @@ impl Fonts {
                     }
                     if self.wild.0 > 0.0 && out.len() > from {
                         count += 1;
-                        let n = |k: u32| (crate::geom::noise(count * 4 + k, self.wild.1.wrapping_add(text.len() as u32)) - 0.5) * 2.0 * self.wild.0;
-                        let (turn, grow, up) = ((n(0) * 0.2).sin_cos(), 1.0 + n(1) * 0.16, n(2) * size_mm * 0.1);
+                        let n = |k: u32| {
+                            (crate::geom::noise(
+                                count * 4 + k,
+                                self.wild.1.wrapping_add(text.len() as u32),
+                            ) - 0.5)
+                                * 2.0
+                                * self.wild.0
+                        };
+                        let (turn, grow, up) = (
+                            (n(0) * 0.2).sin_cos(),
+                            1.0 + n(1) * 0.16,
+                            n(2) * size_mm * 0.1,
+                        );
                         let mid = [*x + p.x_advance as f32 * k / 2.0, -size_mm * 0.35];
                         map(&mut out[from..], |p| {
                             let q = [(p[0] - mid[0]) * grow, (p[1] - mid[1]) * grow];
-                            [mid[0] + q[0] * turn.1 - q[1] * turn.0, mid[1] + q[0] * turn.0 + q[1] * turn.1 + up]
+                            [
+                                mid[0] + q[0] * turn.1 - q[1] * turn.0,
+                                mid[1] + q[0] * turn.0 + q[1] * turn.1 + up,
+                            ]
                         });
                     }
                 }
-                *x += p.x_advance as f32 * k + if p.x_advance != 0 { self.gap * size_mm } else { 0.0 };
+                *x += p.x_advance as f32 * k
+                    + if p.x_advance != 0 {
+                        self.gap * size_mm
+                    } else {
+                        0.0
+                    };
             }
             run.clear();
         };
@@ -331,10 +475,19 @@ impl Fonts {
             let has = |f: &Face| f.glyph_index(c).is_some();
             let fi = if c.is_whitespace() {
                 if cur == (icons, None) { (0, None) } else { cur }
-            } else if let Some((w, i)) = word.and_then(|w| Some((w, other[w].0.iter().position(has)?))) {
+            } else if let Some((w, i)) =
+                word.and_then(|w| Some((w, other[w].0.iter().position(has)?)))
+            {
                 (i, Some(w))
             } else {
-                (strong.then(|| bold.iter().position(has).map(|i| i + plain)).flatten().or_else(|| faces.iter().position(has)).unwrap_or(0), None)
+                (
+                    strong
+                        .then(|| bold.iter().position(has).map(|i| i + plain))
+                        .flatten()
+                        .or_else(|| faces.iter().position(has))
+                        .unwrap_or(0),
+                    None,
+                )
             };
             if fi != cur {
                 flush(&mut run, cur, strong, word, &mut x);
@@ -394,7 +547,16 @@ impl Layout {
             .enumerate()
             .flat_map(|(i, l)| {
                 let y = top + i as f32 * self.line_h;
-                [y + pad, y + self.line_h - pad].into_iter().flat_map(move |y| (0..=8).map(move |k| ([l.1 * (k as f32 / 8.0 - 0.5), y], top + (i as f32 + 0.5) * self.line_h)))
+                [y + pad, y + self.line_h - pad]
+                    .into_iter()
+                    .flat_map(move |y| {
+                        (0..=8).map(move |k| {
+                            (
+                                [l.1 * (k as f32 / 8.0 - 0.5), y],
+                                top + (i as f32 + 0.5) * self.line_h,
+                            )
+                        })
+                    })
             })
             .map(|(p, mid)| self.bend(p, mid))
             .collect()
@@ -402,7 +564,11 @@ impl Layout {
 
     /// Height of the drawn text, also when bent.
     pub fn tall(&self) -> f32 {
-        if self.arc == 0.0 { self.height() } else { self.height().max(crate::geom::bbox(&self.frame()).h()) }
+        if self.arc == 0.0 {
+            self.height()
+        } else {
+            self.height().max(crate::geom::bbox(&self.frame()).h())
+        }
     }
     pub fn height(&self) -> f32 {
         self.lines.len() as f32 * self.line_h
@@ -445,21 +611,44 @@ fn column(st: &TextStyle, size_pt: f32, w: f32) -> Option<Layout> {
 }
 
 /// Tries `tries` numbers of lines, or takes as many as it needs with zero.
-fn layout_of(st: &TextStyle, size_pt: f32, width_at: &dyn Fn(f32, f32) -> f32, tries: usize) -> Option<Layout> {
+fn layout_of(
+    st: &TextStyle,
+    size_pt: f32,
+    width_at: &dyn Fn(f32, f32) -> f32,
+    tries: usize,
+) -> Option<Layout> {
     let fonts = Fonts::of(st);
     let size_mm = size_pt * PT;
     let line_h = size_mm * st.line_h * fonts.tallest();
-    let arc = if st.arc.is_finite() && !st.vertical { st.arc } else { 0.0 };
+    let arc = if st.arc.is_finite() && !st.vertical {
+        st.arc
+    } else {
+        0.0
+    };
     let text = st.flow();
-    let space = fonts.line("a a", size_mm, None) - fonts.line("aa", size_mm, None) + fonts.gap * size_mm;
+    let space =
+        fonts.line("a a", size_mm, None) - fonts.line("aa", size_mm, None) + fonts.gap * size_mm;
     let paras: Vec<Vec<(&str, f32)>> = text
         .lines()
-        .map(|l| l.split_whitespace().map(|w| (w, fonts.line(w, size_mm, None))).collect())
+        .map(|l| {
+            l.split_whitespace()
+                .map(|w| (w, fonts.line(w, size_mm, None)))
+                .collect()
+        })
         .collect();
     if paras.is_empty() {
-        return Some(Layout { lines: vec![], line_h, size_mm, arc });
+        return Some(Layout {
+            lines: vec![],
+            line_h,
+            size_mm,
+            arc,
+        });
     }
-    let range = if tries == 0 { 1_000_000..1_000_001 } else { paras.len()..paras.len() + tries };
+    let range = if tries == 0 {
+        1_000_000..1_000_001
+    } else {
+        paras.len()..paras.len() + tries
+    };
     'n: for n in range {
         let top = -(n as f32) * line_h / 2.0;
         let mut lines: Vec<(String, f32)> = vec![];
@@ -467,7 +656,8 @@ fn layout_of(st: &TextStyle, size_pt: f32, width_at: &dyn Fn(f32, f32) -> f32, t
             let mut cur = String::new();
             let mut cw = 0.0;
             for (w, ww) in para {
-                let avail = |i: usize| width_at(top + i as f32 * line_h, top + (i + 1) as f32 * line_h);
+                let avail =
+                    |i: usize| width_at(top + i as f32 * line_h, top + (i + 1) as f32 * line_h);
                 if !cur.is_empty() && cw + space + ww > avail(lines.len()) {
                     lines.push((std::mem::take(&mut cur), cw));
                     cw = 0.0;
@@ -485,8 +675,15 @@ fn layout_of(st: &TextStyle, size_pt: f32, width_at: &dyn Fn(f32, f32) -> f32, t
             lines.push((cur, cw));
         }
         if lines.len() <= n {
-            even(&mut lines, &paras, space, &|i| width_at(top + i as f32 * line_h, top + (i + 1) as f32 * line_h));
-            return Some(Layout { lines, line_h, size_mm, arc });
+            even(&mut lines, &paras, space, &|i| {
+                width_at(top + i as f32 * line_h, top + (i + 1) as f32 * line_h)
+            });
+            return Some(Layout {
+                lines,
+                line_h,
+                size_mm,
+                arc,
+            });
         }
     }
     None
@@ -494,7 +691,12 @@ fn layout_of(st: &TextStyle, size_pt: f32, width_at: &dyn Fn(f32, f32) -> f32, t
 
 /// Moves words between the lines, without adding any, so that the lines fill their
 /// room evenly and no short word is left alone at an end.
-fn even(lines: &mut Vec<(String, f32)>, paras: &[Vec<(&str, f32)>], space: f32, room: &dyn Fn(usize) -> f32) {
+fn even(
+    lines: &mut Vec<(String, f32)>,
+    paras: &[Vec<(&str, f32)>],
+    space: f32,
+    room: &dyn Fn(usize) -> f32,
+) {
     // Long texts read better as a plain column.
     if lines.len() < 2 || lines.len() > 8 || paras.iter().any(|p| p.len() > 60) {
         return;
@@ -512,7 +714,10 @@ fn even(lines: &mut Vec<(String, f32)>, paras: &[Vec<(&str, f32)>], space: f32, 
         let mut sum = vec![0.0f32];
         para.iter().for_each(|w| sum.push(sum[sum.len() - 1] + w.1));
         let wide = |a: usize, b: usize| sum[b] - sum[a] + space * (b - a).saturating_sub(1) as f32;
-        let widest = (0..n).map(|i| room(from + i)).fold(1.0, f32::max).min(sum[words].max(1.0));
+        let widest = (0..n)
+            .map(|i| room(from + i))
+            .fold(1.0, f32::max)
+            .min(sum[words].max(1.0));
         let short = |w: &str| w.chars().filter(|c| c.is_alphanumeric()).count() == 1;
         let cost = |i: usize, a: usize, b: usize| {
             let (w, r) = (wide(a, b), room(from + i));
@@ -521,7 +726,12 @@ fn even(lines: &mut Vec<(String, f32)>, paras: &[Vec<(&str, f32)>], space: f32, 
             }
             // In a very wide room only the lengths of the lines matter.
             let r = r.min(widest);
-            ((r - w) / r).max(0.0).powi(2) + if b < words && short(para[b - 1].0) { 0.15 } else { 0.0 }
+            ((r - w) / r).max(0.0).powi(2)
+                + if b < words && short(para[b - 1].0) {
+                    0.15
+                } else {
+                    0.0
+                }
         };
         // best[i][b]: the first b words on the first i lines.
         let mut best = vec![vec![(f32::MAX, 0usize); words + 1]; n + 1];
@@ -552,7 +762,16 @@ fn even(lines: &mut Vec<(String, f32)>, paras: &[Vec<(&str, f32)>], space: f32, 
                 cuts.push(b);
             }
             cuts.reverse();
-            out.extend(cuts.windows(2).map(|c| (para[c[0]..c[1]].iter().map(|w| w.0).collect::<Vec<_>>().join(" "), wide(c[0], c[1]))));
+            out.extend(cuts.windows(2).map(|c| {
+                (
+                    para[c[0]..c[1]]
+                        .iter()
+                        .map(|w| w.0)
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    wide(c[0], c[1]),
+                )
+            }));
         }
         from += n;
     }
@@ -592,7 +811,13 @@ pub fn layout_in(st: &TextStyle, size_pt: f32, w: f32) -> Option<Layout> {
         return Some(l);
     }
     let fonts = Fonts::of(st);
-    let long = |s: &str| fonts.line(&if st.caps { s.to_uppercase() } else { s.into() }, size_pt * PT, None) > w * 0.98;
+    let long = |s: &str| {
+        fonts.line(
+            &if st.caps { s.to_uppercase() } else { s.into() },
+            size_pt * PT,
+            None,
+        ) > w * 0.98
+    };
     let mut text = String::new();
     for part in st.text.split_inclusive(char::is_whitespace) {
         let word = part.trim_end();
@@ -604,7 +829,9 @@ pub fn layout_in(st: &TextStyle, size_pt: f32, w: f32) -> Option<Layout> {
         for c in word.chars() {
             piece.push(c);
             if piece.chars().count() > 1 && long(&piece) {
-                let at = piece[..piece.len() - c.len_utf8()].rfind(['-', '_', '.', '/', '@']).map_or(piece.len() - c.len_utf8(), |i| i + 1);
+                let at = piece[..piece.len() - c.len_utf8()]
+                    .rfind(['-', '_', '.', '/', '@'])
+                    .map_or(piece.len() - c.len_utf8(), |i| i + 1);
                 text.push_str(&piece[..at]);
                 text.push(' ');
                 piece = piece[at..].into();
@@ -647,20 +874,46 @@ mod tests {
 
     #[test]
     fn words_in_another_font_and_an_arc_change_the_drawing() {
-        let st = |t: &str| TextStyle { caps: false, ..TextStyle::new(t, "Comic Neue", 12.0) };
+        let st = |t: &str| TextStyle {
+            caps: false,
+            ..TextStyle::new(t, "Comic Neue", 12.0)
+        };
         let lay = |s: &TextStyle| layout(s, 12.0, &|_, _| 1e6).unwrap();
-        let (a, b, c) = (lay(&st("oh boom oh")), lay(&st("oh {Bangers: boom} oh")), lay(&st("oh {Bangers 200%: boom} oh")));
+        let (a, b, c) = (
+            lay(&st("oh boom oh")),
+            lay(&st("oh {Bangers: boom} oh")),
+            lay(&st("oh {Bangers 200%: boom} oh")),
+        );
         assert!((a.width() - b.width()).abs() > 0.1 && c.width() > b.width() + 5.0);
         assert_eq!(a.line_h, b.line_h);
         assert!(c.line_h > b.line_h * 1.5);
         assert_eq!(st("oh {Bangers: *boom*} oh").letters(), "oh boom oh");
-        assert_eq!(st("oh {Bangers: boom} oh").fonts(), ["Comic Neue", "Bangers"]);
+        assert_eq!(
+            st("oh {Bangers: boom} oh").fonts(),
+            ["Comic Neue", "Bangers"]
+        );
         // Capitals do not spoil the name of the font.
-        assert_eq!(TextStyle { caps: true, ..st("oh {Bangers: boom} oh") }.letters(), "OH BOOM OH");
-        let up = lay(&TextStyle { arc: 1.0, ..st("a long line of text") });
+        assert_eq!(
+            TextStyle {
+                caps: true,
+                ..st("oh {Bangers: boom} oh")
+            }
+            .letters(),
+            "OH BOOM OH"
+        );
+        let up = lay(&TextStyle {
+            arc: 1.0,
+            ..st("a long line of text")
+        });
         let e = [up.width() / 2.0, 0.0];
-        assert!(up.bend([0.0, 0.0], 0.0)[1] < 0.0 && up.bend(e, 0.0)[1] > up.bend([0.0, 0.0], 0.0)[1] + 2.0);
-        let down = lay(&TextStyle { arc: -1.0, ..st("a long line of text") });
+        assert!(
+            up.bend([0.0, 0.0], 0.0)[1] < 0.0
+                && up.bend(e, 0.0)[1] > up.bend([0.0, 0.0], 0.0)[1] + 2.0
+        );
+        let down = lay(&TextStyle {
+            arc: -1.0,
+            ..st("a long line of text")
+        });
         assert!((down.bend(e, 0.0)[1] + up.bend(e, 0.0)[1]).abs() < 1e-3);
         assert!(up.tall() > up.height() * 1.5);
     }
@@ -674,7 +927,11 @@ mod tests {
 
     #[test]
     fn wrapping_respects_width_and_keeps_words() {
-        let st = TextStyle::new("The quick brown fox żółć jumps over a lazy dog", "Comic Neue Bold", 10.0);
+        let st = TextStyle::new(
+            "The quick brown fox żółć jumps over a lazy dog",
+            "Comic Neue Bold",
+            10.0,
+        );
         let l = layout(&st, 10.0, &|_, _| 35.0).unwrap();
         assert!(l.lines.len() > 1 && l.width() <= 35.0);
         let joined: Vec<String> = l.lines.iter().map(|x| x.0.clone()).collect();
@@ -688,23 +945,47 @@ mod tests {
         let wide = layout(&st, 10.0, &|_, _| 100.0).unwrap();
         st.vertical = true;
         let l = layout(&st, 10.0, &|_, _| 100.0).unwrap();
-        assert_eq!(l.lines.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["B", "A", "R", "", "Ż", "U", "R"]);
+        assert_eq!(
+            l.lines.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(),
+            ["B", "A", "R", "", "Ż", "U", "R"]
+        );
         assert!(l.width() < wide.width() / 3.0 && l.height() > wide.height() * 6.0);
     }
 
     #[test]
     fn stars_make_one_word_strong_and_stray_stars_stay() {
-        let st = |t: &str| TextStyle { caps: false, ..TextStyle::new(t, "Comic Neue", 12.0) };
+        let st = |t: &str| TextStyle {
+            caps: false,
+            ..TextStyle::new(t, "Comic Neue", 12.0)
+        };
         assert_eq!(st("This *is* it").letters(), "This is it");
-        assert_eq!(st("2 * 3 * 4, a*b*c i ***").letters(), "2 * 3 * 4, a*b*c i ***");
+        assert_eq!(
+            st("2 * 3 * 4, a*b*c i ***").letters(),
+            "2 * 3 * 4, a*b*c i ***"
+        );
         let l = |t: &str| layout(&st(t), 12.0, &|_, _| 1e6).unwrap();
         assert!(l("This *is it*").width() > l("This is it").width());
         // The emphasis goes on through a broken line.
         let two = layout(&st("*one two*"), 12.0, &|_, _| 12.0).unwrap();
-        assert!(two.lines.len() == 2 && two.lines.iter().all(|l| l.0.starts_with(STRONG[0]) && l.0.ends_with(STRONG[1])));
+        assert!(
+            two.lines.len() == 2
+                && two
+                    .lines
+                    .iter()
+                    .all(|l| l.0.starts_with(STRONG[0]) && l.0.ends_with(STRONG[1]))
+        );
         for f in font_names() {
-            let s = TextStyle { font: f.clone(), ..st("*Ąż*") };
-            assert!(!layout(&s, 12.0, &|_, _| 1e6).unwrap().paths(&Fonts::of(&s), Align::Center, 10.0).is_empty(), "{f}");
+            let s = TextStyle {
+                font: f.clone(),
+                ..st("*Ąż*")
+            };
+            assert!(
+                !layout(&s, 12.0, &|_, _| 1e6)
+                    .unwrap()
+                    .paths(&Fonts::of(&s), Align::Center, 10.0)
+                    .is_empty(),
+                "{f}"
+            );
         }
     }
 
@@ -718,26 +999,67 @@ mod tests {
         assert_eq!(emphasize("", 0, 0), "");
         assert_eq!(emphasize("a  b", 2, 2), "a  b");
         // A second time with the same selection undoes the first, also when a part was already bold.
-        for (t, want) in [("Get out now", "*Get out now*"), ("You *get* out!", "*You get out!*"), ("one\ntwo", "*one*\n*two*")] {
+        for (t, want) in [
+            ("Get out now", "*Get out now*"),
+            ("You *get* out!", "*You get out!*"),
+            ("one\ntwo", "*one*\n*two*"),
+        ] {
             let (s, a, b) = crate::model::emphasize(t, 0, t.chars().count());
             assert_eq!((s.as_str(), a, b), (want, 0, want.chars().count()));
             assert_eq!(emphasize(&s, a, b), t.replace('*', ""));
         }
         assert_eq!(emphasize("Get out now", 0, 11), "*Get out now*");
-        let w = |s: f32| layout(&TextStyle { spacing: s, ..TextStyle::new("ann ha", "Bangers", 12.0) }, 12.0, &|_, _| 1e6).unwrap().width();
-        assert!((w(0.2) - w(0.0) - 5.0 * 0.2 * 12.0 * PT).abs() < 0.2, "{} {}", w(0.2), w(0.0));
+        let w = |s: f32| {
+            layout(
+                &TextStyle {
+                    spacing: s,
+                    ..TextStyle::new("ann ha", "Bangers", 12.0)
+                },
+                12.0,
+                &|_, _| 1e6,
+            )
+            .unwrap()
+            .width()
+        };
+        assert!(
+            (w(0.2) - w(0.0) - 5.0 * 0.2 * 12.0 * PT).abs() < 0.2,
+            "{} {}",
+            w(0.2),
+            w(0.0)
+        );
     }
 
     #[test]
     fn lines_are_even_and_a_very_long_word_is_cut() {
-        let st = TextStyle { caps: false, ..TextStyle::new("I still have a lot of work to do", "Comic Neue", 10.0) };
+        let st = TextStyle {
+            caps: false,
+            ..TextStyle::new("I still have a lot of work to do", "Comic Neue", 10.0)
+        };
         let plain = layout(&st, 10.0, &|_, _| 1e6).unwrap().width();
         let l = layout(&st, 10.0, &|_, _| plain * 0.62).unwrap();
         assert_eq!(l.lines.len(), 2);
-        assert!((l.lines[0].1 - l.lines[1].1).abs() < plain * 0.2, "{:?}", l.lines);
-        let long = TextStyle { text: "Save as final_final_v7_REALLY_the_last_one.png".into(), ..st };
+        assert!(
+            (l.lines[0].1 - l.lines[1].1).abs() < plain * 0.2,
+            "{:?}",
+            l.lines
+        );
+        let long = TextStyle {
+            text: "Save as final_final_v7_REALLY_the_last_one.png".into(),
+            ..st
+        };
         let l = layout_in(&long, 10.0, 25.0).unwrap();
-        assert!(l.lines.len() > 2 && l.lines.iter().all(|x| x.1 <= 25.0), "{:?}", l.lines);
-        assert_eq!(l.lines.iter().flat_map(|x| x.0.chars()).filter(|c| !c.is_whitespace()).collect::<String>(), long.text.replace(' ', ""));
+        assert!(
+            l.lines.len() > 2 && l.lines.iter().all(|x| x.1 <= 25.0),
+            "{:?}",
+            l.lines
+        );
+        assert_eq!(
+            l.lines
+                .iter()
+                .flat_map(|x| x.0.chars())
+                .filter(|c| !c.is_whitespace())
+                .collect::<String>(),
+            long.text.replace(' ', "")
+        );
     }
 }

@@ -1,6 +1,6 @@
 //! All texts of the comic in one list, with find and replace.
-use super::*;
 use super::widgets::section;
+use super::*;
 use egui::{RichText, Ui};
 
 #[derive(Default)]
@@ -49,7 +49,11 @@ fn spots(text: &str, find: &str) -> Vec<std::ops::Range<usize>> {
     let all: Vec<(usize, char)> = text.char_indices().collect();
     let (mut out, mut i) = (vec![], 0);
     while !want.is_empty() && i + want.len() <= all.len() {
-        if all[i..i + want.len()].iter().zip(&want).all(|(a, b)| low(a.1) == *b) {
+        if all[i..i + want.len()]
+            .iter()
+            .zip(&want)
+            .all(|(a, b)| low(a.1) == *b)
+        {
             let end = i + want.len();
             out.push(all[i].0..all.get(end).map_or(text.len(), |e| e.0));
             i = end;
@@ -73,7 +77,9 @@ pub fn replace(project: &mut Project, find: &str, put: &str) -> usize {
             let hits = spots(&new, find);
             if !hits.is_empty() {
                 let was = geom::bbox(&o.corners());
-                hits.iter().rev().for_each(|r| new.replace_range(r.clone(), put));
+                hits.iter()
+                    .rev()
+                    .for_each(|r| new.replace_range(r.clone(), put));
                 set_text(o, new);
                 aim::keep_in(p, id, was);
                 n += hits.len();
@@ -92,7 +98,13 @@ pub fn translate(project: &mut Project, rows: &[crate::lang::Row]) -> (usize, us
             let Some(o) = p.object_mut(id) else { continue };
             let old = text_of(o).unwrap_or_default().to_string();
             // First the same text object, then the same wording, because the number may have changed.
-            let Some(i) = rows.iter().position(|r| r.id == id && r.text == old).or_else(|| rows.iter().position(|r| r.text == old)) else { continue };
+            let Some(i) = rows
+                .iter()
+                .position(|r| r.id == id && r.text == old)
+                .or_else(|| rows.iter().position(|r| r.text == old))
+            else {
+                continue;
+            };
             found.insert(i);
             let was = geom::bbox(&o.corners());
             set_text(o, rows[i].new.clone());
@@ -106,15 +118,34 @@ pub fn translate(project: &mut Project, rows: &[crate::lang::Row]) -> (usize, us
 impl App {
     fn save_sheet(&mut self) {
         let rtl = self.project.rtl;
-        let rows: Vec<crate::lang::Row> = self.project.pages.iter()
-            .flat_map(|p| in_order(p, rtl).into_iter().filter_map(|id| Some(crate::lang::Row { id, page: p.name.clone(), text: text_of(p.object(id)?)?.to_string(), new: String::new() })))
+        let rows: Vec<crate::lang::Row> = self
+            .project
+            .pages
+            .iter()
+            .flat_map(|p| {
+                in_order(p, rtl).into_iter().filter_map(|id| {
+                    Some(crate::lang::Row {
+                        id,
+                        page: p.name.clone(),
+                        text: text_of(p.object(id)?)?.to_string(),
+                        new: String::new(),
+                    })
+                })
+            })
             .filter(|r| !r.text.trim().is_empty())
             .collect();
         if rows.is_empty() {
             return self.fail("There is no text on the pages yet");
         }
         let name = tf("{} translation.csv", &[&file_name(&self.project.name)]);
-        let Some(path) = ask(|| rfd::FileDialog::new().add_filter(tr("CSV sheet"), &["csv"]).set_file_name(name).save_file()) else { return };
+        let Some(path) = ask(|| {
+            rfd::FileDialog::new()
+                .add_filter(tr("CSV sheet"), &["csv"])
+                .set_file_name(name)
+                .save_file()
+        }) else {
+            return;
+        };
         match std::fs::write(&path, crate::lang::write(&rows)) {
             Ok(()) => {
                 self.say(tf("Saved {}", &[&path.display()]));
@@ -125,12 +156,20 @@ impl App {
     }
 
     fn load_sheet(&mut self) {
-        let Some(path) = ask(|| rfd::FileDialog::new().add_filter(tr("CSV sheet"), &["csv", "txt"]).pick_file()) else { return };
+        let Some(path) = ask(|| {
+            rfd::FileDialog::new()
+                .add_filter(tr("CSV sheet"), &["csv", "txt"])
+                .pick_file()
+        }) else {
+            return;
+        };
         let rows = match std::fs::read(&path) {
             Ok(b) => crate::lang::read(&crate::lang::decode(&b)),
             Err(e) => return self.fail(tf("Could not read the sheet: {e}", &[&e])),
         };
-        let Some(rows) = rows else { return self.fail("This is not a CSV sheet saved by this program") };
+        let Some(rows) = rows else {
+            return self.fail("This is not a CSV sheet saved by this program");
+        };
         // The new project does not overwrite the old one only if the old one is already on disk.
         if self.path.is_none() || self.unsaved() {
             return self.fail("Save the project first so this language version is not lost");
@@ -141,18 +180,40 @@ impl App {
         }
         self.path = None;
         self.project.name += tr(" (translation)");
-        let more = if lost > 0 { tf(". Rows without a match: {lost}", &[&lost]) } else { String::new() };
-        self.say(tf("Texts translated: {n}{more}. Save this version under a new name", &[&n, &more]));
+        let more = if lost > 0 {
+            tf(". Rows without a match: {lost}", &[&lost])
+        } else {
+            String::new()
+        };
+        self.say(tf(
+            "Texts translated: {n}{more}. Save this version under a new name",
+            &[&n, &more],
+        ));
     }
 
     pub fn texts_list(&mut self, ui: &mut Ui) {
         let w = ui.available_width() - 6.0;
-        ui.add(egui::TextEdit::singleline(&mut self.texts.find).hint_text(tr("Find")).desired_width(w));
-        ui.add(egui::TextEdit::singleline(&mut self.texts.put).hint_text(tr("Replace with")).desired_width(w));
+        ui.add(
+            egui::TextEdit::singleline(&mut self.texts.find)
+                .hint_text(tr("Find"))
+                .desired_width(w),
+        );
+        ui.add(
+            egui::TextEdit::singleline(&mut self.texts.put)
+                .hint_text(tr("Replace with"))
+                .desired_width(w),
+        );
         let find = self.texts.find.clone();
-        if ui.add_enabled(!find.is_empty(), egui::Button::new(tr("Replace all"))).clicked() {
+        if ui
+            .add_enabled(!find.is_empty(), egui::Button::new(tr("Replace all")))
+            .clicked()
+        {
             let n = replace(&mut self.project, &find, &self.texts.put.clone());
-            self.say(if n == 0 { tr("No such text").into() } else { tf("Places replaced: {n}", &[&n]) });
+            self.say(if n == 0 {
+                tr("No such text").into()
+            } else {
+                tf("Places replaced: {n}", &[&n])
+            });
             if n > 0 {
                 // The list now shows what was made.
                 self.texts.find = std::mem::take(&mut self.texts.put);
@@ -172,7 +233,14 @@ impl App {
         let rtl = self.project.rtl;
         let (mut go, mut any) = (None, false);
         for (i, p) in self.project.pages.iter_mut().enumerate() {
-            let ids: Vec<u64> = in_order(p, rtl).into_iter().filter(|id| p.object(*id).and_then(text_of).is_some_and(|t| find.is_empty() || !spots(t, &find).is_empty())).collect();
+            let ids: Vec<u64> = in_order(p, rtl)
+                .into_iter()
+                .filter(|id| {
+                    p.object(*id)
+                        .and_then(text_of)
+                        .is_some_and(|t| find.is_empty() || !spots(t, &find).is_empty())
+                })
+                .collect();
             if ids.is_empty() {
                 continue;
             }
@@ -181,7 +249,12 @@ impl App {
             for id in ids {
                 let Some(o) = p.object_mut(id) else { continue };
                 let mut s = text_of(o).unwrap_or_default().to_string();
-                let e = ui.add(egui::TextEdit::multiline(&mut s).id_salt(("text-row", id)).desired_rows(1).desired_width(w));
+                let e = ui.add(
+                    egui::TextEdit::multiline(&mut s)
+                        .id_salt(("text-row", id))
+                        .desired_rows(1)
+                        .desired_width(w),
+                );
                 if e.changed() {
                     let was = geom::bbox(&o.corners());
                     set_text(o, s);
@@ -193,7 +266,14 @@ impl App {
             }
         }
         if !any {
-            ui.label(RichText::new(if find.is_empty() { tr("There is no text on the pages yet.") } else { tr("No text contains what you are looking for.") }).color(theme::muted()));
+            ui.label(
+                RichText::new(if find.is_empty() {
+                    tr("There is no text on the pages yet.")
+                } else {
+                    tr("No text contains what you are looking for.")
+                })
+                .color(theme::muted()),
+            );
         }
         // The canvas shows the text being corrected.
         if let Some((page, id)) = go {
@@ -215,15 +295,37 @@ mod tests {
         use crate::lang::Row;
         let mut pr = crate::starters::STARTERS[1].project(&Store::default());
         let ids = in_order(&pr.pages[0], false);
-        let old = |pr: &Project, id| text_of(pr.pages[0].object(id).unwrap()).unwrap().to_string();
+        let old = |pr: &Project, id| {
+            text_of(pr.pages[0].object(id).unwrap())
+                .unwrap()
+                .to_string()
+        };
         let second = old(&pr, ids[1]);
         let rows = [
-            Row { id: ids[0], page: String::new(), text: old(&pr, ids[0]), new: "Hi!".into() },
-            Row { id: 0, page: String::new(), text: second, new: "Does he know?".into() },
-            Row { id: 1, page: String::new(), text: "none".into(), new: "x".into() },
+            Row {
+                id: ids[0],
+                page: String::new(),
+                text: old(&pr, ids[0]),
+                new: "Hi!".into(),
+            },
+            Row {
+                id: 0,
+                page: String::new(),
+                text: second,
+                new: "Does he know?".into(),
+            },
+            Row {
+                id: 1,
+                page: String::new(),
+                text: "none".into(),
+                new: "x".into(),
+            },
         ];
         assert_eq!(translate(&mut pr, &rows), (2, 1));
-        assert_eq!((old(&pr, ids[0]).as_str(), old(&pr, ids[1]).as_str()), ("Hi!", "Does he know?"));
+        assert_eq!(
+            (old(&pr, ids[0]).as_str(), old(&pr, ids[1]).as_str()),
+            ("Hi!", "Does he know?")
+        );
     }
 
     #[test]
@@ -232,9 +334,18 @@ mod tests {
         let mut pr = crate::starters::STARTERS[1].project(&store);
         pr.pages.push(pr.pages[0].clone());
         let first = in_order(&pr.pages[0], false)[0];
-        let old = text_of(pr.pages[0].object(first).unwrap()).unwrap().to_string();
+        let old = text_of(pr.pages[0].object(first).unwrap())
+            .unwrap()
+            .to_string();
         let before = pr.pages[0].object(first).unwrap().size;
-        assert_eq!(replace(&mut pr, &old, "This is a much longer line than before, really"), 2);
+        assert_eq!(
+            replace(
+                &mut pr,
+                &old,
+                "This is a much longer line than before, really"
+            ),
+            2
+        );
         let o = pr.pages[1].object(first).unwrap();
         assert!(text_of(o).unwrap().starts_with("This is"));
         assert!(o.size[0] * o.size[1] > before[0] * before[1]);

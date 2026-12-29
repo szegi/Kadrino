@@ -100,6 +100,42 @@ Built-in pictures, the stamps, the internet and your own files behind one search
 
 ![Pictures in one place](docs/gif/14-pictures.gif)
 
+### Balloons with a look of their own
+
+20 shapes with one click, tails of 7 kinds, shadow, glow and gradient. The words stay when the shape changes, and a look can be saved.
+
+![Balloons with a look of their own](docs/gif/16-balloons.gif)
+
+### Letters along a line
+
+Ten looks of decorative letters. Lay them on an arch, a wave, a circle or a line drawn by hand; pictures can go along a line too.
+
+![Letters along a line](docs/gif/17-letters.gif)
+
+### Drawing with symmetry
+
+A stroke repeats on two or four sides, around a point or like a snowflake, with an axis at any angle. The bucket pours colour under the ink and closes small breaks.
+
+![Drawing with symmetry](docs/gif/18-drawing.gif)
+
+### Correct a line with points
+
+Every drawn line can show a few points. Drag them to change the shape, and change the thickness in each.
+
+![Correct a line with points](docs/gif/19-points.gif)
+
+### Patterns without seams
+
+Draw one tile and it repeats in all directions. Then fill a panel with it; when the pattern changes, the panel follows.
+
+![Patterns without seams](docs/gif/20-patterns.gif)
+
+### Figures to turn and draw over
+
+A mannequin in 12 poses and simple solids, seen from any side. One click turns the figure into a faint sketch that is not exported.
+
+![Figures to turn and draw over](docs/gif/21-figures.gif)
+
 ## Running
 
 - From source: `cargo run --release`
@@ -127,6 +163,7 @@ PDF files are saved in RGB or CMYK. CMYK needs an ICC profile: the program finds
 ## For developers
 
 - `cargo test --lib` runs the tests, `cargo test --lib -- --ignored` also checks the online sources
+- `cargo fmt` and `cargo clippy --all-targets --all-features -- -D warnings` keep the style; GitHub checks both
 - `cargo run --example icon` makes the icon files again from `assets/icon.svg`
 - the `ui-test` feature plays gestures from a file (`src/app/robot.rs`)
 - `.github/workflows/build.yml` builds the program on three systems after every push to main; a tag such as `v0.1.0` also makes a release from `docs/release-notes.md`

@@ -9,8 +9,24 @@ fn main() {
         match store.import(f, std::fs::read(f).unwrap(), "", "", "") {
             Ok(a) => {
                 let k = 46.0 / a.w.max(a.h);
-                let img = ImageObj { asset: a.id, fill: false, focus: [0.5; 2], zoom: 1.0, tile: None, recolor: Default::default(), photo: Default::default(), origin: None, turn: 0.0, shift: [0.0; 2] };
-                q.objects.push(Object::new("", [25.0 + (i % 6) as f32 * 49.0, 24.0 + (i / 6) as f32 * 48.0], [a.w * k, a.h * k], Kind::Image(img)));
+                let img = ImageObj {
+                    asset: a.id,
+                    fill: false,
+                    focus: [0.5; 2],
+                    zoom: 1.0,
+                    tile: None,
+                    recolor: Default::default(),
+                    photo: Default::default(),
+                    origin: None,
+                    turn: 0.0,
+                    shift: [0.0; 2],
+                };
+                q.objects.push(Object::new(
+                    "",
+                    [25.0 + (i % 6) as f32 * 49.0, 24.0 + (i / 6) as f32 * 48.0],
+                    [a.w * k, a.h * k],
+                    Kind::Image(img),
+                ));
             }
             Err(e) => println!("{f}: {e:#}"),
         }

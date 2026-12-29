@@ -14,7 +14,11 @@ const MAX_ENTRY: u64 = 512 * 1024 * 1024;
 
 pub fn used_fonts<'a>(pages: impl Iterator<Item = &'a Page>) -> BTreeSet<String> {
     let mut f = BTreeSet::new();
-    for o in pages.flat_map(|p| p.objects.iter().chain(p.panels.iter().flat_map(|k| k.objects()))) {
+    for o in pages.flat_map(|p| {
+        p.objects
+            .iter()
+            .chain(p.panels.iter().flat_map(|k| k.objects()))
+    }) {
         match &o.kind {
             Kind::Bubble(b) => f.extend(b.text.fonts()),
             Kind::Text(t) => f.extend(t.text.fonts()),
@@ -29,7 +33,11 @@ pub fn used_fonts<'a>(pages: impl Iterator<Item = &'a Page>) -> BTreeSet<String>
 fn tame(json: &[u8]) -> std::borrow::Cow<'_, [u8]> {
     fn walk(v: &mut serde_json::Value) {
         match v {
-            serde_json::Value::Number(n) if n.is_f64() && n.as_f64().is_none_or(|x| x.abs() > 1e6) => *v = 0.0.into(),
+            serde_json::Value::Number(n)
+                if n.is_f64() && n.as_f64().is_none_or(|x| x.abs() > 1e6) =>
+            {
+                *v = 0.0.into()
+            }
             serde_json::Value::Array(a) => a.iter_mut().for_each(walk),
             serde_json::Value::Object(o) => o.values_mut().for_each(walk),
             _ => {}
@@ -37,7 +45,9 @@ fn tame(json: &[u8]) -> std::borrow::Cow<'_, [u8]> {
     }
     // Ordinary projects have no such numbers and are not read twice.
     let digit = |b: u8| b.is_ascii_digit();
-    let big = json.windows(3).any(|w| digit(w[0]) && matches!(w[1], b'e' | b'E') && (w[2] == b'+' || digit(w[2])));
+    let big = json
+        .windows(3)
+        .any(|w| digit(w[0]) && matches!(w[1], b'e' | b'E') && (w[2] == b'+' || digit(w[2])));
     let long = json.split(|b| !digit(*b)).any(|n| n.len() > 18);
     if !big && !long {
         return json.into();
@@ -57,15 +67,23 @@ pub fn save(path: &Path, project: &Project, store: &Store) -> Result<()> {
     let tmp = path.with_extension("comic-tmp");
     let write = || -> Result<()> {
         let mut z = zip::ZipWriter::new(std::fs::File::create(&tmp)?);
-        let packed = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        let packed =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
         let plain = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
         z.start_file("project.json", packed)?;
         z.write_all(&serde_json::to_vec_pretty(project)?)?;
-        let used: Vec<Asset> = project.used_assets().iter().filter_map(|id| store.get(id)).collect();
+        let used: Vec<Asset> = project
+            .used_assets()
+            .iter()
+            .filter_map(|id| store.get(id))
+            .collect();
         z.start_file("assets.json", packed)?;
         z.write_all(&serde_json::to_vec_pretty(&used)?)?;
         for a in &used {
-            z.start_file(format!("assets/{}.{}", a.id, a.ext), if a.ext == "svg" { packed } else { plain })?;
+            z.start_file(
+                format!("assets/{}.{}", a.id, a.ext),
+                if a.ext == "svg" { packed } else { plain },
+            )?;
             z.write_all(&a.data)?;
         }
         let mut fonts: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -73,7 +91,11 @@ pub fn save(path: &Path, project: &Project, store: &Store) -> Result<()> {
             if text::BUNDLED.iter().any(|b| b.0 == name) {
                 continue;
             }
-            for (i, f) in text::font_files(&name).iter().flat_map(|v| v.iter()).enumerate() {
+            for (i, f) in text::font_files(&name)
+                .iter()
+                .flat_map(|v| v.iter())
+                .enumerate()
+            {
                 let file = format!("fonts/{}-{i}.ttf", fonts.len());
                 z.start_file(&file, packed)?;
                 z.write_all(f)?;
@@ -90,11 +112,16 @@ pub fn save(path: &Path, project: &Project, store: &Store) -> Result<()> {
         let why = e.downcast_ref::<std::io::Error>().map(|e| e.kind());
         let hint = match why {
             Some(std::io::ErrorKind::NotFound) => "No such folder. Choose another place",
-            Some(std::io::ErrorKind::PermissionDenied) => "The file or folder is read-only. Save under another name",
+            Some(std::io::ErrorKind::PermissionDenied) => {
+                "The file or folder is read-only. Save under another name"
+            }
             Some(std::io::ErrorKind::StorageFull) => "The disk is full",
             _ => return Err(e.context(crate::i18n::tf("Could not save {}", &[&path.display()]))),
         };
-        bail!(crate::i18n::tf("Could not save {}. {hint}", &[&path.display(), &tr(hint)]));
+        bail!(crate::i18n::tf(
+            "Could not save {}. {hint}",
+            &[&path.display(), &tr(hint)]
+        ));
     }
     Ok(())
 }
@@ -108,19 +135,29 @@ fn open(path: &Path) -> Result<std::fs::File> {
 }
 
 pub fn load(path: &Path, store: &Store) -> Result<Project> {
-    let mut z = zip::ZipArchive::new(open(path)?).map_err(|_| anyhow::anyhow!(tr("The file is damaged or is not a Kadrino project. Choose a .comic file")))?;
+    let mut z = zip::ZipArchive::new(open(path)?).map_err(|_| {
+        anyhow::anyhow!(tr(
+            "The file is damaged or is not a Kadrino project. Choose a .comic file"
+        ))
+    })?;
     let mut read = |name: &str| -> Result<Vec<u8>> {
         let f = z.by_name(name)?;
         if f.size() > MAX_ENTRY {
-            bail!(crate::i18n::tf("The file {name} in the project is too big", &[&name]));
+            bail!(crate::i18n::tf(
+                "The file {name} in the project is too big",
+                &[&name]
+            ));
         }
         let mut v = vec![];
         f.take(MAX_ENTRY).read_to_end(&mut v)?;
         Ok(v)
     };
-    let mut project: Project = serde_json::from_slice(&tame(&read("project.json")?)).context(tr("Damaged project description"))?;
+    let mut project: Project = serde_json::from_slice(&tame(&read("project.json")?))
+        .context(tr("Damaged project description"))?;
     if project.version > crate::model::VERSION {
-        bail!(tr("The project was saved in a newer version of the program"));
+        bail!(tr(
+            "The project was saved in a newer version of the program"
+        ));
     }
     if project.pages.is_empty() {
         bail!(tr("The project has no pages"));
@@ -153,7 +190,13 @@ pub fn data_dir() -> Option<PathBuf> {
     }
     static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     DIR.get_or_init(|| {
-        let at = |name| Some(directories::ProjectDirs::from("", "", name)?.data_local_dir().to_path_buf());
+        let at = |name| {
+            Some(
+                directories::ProjectDirs::from("", "", name)?
+                    .data_local_dir()
+                    .to_path_buf(),
+            )
+        };
         Some(moved(at("ComicTool")?, at("Kadrino")?))
     })
     .clone()
@@ -164,7 +207,10 @@ fn moved(old: PathBuf, new: PathBuf) -> PathBuf {
     if new.exists() || !old.is_dir() {
         return new;
     }
-    let ok = new.parent().is_some_and(|p| std::fs::create_dir_all(p).is_ok()) && std::fs::rename(&old, &new).is_ok();
+    let ok = new
+        .parent()
+        .is_some_and(|p| std::fs::create_dir_all(p).is_ok())
+        && std::fs::rename(&old, &new).is_ok();
     if ok { new } else { old }
 }
 
@@ -177,13 +223,22 @@ pub fn read_lang() -> Option<Lang> {
 pub fn write_lang(l: Lang) -> Result<()> {
     let d = data_dir().context(tr("No data folder"))?;
     std::fs::create_dir_all(&d)?;
-    Ok(std::fs::write(d.join("language.txt"), Lang::ALL[l as usize].1)?)
+    Ok(std::fs::write(
+        d.join("language.txt"),
+        Lang::ALL[l as usize].1,
+    )?)
 }
 
 /// Online sources that the person turned off, one name in a line.
 pub fn read_sources_off() -> Vec<crate::online::Source> {
-    let s = data_dir().and_then(|d| std::fs::read_to_string(d.join("sources-off.txt")).ok()).unwrap_or_default();
-    crate::online::SOURCES.iter().filter(|a| s.lines().any(|l| l.trim() == a.key)).map(|a| a.source).collect()
+    let s = data_dir()
+        .and_then(|d| std::fs::read_to_string(d.join("sources-off.txt")).ok())
+        .unwrap_or_default();
+    crate::online::SOURCES
+        .iter()
+        .filter(|a| s.lines().any(|l| l.trim() == a.key))
+        .map(|a| a.source)
+        .collect()
 }
 
 pub fn write_sources_off(off: &[crate::online::Source]) -> Result<()> {
@@ -195,8 +250,13 @@ pub fn write_sources_off(off: &[crate::online::Source]) -> Result<()> {
 
 /// Projects opened or saved lately, the newest first.
 pub fn read_recent() -> Vec<PathBuf> {
-    let s = data_dir().and_then(|d| std::fs::read_to_string(d.join("recent.txt")).ok()).unwrap_or_default();
-    s.lines().filter(|l| !l.is_empty()).map(PathBuf::from).collect()
+    let s = data_dir()
+        .and_then(|d| std::fs::read_to_string(d.join("recent.txt")).ok())
+        .unwrap_or_default();
+    s.lines()
+        .filter(|l| !l.is_empty())
+        .map(PathBuf::from)
+        .collect()
 }
 
 pub fn note_recent(path: &Path, picture: Option<&[u8]>) -> Result<()> {
@@ -237,12 +297,18 @@ pub fn recent_picture(path: &Path) -> Option<PathBuf> {
     use std::hash::{Hash, Hasher};
     let mut h = std::hash::DefaultHasher::new();
     path.hash(&mut h);
-    Some(data_dir()?.join("recent").join(format!("{:016x}.png", h.finish())))
+    Some(
+        data_dir()?
+            .join("recent")
+            .join(format!("{:016x}.png", h.finish())),
+    )
 }
 
 /// Descriptions that were already shown once.
 pub fn read_hints() -> std::collections::HashSet<String> {
-    let s = data_dir().and_then(|d| std::fs::read_to_string(d.join("hints-seen.txt")).ok()).unwrap_or_default();
+    let s = data_dir()
+        .and_then(|d| std::fs::read_to_string(d.join("hints-seen.txt")).ok())
+        .unwrap_or_default();
     s.lines().map(str::to_string).collect()
 }
 
@@ -251,7 +317,11 @@ pub fn note_hint(key: &str) {
     use std::io::Write;
     if let Some(d) = data_dir() {
         let _ = std::fs::create_dir_all(&d);
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(d.join("hints-seen.txt")) {
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(d.join("hints-seen.txt"))
+        {
             let _ = writeln!(f, "{key}");
         }
     }
@@ -259,30 +329,50 @@ pub fn note_hint(key: &str) {
 
 /// Lists that were left unfolded with "More".
 pub fn read_more() -> std::collections::BTreeSet<String> {
-    let s = data_dir().and_then(|d| std::fs::read_to_string(d.join("more.txt")).ok()).unwrap_or_default();
+    let s = data_dir()
+        .and_then(|d| std::fs::read_to_string(d.join("more.txt")).ok())
+        .unwrap_or_default();
     s.lines().map(str::to_string).collect()
 }
 
 /// A lost note only means that a list starts folded.
 pub fn note_more(what: &str, open: bool) {
     let mut v = read_more();
-    if open { v.insert(what.into()) } else { v.remove(what) };
+    if open {
+        v.insert(what.into())
+    } else {
+        v.remove(what)
+    };
     if let Some(d) = data_dir() {
         let _ = std::fs::create_dir_all(&d);
-        let _ = std::fs::write(d.join("more.txt"), v.into_iter().collect::<Vec<_>>().join("\n"));
+        let _ = std::fs::write(
+            d.join("more.txt"),
+            v.into_iter().collect::<Vec<_>>().join("\n"),
+        );
     }
 }
 
 /// The light, the dark or the system theme.
 pub fn read_look() -> crate::app::Look {
-    let s = data_dir().and_then(|d| std::fs::read_to_string(d.join("theme.txt")).ok()).unwrap_or_default();
-    crate::app::Look::ALL.iter().find(|l| l.2 == s.trim()).map_or_else(Default::default, |l| l.0)
+    let s = data_dir()
+        .and_then(|d| std::fs::read_to_string(d.join("theme.txt")).ok())
+        .unwrap_or_default();
+    crate::app::Look::ALL
+        .iter()
+        .find(|l| l.2 == s.trim())
+        .map_or_else(Default::default, |l| l.0)
 }
 
 pub fn write_look(look: crate::app::Look) -> Result<()> {
     let d = data_dir().context(tr("No data folder"))?;
     std::fs::create_dir_all(&d)?;
-    Ok(std::fs::write(d.join("theme.txt"), crate::app::Look::ALL.iter().find(|l| l.0 == look).map_or("", |l| l.2))?)
+    Ok(std::fs::write(
+        d.join("theme.txt"),
+        crate::app::Look::ALL
+            .iter()
+            .find(|l| l.0 == look)
+            .map_or("", |l| l.2),
+    )?)
 }
 
 /// Whether the panels around a changed one adapt to it.
@@ -320,15 +410,45 @@ struct SavedExport {
 pub fn write_export(e: &crate::app::ExportState) -> Result<()> {
     let d = data_dir().context(tr("No data folder"))?;
     std::fs::create_dir_all(&d)?;
-    let s = SavedExport { format: e.format, dpi: e.dpi, bleed: e.bleed, split: e.split, all: e.all, platform: e.platform, jpeg: e.jpeg, ink: e.ink as u8, booklet: e.booklet, gray: e.gray };
-    Ok(std::fs::write(d.join("export.json"), serde_json::to_vec(&s)?)?)
+    let s = SavedExport {
+        format: e.format,
+        dpi: e.dpi,
+        bleed: e.bleed,
+        split: e.split,
+        all: e.all,
+        platform: e.platform,
+        jpeg: e.jpeg,
+        ink: e.ink as u8,
+        booklet: e.booklet,
+        gray: e.gray,
+    };
+    Ok(std::fs::write(
+        d.join("export.json"),
+        serde_json::to_vec(&s)?,
+    )?)
 }
 
 pub fn read_export(e: &mut crate::app::ExportState) {
     use crate::export::{Ink, PLATFORMS};
-    let Some(s) = data_dir().and_then(|d| std::fs::read(d.join("export.json")).ok()).and_then(|v| serde_json::from_slice::<SavedExport>(&v).ok()) else { return };
-    (e.format, e.dpi, e.bleed, e.split, e.all) = (s.format.min(3), s.dpi.clamp(72.0, 1200.0), s.bleed, s.split, s.all);
-    (e.platform, e.jpeg, e.booklet, e.gray) = (s.platform.min(PLATFORMS.len() - 1), s.jpeg, s.booklet, s.gray);
+    let Some(s) = data_dir()
+        .and_then(|d| std::fs::read(d.join("export.json")).ok())
+        .and_then(|v| serde_json::from_slice::<SavedExport>(&v).ok())
+    else {
+        return;
+    };
+    (e.format, e.dpi, e.bleed, e.split, e.all) = (
+        s.format.min(3),
+        s.dpi.clamp(72.0, 1200.0),
+        s.bleed,
+        s.split,
+        s.all,
+    );
+    (e.platform, e.jpeg, e.booklet, e.gray) = (
+        s.platform.min(PLATFORMS.len() - 1),
+        s.jpeg,
+        s.booklet,
+        s.gray,
+    );
     e.ink = [Ink::Color, Ink::Gray, Ink::Mono][s.ink.min(2) as usize];
 }
 
@@ -366,10 +486,31 @@ mod tests {
     fn project_survives_save_and_load() {
         let store = Store::default();
         let svg = crate::assets::catalogue()[0].svg.clone();
-        let a = store.import("City", svg.into_bytes(), "own", "built-in", "").unwrap();
+        let a = store
+            .import("City", svg.into_bytes(), "own", "built-in", "")
+            .unwrap();
         let mut p = Project::new("Test żółw");
-        let img = ImageObj { asset: a.id.clone(), fill: true, focus: a.focus, zoom: 1.0, tile: None, recolor: Default::default(), photo: Default::default(), origin: None, turn: 0.0, shift: [0.0; 2] };
-        p.pages[0].panels[0].layer_mut(L_BG).objects.push(Object::new("background", [0.0; 2], [1.0; 2], Kind::Image(img)));
+        let img = ImageObj {
+            asset: a.id.clone(),
+            fill: true,
+            focus: a.focus,
+            zoom: 1.0,
+            tile: None,
+            recolor: Default::default(),
+            photo: Default::default(),
+            origin: None,
+            turn: 0.0,
+            shift: [0.0; 2],
+        };
+        p.pages[0].panels[0]
+            .layer_mut(L_BG)
+            .objects
+            .push(Object::new(
+                "background",
+                [0.0; 2],
+                [1.0; 2],
+                Kind::Image(img),
+            ));
         let f = std::env::temp_dir().join(format!("kadrino-test-{}.comic", std::process::id()));
         save(&f, &p, &store).unwrap();
         let other = Store::default();
@@ -388,7 +529,12 @@ mod tests {
         p.pages[1].h = -1.0;
         p.mend();
         assert!(p.pages[1].id < 1 << 60 && p.pages[1].id != p.pages[0].id && p.pages[1].h > 0.0);
-        assert!(p.pages[0].panels.iter().all(|a| p.pages[1].panels.iter().all(|b| a.id != b.id)));
+        assert!(
+            p.pages[0]
+                .panels
+                .iter()
+                .all(|a| p.pages[1].panels.iter().all(|b| a.id != b.id))
+        );
     }
 
     #[test]
@@ -411,11 +557,37 @@ mod tests {
     fn a_damaged_project_with_endless_numbers_can_be_drawn() {
         let mut p = Project::new("p");
         let mut page = Page::print("", 100.0, 100.0);
-        page.insert(None, L_INK, Object::drawn("", StrokeObj { width: 1.0, ..StrokeObj::default() }, &[[10.0, 10.0], [50.0, 30.0], [90.0, 10.0]], &[]));
-        let mut t = Object::new("", [50.0, 50.0], [40.0, 8.0], Kind::Text(TextObj::plain("wave")));
+        page.insert(
+            None,
+            L_INK,
+            Object::drawn(
+                "",
+                StrokeObj {
+                    width: 1.0,
+                    ..StrokeObj::default()
+                },
+                &[[10.0, 10.0], [50.0, 30.0], [90.0, 10.0]],
+                &[],
+            ),
+        );
+        let mut t = Object::new(
+            "",
+            [50.0, 50.0],
+            [40.0, 8.0],
+            Kind::Text(TextObj::plain("wave")),
+        );
         t.lay_along(&[[10.0, 50.0], [90.0, 60.0]]);
         page.insert(None, L_TEXT, t);
-        page.insert(None, L_TEXT, Object::new("", [50.0, 80.0], [30.0, 15.0], Kind::Bubble(BubbleObj::new(BubbleShape::Oval, "A"))));
+        page.insert(
+            None,
+            L_TEXT,
+            Object::new(
+                "",
+                [50.0, 80.0],
+                [30.0, 15.0],
+                Kind::Bubble(BubbleObj::new(BubbleShape::Oval, "A")),
+            ),
+        );
         p.pages = vec![page];
         let plain = serde_json::to_vec(&p).unwrap();
         assert!(matches!(tame(&plain), std::borrow::Cow::Borrowed(_)));
@@ -435,13 +607,17 @@ mod tests {
         }
         let store = Store::default();
         for i in 0..10_000 {
-            let (mut v, mut left) = (serde_json::from_slice::<serde_json::Value>(&plain).unwrap(), i);
+            let (mut v, mut left) = (
+                serde_json::from_slice::<serde_json::Value>(&plain).unwrap(),
+                i,
+            );
             spoil(&mut v, &mut left);
             if left <= i {
                 assert!(i > 40, "{i}");
                 return;
             }
-            let mut p: Project = serde_json::from_slice(&tame(&serde_json::to_vec(&v).unwrap())).unwrap();
+            let mut p: Project =
+                serde_json::from_slice(&tame(&serde_json::to_vec(&v).unwrap())).unwrap();
             p.mend();
             let page = p.pages[0].clone();
             // A page without a size is refused with an error; it must only not stop the program.

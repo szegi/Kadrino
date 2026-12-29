@@ -14,7 +14,11 @@ fn parts(fonts: &Fonts, c: char) -> Vec<Vec<P>> {
     fonts.line(&c.to_string(), 100.0, Some(&mut cmds));
     let mut all: Vec<Vec<P>> = vec![];
     for c in cmds {
-        let last = all.last().and_then(|r| r.last()).copied().unwrap_or_default();
+        let last = all
+            .last()
+            .and_then(|r| r.last())
+            .copied()
+            .unwrap_or_default();
         let steps = |f: &dyn Fn(f32) -> P| (1..=8).map(|i| f(i as f32 / 8.0)).collect::<Vec<_>>();
         let pts = match c {
             Cmd::M(a) => {
@@ -22,10 +26,19 @@ fn parts(fonts: &Fonts, c: char) -> Vec<Vec<P>> {
                 continue;
             }
             Cmd::L(a) => vec![a],
-            Cmd::Q(a, b) => steps(&|t| [0, 1].map(|k| (1.0 - t).powi(2) * last[k] + 2.0 * t * (1.0 - t) * a[k] + t * t * b[k])),
+            Cmd::Q(a, b) => steps(&|t| {
+                [0, 1].map(|k| {
+                    (1.0 - t).powi(2) * last[k] + 2.0 * t * (1.0 - t) * a[k] + t * t * b[k]
+                })
+            }),
             Cmd::C(a, b, d) => steps(&|t| {
                 let u = 1.0 - t;
-                [0, 1].map(|k| u.powi(3) * last[k] + 3.0 * t * u * u * a[k] + 3.0 * t * t * u * b[k] + t.powi(3) * d[k])
+                [0, 1].map(|k| {
+                    u.powi(3) * last[k]
+                        + 3.0 * t * u * u * a[k]
+                        + 3.0 * t * t * u * b[k]
+                        + t.powi(3) * d[k]
+                })
             }),
             Cmd::Z => continue,
         };
@@ -56,7 +69,11 @@ fn rows(text: &str, area: Rect) -> Vec<Vec<char>> {
     let mut left = MAX;
     let mut all: Vec<Vec<char>> = vec![];
     for w in text.to_uppercase().split_whitespace() {
-        let w: Vec<char> = w.chars().filter(|c| c.is_alphanumeric() || "!?&".contains(*c)).take(left).collect();
+        let w: Vec<char> = w
+            .chars()
+            .filter(|c| c.is_alphanumeric() || "!?&".contains(*c))
+            .take(left)
+            .collect();
         left -= w.len();
         all.push(w);
     }
@@ -66,8 +83,13 @@ fn rows(text: &str, area: Rect) -> Vec<Vec<char>> {
             let per = w.len().div_ceil(n) as f32;
             ((area.h() / n as f32) / (area.w() / per) / 1.25).ln().abs()
         };
-        let n = (1..=w.len()).min_by(|a, b| odd(*a).total_cmp(&odd(*b))).unwrap_or(1);
-        return w.chunks(w.len().div_ceil(n)).map(<[char]>::to_vec).collect();
+        let n = (1..=w.len())
+            .min_by(|a, b| odd(*a).total_cmp(&odd(*b)))
+            .unwrap_or(1);
+        return w
+            .chunks(w.len().div_ceil(n))
+            .map(<[char]>::to_vec)
+            .collect();
     }
     all
 }
@@ -99,7 +121,10 @@ pub fn panels(text: &str, area: Rect, gap: P) -> [Vec<Panel>; 2] {
         for (p, b) in &letters {
             let w = wide(b) / sum * room;
             for (i, ring) in p.iter().enumerate() {
-                let poly = ring.iter().map(|v| [x + (v[0] - b.x0) / b.w() * w, y + (v[1] - b.y0) / b.h() * h]).collect();
+                let poly = ring
+                    .iter()
+                    .map(|v| [x + (v[0] - b.x0) / b.w() * w, y + (v[1] - b.y0) / b.h() * h])
+                    .collect();
                 if i == 0 { &mut main } else { &mut small }.push(Panel::new(poly));
             }
             x += w + gap[0];
@@ -115,13 +140,38 @@ mod tests {
     #[test]
     fn letters_fill_the_page_without_overlapping() {
         let area = Rect::new(10.0, 10.0, 200.0, 287.0);
-        for (t, n) in [("BUM", 3), ("COMICS", 6), ("cat and dog", 9), ("ŻÓŁW", 6), ("O", 1), ("", 0), ("...", 0), ("abcdefghijklmnopqrs", 12), ("ABCDEF GHIJKLMNO", 12)] {
+        for (t, n) in [
+            ("BUM", 3),
+            ("COMICS", 6),
+            ("cat and dog", 9),
+            ("ŻÓŁW", 6),
+            ("O", 1),
+            ("", 0),
+            ("...", 0),
+            ("abcdefghijklmnopqrs", 12),
+            ("ABCDEF GHIJKLMNO", 12),
+        ] {
             let v = panels(t, area, [4.0, 6.0]).concat();
             // Ż has a dot, Ó a stroke, and small letters become capitals.
             assert_eq!(v.len(), n, "{t}");
             if n > 0 {
-                let b = v.iter().map(|k| k.bbox()).reduce(|a, b| Rect { x0: a.x0.min(b.x0), y0: a.y0.min(b.y0), x1: a.x1.max(b.x1), y1: a.y1.max(b.y1) }).unwrap();
-                assert!((b.x0 - 10.0).abs() < 0.1 && (b.x1 - 200.0).abs() < 0.1 && (b.y0 - 10.0).abs() < 0.1 && (b.y1 - 287.0).abs() < 0.1, "{t} {b:?}");
+                let b = v
+                    .iter()
+                    .map(|k| k.bbox())
+                    .reduce(|a, b| Rect {
+                        x0: a.x0.min(b.x0),
+                        y0: a.y0.min(b.y0),
+                        x1: a.x1.max(b.x1),
+                        y1: a.y1.max(b.y1),
+                    })
+                    .unwrap();
+                assert!(
+                    (b.x0 - 10.0).abs() < 0.1
+                        && (b.x1 - 200.0).abs() < 0.1
+                        && (b.y0 - 10.0).abs() < 0.1
+                        && (b.y1 - 287.0).abs() < 0.1,
+                    "{t} {b:?}"
+                );
             }
             for (i, a) in v.iter().enumerate() {
                 assert!(geom::area(&a.poly).abs() > 20.0, "{t} {i}");

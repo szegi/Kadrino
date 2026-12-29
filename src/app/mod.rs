@@ -1,18 +1,18 @@
 //! The editor's interface.
-mod multi;
-mod nodes;
 mod canvas;
 mod dialogs;
 mod drawing;
 mod inspector;
 #[cfg(test)]
 mod monkey;
-#[cfg(feature = "ui-test")]
-mod robot;
+mod multi;
+mod nodes;
 mod palette;
 mod paste;
 mod pattern;
 mod points;
+#[cfg(feature = "ui-test")]
+mod robot;
 mod side;
 mod stamps;
 mod strip;
@@ -20,12 +20,12 @@ mod texts;
 pub mod theme;
 mod widgets;
 
-use crate::draw::{Form, Mirror};
+use crate::aim::{self, tail_down};
 use crate::assets::{self, CharSpec};
 use crate::bubble;
+use crate::draw::{Form, Mirror};
 use crate::fit;
 use crate::geom::{self, add, sub};
-use crate::aim::{self, tail_down};
 use crate::i18n::{self, Lang, tf, tr};
 use crate::layouts;
 use crate::library::Library;
@@ -72,12 +72,24 @@ impl Tab {
     }
 
     /// Tabs for making things stand at the top of the rail, views of the project at the bottom.
-    pub const TOP: [Tab; 7] = [Tab::Panels, Tab::Bubbles, Tab::Text, Tab::People, Tab::Elements, Tab::Tones, Tab::Draw];
+    pub const TOP: [Tab; 7] = [
+        Tab::Panels,
+        Tab::Bubbles,
+        Tab::Text,
+        Tab::People,
+        Tab::Elements,
+        Tab::Tones,
+        Tab::Draw,
+    ];
     pub const BOTTOM: [Tab; 2] = [Tab::Layers, Tab::Script];
 
     /// Pictures from the program, from the internet and one's own share a button.
     pub fn button(self) -> Tab {
-        if self == Tab::Online { Tab::Elements } else { self }
+        if self == Tab::Online {
+            Tab::Elements
+        } else {
+            self
+        }
     }
 
     pub const ALL: [(Tab, &'static str); 10] = [
@@ -192,6 +204,9 @@ pub enum Tool {
     Points,
 }
 
+/// A file being downloaded, the place it should go to and the work that brings its bytes.
+type Download = (Hit, Option<P>, online::Job<(Vec<Vec<u8>>, Hit)>);
+
 /// How much the rubber takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rub {
@@ -229,7 +244,7 @@ pub struct OnlineState {
     pub job: Option<online::Job<online::Results>>,
     pub error: Option<String>,
     /// Files being downloaded and the place they should go to.
-    pub downloads: Vec<(Hit, Option<P>, online::Job<(Vec<Vec<u8>>, Hit)>)>,
+    pub downloads: Vec<Download>,
     /// A failed download that can be tried again.
     pub retry: Option<(Hit, Option<P>)>,
     pub thumbs: Vec<(String, online::Job<Vec<u8>>)>,
@@ -531,7 +546,11 @@ impl App {
         let look = storage::read_look();
         theme::set(ctx, look, edges);
         letters_of_window(ctx);
-        let ui_size = storage::data_dir().and_then(|d| std::fs::read_to_string(d.join("ui-scale.txt")).ok()).and_then(|s| s.trim().parse().ok()).filter(|z| (0.7..=2.0).contains(z)).unwrap_or(1.0);
+        let ui_size = storage::data_dir()
+            .and_then(|d| std::fs::read_to_string(d.join("ui-scale.txt")).ok())
+            .and_then(|s| s.trim().parse().ok())
+            .filter(|z| (0.7..=2.0).contains(z))
+            .unwrap_or(1.0);
         ctx.set_zoom_factor(ui_size);
         let store = Arc::new(Store::default());
         let wake = |c: Context| move || c.request_repaint();
@@ -574,7 +593,14 @@ impl App {
             icons: Default::default(),
             stamp_cuts: HashMap::new(),
             stamp_paper: None,
-            view: View { center: [105.0, 148.0], zoom: 2.0, fit: true, rect: egui::Rect::ZERO, full: egui::Rect::ZERO, fitted: true },
+            view: View {
+                center: [105.0, 148.0],
+                zoom: 2.0,
+                fit: true,
+                rect: egui::Rect::ZERO,
+                full: egui::Rect::ZERO,
+                fitted: true,
+            },
             panels: vec![],
             object: None,
             layer: L_INK.into(),
@@ -623,7 +649,22 @@ impl App {
             guides: true,
             perspective: false,
             vanish: [0.5, 0.35],
-            brush: Brush { width: 1.6, color: BLACK, taper: true, nib: Nib::Pen, tool: Tool::Pen, layer: L_INK.into(), form: Form::Line, rub: Rub::Part, gap: 2.0, mirror: Mirror::None, axis: [0.0; 2], times: 6, turn: 0.0, deep: true },
+            brush: Brush {
+                width: 1.6,
+                color: BLACK,
+                taper: true,
+                nib: Nib::Pen,
+                tool: Tool::Pen,
+                layer: L_INK.into(),
+                form: Form::Line,
+                rub: Rub::Part,
+                gap: 2.0,
+                mirror: Mirror::None,
+                axis: [0.0; 2],
+                times: 6,
+                turn: 0.0,
+                deep: true,
+            },
             worker: Worker::new(store.clone(), wake(ctx.clone())),
             tex: None,
             drawn: None,
@@ -649,7 +690,14 @@ impl App {
             pacing: Default::default(),
             online: OnlineState {
                 retry: None,
-                query: online::Query { text: String::new(), source: online::Source::Commons, media: online::Media::Any, look: online::Look::Any, public_domain: false, page: 0 },
+                query: online::Query {
+                    text: String::new(),
+                    source: online::Source::Commons,
+                    media: online::Media::Any,
+                    look: online::Look::Any,
+                    public_domain: false,
+                    page: 0,
+                },
                 results: vec![],
                 searched: String::new(),
                 more: false,
@@ -663,7 +711,33 @@ impl App {
                 off: storage::read_sources_off(),
                 filter: String::new(),
             },
-            export: ExportState { look: 0, picture: None, done: None, open: false, go: false, last: None, last_format: 3, format: 3, ink: crate::export::Ink::Color, dpi: 300.0, notes: 0, left: String::new(), bleed: false, split: true, all: true, platform: 0, jpeg: true, job: None, track: Default::default(), saved: None, cmyk: false, booklet: false, gray: false, profiles: None, profile: 0 },
+            export: ExportState {
+                look: 0,
+                picture: None,
+                done: None,
+                open: false,
+                go: false,
+                last: None,
+                last_format: 3,
+                format: 3,
+                ink: crate::export::Ink::Color,
+                dpi: 300.0,
+                notes: 0,
+                left: String::new(),
+                bleed: false,
+                split: true,
+                all: true,
+                platform: 0,
+                jpeg: true,
+                job: None,
+                track: Default::default(),
+                saved: None,
+                cmyk: false,
+                booklet: false,
+                gray: false,
+                profiles: None,
+                profile: 0,
+            },
             phone: Phone {
                 open: false,
                 scroll: 0.0,
@@ -723,14 +797,17 @@ impl App {
     }
 
     pub fn page(&self) -> &Page {
-        self.pattern_page().unwrap_or(&self.project.pages[self.page])
+        self.pattern_page()
+            .unwrap_or(&self.project.pages[self.page])
     }
     pub fn page_mut(&mut self) -> &mut Page {
         page_of(&mut self.project, self.pattern, self.page)
     }
     /// The page as it is drawn: with its number, or the open pattern.
     pub(crate) fn shown_page(&self) -> Page {
-        self.pattern_page().cloned().unwrap_or_else(|| crate::numbers::shown(&self.project, self.page))
+        self.pattern_page()
+            .cloned()
+            .unwrap_or_else(|| crate::numbers::shown(&self.project, self.page))
     }
 
     pub fn say(&mut self, s: impl Into<String>) {
@@ -777,7 +854,9 @@ impl App {
         self.script_edit = self.project.script.trim().is_empty();
         self.issues = None;
         // In a finished comic the first click should select a character, not a panel.
-        let used = self.project.pages.iter().any(|p| !p.objects.is_empty() || p.panels.iter().any(|k| k.objects().next().is_some()));
+        let used = self.project.pages.iter().any(|p| {
+            !p.objects.is_empty() || p.panels.iter().any(|k| k.objects().next().is_some())
+        });
         self.tab = if used { Tab::Bubbles } else { Tab::Panels };
         self.go_to(0);
     }
@@ -786,17 +865,27 @@ impl App {
         match storage::load(&p, &self.store) {
             Ok(q) => {
                 self.drop_autosave();
-                let lost = q.used_assets().iter().filter(|id| self.store.get(id).is_none()).count();
+                let lost = q
+                    .used_assets()
+                    .iter()
+                    .filter(|id| self.store.get(id).is_none())
+                    .count();
                 self.say(tf("Opened {}", &[&p.display()]));
                 self.note_recent(&p, &q);
                 self.reset(q, Some(p));
                 if lost > 0 {
-                    self.fail(tf("Images missing from the project: {lost}. Everything else is intact", &[&lost]));
+                    self.fail(tf(
+                        "Images missing from the project: {lost}. Everything else is intact",
+                        &[&lost],
+                    ));
                 }
             }
             Err(e) => {
                 self.recent = None;
-                self.fail(tf("Could not open the project: {e:#}", &[&format!("{:#}", e)]));
+                self.fail(tf(
+                    "Could not open the project: {e:#}",
+                    &[&format!("{:#}", e)],
+                ));
             }
         }
     }
@@ -806,10 +895,15 @@ impl App {
         let small = p.pages.first().and_then(|q| {
             let r = q.trim();
             let r = crate::model::Rect::new(r.x0, r.y0, r.x1, r.y1.min(r.x0 + r.w() * 1.5));
-            self.store.render(q, r, 360.0 / r.w().max(r.h()), false).ok()
+            self.store
+                .render(q, r, 360.0 / r.w().max(r.h()), false)
+                .ok()
         });
         // The list is only a help, so an error on the way must not disturb saving.
-        let _ = storage::note_recent(path, small.as_ref().and_then(|s| s.encode_png().ok()).as_deref());
+        let _ = storage::note_recent(
+            path,
+            small.as_ref().and_then(|s| s.encode_png().ok()).as_deref(),
+        );
         self.recent = None;
         self.thumbs.retain(|k, _| !k.starts_with("recent "));
     }
@@ -819,8 +913,13 @@ impl App {
         if let Some(t) = self.thumbs.get(&key) {
             return Some(t.clone());
         }
-        let im = image::load_from_memory(&std::fs::read(storage::recent_picture(path)?).ok()?).ok()?.to_rgba8();
-        let c = egui::ColorImage::from_rgba_unmultiplied([im.width() as usize, im.height() as usize], &im);
+        let im = image::load_from_memory(&std::fs::read(storage::recent_picture(path)?).ok()?)
+            .ok()?
+            .to_rgba8();
+        let c = egui::ColorImage::from_rgba_unmultiplied(
+            [im.width() as usize, im.height() as usize],
+            &im,
+        );
         let t = ctx.load_texture(&key, c, Default::default());
         self.thumbs.insert(key, t.clone());
         Some(t)
@@ -833,7 +932,11 @@ impl App {
         let window = ctx.content_rect().size() * z;
         let most = ((window.x / 1090.0).min(window.y / 640.0) * 20.0).floor() / 20.0;
         let most = most.clamp(1.0, 2.0);
-        let chosen = if z == self.ui_shown { self.ui_size } else { z.clamp(0.7, most) };
+        let chosen = if z == self.ui_shown {
+            self.ui_size
+        } else {
+            z.clamp(0.7, most)
+        };
         if z > most && z > self.ui_shown {
             self.say("This is the largest size that fits in this window");
         }
@@ -850,7 +953,8 @@ impl App {
         if ok != self.ui_size {
             self.ui_size = ok;
             if let Some(d) = storage::data_dir() {
-                let _ = std::fs::create_dir_all(&d).and_then(|_| std::fs::write(d.join("ui-scale.txt"), ok.to_string()));
+                let _ = std::fs::create_dir_all(&d)
+                    .and_then(|_| std::fs::write(d.join("ui-scale.txt"), ok.to_string()));
             }
         }
     }
@@ -861,7 +965,11 @@ impl App {
         theme::set(ctx, self.look, on);
         if let Some(d) = storage::data_dir() {
             let f = d.join("outlines.txt");
-            let _ = if on { std::fs::create_dir_all(&d).and_then(|_| std::fs::write(f, "on")) } else { std::fs::remove_file(f) };
+            let _ = if on {
+                std::fs::create_dir_all(&d).and_then(|_| std::fs::write(f, "on"))
+            } else {
+                std::fs::remove_file(f)
+            };
         }
     }
 
@@ -874,7 +982,11 @@ impl App {
     }
 
     fn pick_open(&mut self) {
-        if let Some(p) = ask(|| rfd::FileDialog::new().add_filter(tr("Kadrino project"), &["comic"]).pick_file()) {
+        if let Some(p) = ask(|| {
+            rfd::FileDialog::new()
+                .add_filter(tr("Kadrino project"), &["comic"])
+                .pick_file()
+        }) {
             self.open_path(p);
         }
     }
@@ -884,15 +996,27 @@ impl App {
             (Some(p), false) => p.clone(),
             _ => {
                 let name = format!("{}.comic", file_name(&self.project.name));
-                let Some(p) = ask(|| rfd::FileDialog::new().add_filter(tr("Kadrino project"), &["comic"]).set_file_name(name).save_file()) else { return false };
-                if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("comic")) {
+                let Some(p) = ask(|| {
+                    rfd::FileDialog::new()
+                        .add_filter(tr("Kadrino project"), &["comic"])
+                        .set_file_name(name)
+                        .save_file()
+                }) else {
+                    return false;
+                };
+                if p.extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("comic"))
+                {
                     p
                 } else {
                     // The system window asked about another name, so nothing is overwritten silently.
                     let mut q = p.into_os_string();
                     q.push(".comic");
                     if std::path::Path::new(&q).exists() {
-                        self.fail(tf("The file {} already exists. Choose another name", &[&q.to_string_lossy()]));
+                        self.fail(tf(
+                            "The file {} already exists. Choose another name",
+                            &[&q.to_string_lossy()],
+                        ));
                         return false;
                     }
                     q.into()
@@ -901,12 +1025,24 @@ impl App {
         };
         // A project that nobody has named takes the name of its file, also a new file later.
         let old = self.project.name.clone();
-        if (["My comic", "My webtoon"].iter().any(|n| crate::i18n::is(&old, n)) || self.path.as_ref().and_then(|p| p.file_stem()).is_some_and(|n| n.to_string_lossy() == old))
+        if (["My comic", "My webtoon"]
+            .iter()
+            .any(|n| crate::i18n::is(&old, n))
+            || self
+                .path
+                .as_ref()
+                .and_then(|p| p.file_stem())
+                .is_some_and(|n| n.to_string_lossy() == old))
             && let Some(name) = path.file_stem().map(|n| n.to_string_lossy().into_owned())
         {
             let clean = self.project == self.committed;
             // Undo must not bring the old name back.
-            for p in self.undo.iter_mut().chain(&mut self.redo).filter(|p| p.name == old) {
+            for p in self
+                .undo
+                .iter_mut()
+                .chain(&mut self.redo)
+                .filter(|p| p.name == old)
+            {
                 p.name = name.clone();
             }
             self.project.name = name;
@@ -992,10 +1128,19 @@ impl App {
             return;
         }
         // Typing is merged into one undo step, until a longer rest.
-        if ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Text(_) | egui::Event::Key { pressed: true, .. }))) {
+        if ctx.input(|i| {
+            i.events.iter().any(|e| {
+                matches!(
+                    e,
+                    egui::Event::Text(_) | egui::Event::Key { pressed: true, .. }
+                )
+            })
+        }) {
             self.typed = now;
         }
-        let typing = (ctx.egui_wants_keyboard_input() && now - self.last_change.max(self.typed) < 1.2) || now - self.nudged < 0.6;
+        let typing = (ctx.egui_wants_keyboard_input()
+            && now - self.last_change.max(self.typed) < 1.2)
+            || now - self.nudged < 0.6;
         if busy || typing {
             ctx.request_repaint_after_secs(0.3);
             return;
@@ -1026,20 +1171,40 @@ impl App {
         }
         // A change not committed yet must be undoable too.
         if self.project != self.committed {
-            self.undo.push(std::mem::replace(&mut self.committed, self.project.clone()));
+            self.undo
+                .push(std::mem::replace(&mut self.committed, self.project.clone()));
             self.redo.clear();
         }
         let was = (self.page().id, self.page().w, self.page().h);
-        let (from, to) = if back { (&mut self.undo, &mut self.redo) } else { (&mut self.redo, &mut self.undo) };
+        let (from, to) = if back {
+            (&mut self.undo, &mut self.redo)
+        } else {
+            (&mut self.redo, &mut self.undo)
+        };
         let Some(p) = from.pop() else { return };
         // A change on another page: go there so that it can be seen.
         let same = |i: usize| p.pages.get(i) == self.project.pages.get(i);
-        let place = if same(self.page) { (0..p.pages.len().max(self.project.pages.len())).find(|&i| !same(i)) } else { None };
+        let place = if same(self.page) {
+            (0..p.pages.len().max(self.project.pages.len())).find(|&i| !same(i))
+        } else {
+            None
+        };
         // Pictures of patterns are not steps of their own, so they are made again for the drawing that came back.
-        let drawn: Vec<u64> = p.patterns.iter().filter(|x| self.pattern == Some(x.page.id) || !self.project.patterns.contains(x)).map(|x| x.page.id).collect();
+        let drawn: Vec<u64> = p
+            .patterns
+            .iter()
+            .filter(|x| self.pattern == Some(x.page.id) || !self.project.patterns.contains(x))
+            .map(|x| x.page.id)
+            .collect();
         // A pattern changed while the comic is shown: without a word it would change out of sight.
         let hidden = self.pattern.is_none() && place.is_none() && same(self.page);
-        let hidden = p.patterns.iter().chain(&self.project.patterns).filter(|_| hidden).find(|x| !p.patterns.contains(x) || !self.project.patterns.contains(x)).map(|x| x.page.name.clone());
+        let hidden = p
+            .patterns
+            .iter()
+            .chain(&self.project.patterns)
+            .filter(|_| hidden)
+            .find(|x| !p.patterns.contains(x) || !self.project.patterns.contains(x))
+            .map(|x| x.page.name.clone());
         to.push(std::mem::replace(&mut self.project, p.clone()));
         self.committed = p;
         self.dirty = true;
@@ -1061,10 +1226,19 @@ impl App {
         }
         if let Some(i) = place {
             self.go_to(i);
-            self.say(tf("{} a change on page {}", &[&(if back { tr("Undid") } else { tr("Redid") }), &(self.page + 1)]));
+            self.say(tf(
+                "{} a change on page {}",
+                &[
+                    &(if back { tr("Undid") } else { tr("Redid") }),
+                    &(self.page + 1),
+                ],
+            ));
         }
         if let Some(name) = hidden {
-            self.say(tf("{} a change in the pattern {}", &[&(if back { tr("Undid") } else { tr("Redid") }), &name]));
+            self.say(tf(
+                "{} a change in the pattern {}",
+                &[&(if back { tr("Undid") } else { tr("Redid") }), &name],
+            ));
         }
         self.view.fit |= was != (self.page().id, self.page().w, self.page().h);
         if self.pattern.is_some() {
@@ -1074,20 +1248,39 @@ impl App {
         }
         // What came back is selected, so that it can be moved or deleted again at once.
         let page = &self.project.pages[self.page];
-        let old = if back { self.redo.last() } else { self.undo.last() }.and_then(|p| p.pages.iter().find(|p| p.id == page.id));
-        let panels: Vec<u64> = old.map_or(vec![], |old| page.panels.iter().map(|k| k.id).filter(|id| old.panel(*id).is_none()).collect());
+        let old = if back {
+            self.redo.last()
+        } else {
+            self.undo.last()
+        }
+        .and_then(|p| p.pages.iter().find(|p| p.id == page.id));
+        let panels: Vec<u64> = old.map_or(vec![], |old| {
+            page.panels
+                .iter()
+                .map(|k| k.id)
+                .filter(|id| old.panel(*id).is_none())
+                .collect()
+        });
         if !panels.is_empty() && old.is_some_and(|old| page.panels.len() > old.panels.len()) {
             self.select_object(None);
             self.panels = panels;
             return;
         }
-        let new: Vec<u64> = old.map_or(vec![], |old| page.all_objects().filter(|o| !o.fills_panel() && old.object(o.id).is_none()).map(|o| o.id).collect());
+        let new: Vec<u64> = old.map_or(vec![], |old| {
+            page.all_objects()
+                .filter(|o| !o.fills_panel() && old.object(o.id).is_none())
+                .map(|o| o.id)
+                .collect()
+        });
         if (1..=20).contains(&new.len()) {
             return self.pick_many(new);
         }
         self.panels.retain(|id| page.panel(*id).is_some());
         self.more.retain(|id| page.object(*id).is_some());
-        self.object = self.object.filter(|id| page.object(*id).is_some()).or_else(|| self.more.pop());
+        self.object = self
+            .object
+            .filter(|id| page.object(*id).is_some())
+            .or_else(|| self.more.pop());
     }
 
     fn autosave(&mut self, ctx: &Context) {
@@ -1096,7 +1289,10 @@ impl App {
         if self.autosave_due && left > 0.0 {
             // An idle window is not drawn, so it has to wake up for the copy.
             ctx.request_repaint_after_secs(left as f32 + 0.1);
-        } else if self.autosave_due && self.drag.is_none() && self.copying.as_ref().is_none_or(|t| t.is_finished()) {
+        } else if self.autosave_due
+            && self.drag.is_none()
+            && self.copying.as_ref().is_none_or(|t| t.is_finished())
+        {
             self.autosaved = now;
             self.autosave_due = false;
             if let Some(p) = storage::autosave_path() {
@@ -1134,22 +1330,35 @@ impl App {
                 let c = geom::centroid(&k.poly);
                 // On a spread the middle of a panel falls into the spine, so new things land beside the fold.
                 let on_fold = self.page().spread && (c[0] - self.page().w / 2.0).abs() < 15.0;
-                if on_fold { [c[0] - k.bbox().w() / 4.0, c[1]] } else { c }
+                if on_fold {
+                    [c[0] - k.bbox().w() / 4.0, c[1]]
+                } else {
+                    c
+                }
             }
             None => self.view.center,
         })
     }
 
     fn room(&self, panel: Option<u64>) -> P {
-        let r = panel.and_then(|id| self.page().panel(id)).map_or(self.page().safe(), |k| k.bbox());
+        let r = panel
+            .and_then(|id| self.page().panel(id))
+            .map_or(self.page().safe(), |k| k.bbox());
         [r.w(), r.h()]
     }
 
     /// Puts the object back after a text change. A growing balloon stays inside the panel and page if it was inside before.
     pub fn retext(&mut self, mut new: Object) {
-        let Some(old) = self.page().object(new.id).cloned() else { return };
+        let Some(old) = self.page().object(new.id).cloned() else {
+            return;
+        };
         if let (Kind::Text(a), Kind::Text(b)) = (&old.kind, &new.kind)
-            && new.track.is_none() && b.stretch && a.stretch && a.text.text != b.text.text && !b.text.text.trim().is_empty() && !a.text.text.trim().is_empty()
+            && new.track.is_none()
+            && b.stretch
+            && a.stretch
+            && a.text.text != b.text.text
+            && !b.text.text.trim().is_empty()
+            && !a.text.text.trim().is_empty()
         {
             new.size[0] = (new.size[0] * wide(&a.text, &b.text.text)).clamp(3.0, 2000.0);
         }
@@ -1163,8 +1372,12 @@ impl App {
         refit(&mut new);
         let id = new.id;
         // A balloon that fitted in its panel grows down, not over the neighbours.
-        if let (Kind::Bubble(b), Some(k)) = (&new.kind, self.page().owner(id).and_then(|k| self.page().panel(k)))
-            && b.auto_size && b.shape != BubbleShape::Custom && !b.text.text.trim().is_empty()
+        if let (Kind::Bubble(b), Some(k)) = (
+            &new.kind,
+            self.page().owner(id).and_then(|k| self.page().panel(k)),
+        ) && b.auto_size
+            && b.shape != BubbleShape::Custom
+            && !b.text.text.trim().is_empty()
         {
             let most = k.bbox().w() * 0.95;
             if new.size[0] > most && old.size[0] <= most + 0.1 {
@@ -1187,18 +1400,32 @@ impl App {
 
     /// A new thing on a hidden or locked layer would look lost.
     fn uncover(&mut self, panel: Option<u64>, layer: &str) {
-        if let Some(l) = panel.and_then(|k| self.page_mut().panel_mut(k)).map(|k| k.layer_mut(layer))
+        if let Some(l) = panel
+            .and_then(|k| self.page_mut().panel_mut(k))
+            .map(|k| k.layer_mut(layer))
             && (!l.visible || l.locked)
         {
             (l.visible, l.locked) = (true, false);
-            self.say(tf("The {layer} layer was hidden or locked. It is on again", &[&layer]));
+            self.say(tf(
+                "The {layer} layer was hidden or locked. It is on again",
+                &[&layer],
+            ));
         }
     }
 
     /// A balloon from a freehand outline: the text adapts to the shape.
     pub fn add_drawn_bubble(&mut self, custom: Vec<P>, c: P, size: P) {
-        let mut b = BubbleObj { custom, auto_size: false, ..BubbleObj::new(BubbleShape::Custom, tr("Type text")) };
-        b.tails.push(Tail { tip: tail_down(size), width: (size[0] * 0.14).clamp(2.5, 7.0), bend: 0.15, ..Tail::default() });
+        let mut b = BubbleObj {
+            custom,
+            auto_size: false,
+            ..BubbleObj::new(BubbleShape::Custom, tr("Type text"))
+        };
+        b.tails.push(Tail {
+            tip: tail_down(size),
+            width: (size[0] * 0.14).clamp(2.5, 7.0),
+            bend: 0.15,
+            ..Tail::default()
+        });
         let mut o = Object::new("Own balloon", c, size, Kind::Bubble(b));
         o.pop = Pop::Full;
         let id = self.put(self.page().panel_at(c), L_TEXT, o);
@@ -1219,13 +1446,23 @@ impl App {
     pub fn use_line(&mut self, drawn: &[P]) {
         let Some(pen) = self.line_pen else { return };
         let pts = crate::track::few(drawn);
-        if pts.windows(2).map(|w| geom::len(sub(w[1], w[0]))).sum::<f32>() < 5.0 {
+        if pts
+            .windows(2)
+            .map(|w| geom::len(sub(w[1], w[0])))
+            .sum::<f32>()
+            < 5.0
+        {
             return self.say("This line is too short. Draw a longer one");
         }
         self.line_pen = None;
         match pen {
             LinePen::NewText => {
-                let mut o = Object::new("Text", pts[0], [60.0, 8.0], Kind::Text(TextObj::plain(tr("Type text"))));
+                let mut o = Object::new(
+                    "Text",
+                    pts[0],
+                    [60.0, 8.0],
+                    Kind::Text(TextObj::plain(tr("Type text"))),
+                );
                 o.lay_along(&pts);
                 if let Kind::Text(t) = &mut o.kind {
                     // Readable on any background, and smaller when the line is short.
@@ -1246,8 +1483,14 @@ impl App {
 
     /// A thing goes to the panel of its line, and a line through several panels runs above their borders.
     pub fn line_home(&mut self, id: u64) {
-        let Some(o) = self.page().object(id) else { return };
-        let mut under: Vec<Option<u64>> = o.track_points().iter().map(|p| self.page().panel_at(*p)).collect();
+        let Some(o) = self.page().object(id) else {
+            return;
+        };
+        let mut under: Vec<Option<u64>> = o
+            .track_points()
+            .iter()
+            .map(|p| self.page().panel_at(*p))
+            .collect();
         under.dedup();
         if under.len() > 1
             && let Some(o) = self.page_mut().object_mut(id)
@@ -1260,13 +1503,28 @@ impl App {
 
     /// Lays an object along one of the ready lines, where it stands now.
     pub fn ready_line(&mut self, id: u64, kind: usize) {
-        let Some(o) = self.page().object(id) else { return };
-        let area = self.page().owner(id).and_then(|k| self.page().panel(k)).map_or(self.page().trim(), |k| k.bbox());
+        let Some(o) = self.page().object(id) else {
+            return;
+        };
+        let area = self
+            .page()
+            .owner(id)
+            .and_then(|k| self.page().panel(k))
+            .map_or(self.page().trim(), |k| k.bbox());
         let r = area.grow(-area.w().min(area.h()) * 0.12);
-        let w = if o.track.is_some() && !o.fills_panel() { o.size[0].max(o.size[1]) } else { r.w() * if kind > 2 { 0.6 } else { 0.8 } };
-        let w = w.min(if kind > 2 { r.w().min(r.h()) } else { r.w() }).max(8.0);
+        let w = if o.track.is_some() && !o.fills_panel() {
+            o.size[0].max(o.size[1])
+        } else {
+            r.w() * if kind > 2 { 0.6 } else { 0.8 }
+        };
+        let w = w
+            .min(if kind > 2 { r.w().min(r.h()) } else { r.w() })
+            .max(8.0);
         let at = if o.fills_panel() { r.center() } else { o.pos };
-        let at = [at[0].clamp(r.x0 + w / 2.0, (r.x1 - w / 2.0).max(r.x0 + w / 2.0)), at[1].clamp(r.y0, r.y1)];
+        let at = [
+            at[0].clamp(r.x0 + w / 2.0, (r.x1 - w / 2.0).max(r.x0 + w / 2.0)),
+            at[1].clamp(r.y0, r.y1),
+        ];
         if let Some(o) = self.page_mut().object_mut(id) {
             o.lay_along(&crate::track::ready(kind, at, w));
         }
@@ -1279,20 +1537,29 @@ impl App {
         for p in self.project.every_page_mut().filter(|p| all || p.id == now) {
             let mut ids = vec![];
             for o in p.all_objects_mut() {
-                let Kind::Bubble(b) = &mut o.kind else { continue };
+                let Kind::Bubble(b) = &mut o.kind else {
+                    continue;
+                };
                 // A shout has its own lettering and changes only along with other shouts.
                 if loud(b) != loud(like) {
                     continue;
                 }
                 let was = geom::bbox(&o.corners());
-                let Kind::Bubble(b) = &mut o.kind else { continue };
-                b.text = TextStyle { text: std::mem::take(&mut b.text.text), vertical: b.text.vertical, ..like.text.clone() };
+                let Kind::Bubble(b) = &mut o.kind else {
+                    continue;
+                };
+                b.text = TextStyle {
+                    text: std::mem::take(&mut b.text.text),
+                    vertical: b.text.vertical,
+                    ..like.text.clone()
+                };
                 (b.stroke, b.stroke_w, b.line) = (like.stroke, like.stroke_w, like.line);
                 refit(o);
                 ids.push((o.id, was));
                 n += 1;
             }
-            ids.into_iter().for_each(|(id, was)| aim::keep_in(p, id, was));
+            ids.into_iter()
+                .for_each(|(id, was)| aim::keep_in(p, id, was));
         }
         n
     }
@@ -1317,14 +1584,30 @@ impl App {
             b.text.size_pt = 9.0 * (self.page().w / 172.0).clamp(1.15, 1.25);
         }
         if !calm && self.page().kind == PageKind::Print {
-            b.text.size_pt = self.usual_letters().unwrap_or(9.0 * (self.page().w / 172.0).clamp(1.15, 1.25)) * 1.4;
+            b.text.size_pt = self
+                .usual_letters()
+                .unwrap_or(9.0 * (self.page().w / 172.0).clamp(1.15, 1.25))
+                * 1.4;
         }
         // A balloon wider than the panel grows down instead.
         let size = bubble::size_within(&b, self.room(panel)[0] * 0.92);
         if b.shape.has_tail() && b.tails.is_empty() {
-            b.tails.push(Tail { tip: tail_down(size), width: (size[0] * 0.14).clamp(2.5, 7.0), bend: 0.15, kind: if electric(b.shape) { TailKind::Bolt } else { TailKind::Auto }, ..Tail::default() });
+            b.tails.push(Tail {
+                tip: tail_down(size),
+                width: (size[0] * 0.14).clamp(2.5, 7.0),
+                bend: 0.15,
+                kind: if electric(b.shape) {
+                    TailKind::Bolt
+                } else {
+                    TailKind::Auto
+                },
+                ..Tail::default()
+            });
         }
-        let name = BubbleShape::ALL.iter().find(|s| s.0 == b.shape).map_or("Balloon", |s| s.1);
+        let name = BubbleShape::ALL
+            .iter()
+            .find(|s| s.0 == b.shape)
+            .map_or("Balloon", |s| s.1);
         if at.is_none()
             && let Some(k) = panel.and_then(|id| self.page().panel(id))
         {
@@ -1333,10 +1616,15 @@ impl App {
         // On a page without panels it goes over the head of the one who speaks.
         if at.is_none()
             && panel.is_none()
-            && let Some(o) = who.and_then(|w| self.page().object(w)).filter(|o| matches!(o.kind, Kind::Character(_)))
+            && let Some(o) = who
+                .and_then(|w| self.page().object(w))
+                .filter(|o| matches!(o.kind, Kind::Character(_)))
         {
             let (m, r) = (aim::mouth(o), self.page().trim());
-            pos = [m[0], (m[1] - m[2] * 1.7 - size[1] * 0.8).max(r.y0 + size[1] / 2.0 + 3.0)];
+            pos = [
+                m[0],
+                (m[1] - m[2] * 1.7 - size[1] * 0.8).max(r.y0 + size[1] / 2.0 + 3.0),
+            ];
         }
         let mut o = Object::new(name, pos, size, Kind::Bubble(b));
         o.pop = Pop::Full;
@@ -1362,13 +1650,21 @@ impl App {
     }
 
     fn find_place(&mut self) {
-        let Some((id, at)) = self.settle.take() else { return };
+        let Some((id, at)) = self.settle.take() else {
+            return;
+        };
         let page = self.page_mut();
-        let Some(o) = page.object(id).cloned() else { return };
-        let Some(k) = page.owner(id).and_then(|k| page.panel_mut(k)) else { return };
+        let Some(o) = page.object(id).cloned() else {
+            return;
+        };
+        let Some(k) = page.owner(id).and_then(|k| page.panel_mut(k)) else {
+            return;
+        };
         let Kind::Bubble(b) = &o.kind else { return };
         // keep_in may push a growing balloon a little; a hand moves it further.
-        if (o.pos[0] - at[0]).hypot(o.pos[1] - at[1]) > o.size[0].max(o.size[1]) * 0.6 || b.text.text.trim().is_empty() {
+        if (o.pos[0] - at[0]).hypot(o.pos[1] - at[1]) > o.size[0].max(o.size[1]) * 0.6
+            || b.text.text.trim().is_empty()
+        {
             return;
         }
         let who = b.tails.first().map(|t| t.to).filter(|t| *t != 0);
@@ -1395,13 +1691,25 @@ impl App {
     /// Attaches the first tail to the given or nearest character in the panel.
     fn aim_tail(&mut self, id: u64, who: Option<u64>) {
         let page = self.page_mut();
-        let Some(panel) = page.owner(id).and_then(|k| page.panel(k)) else { return };
-        let Some(at) = page.object(id).map(|o| o.pos) else { return };
+        let Some(panel) = page.owner(id).and_then(|k| page.panel(k)) else {
+            return;
+        };
+        let Some(at) = page.object(id).map(|o| o.pos) else {
+            return;
+        };
         let far = |o: &Object| {
             let m = aim::mouth(o);
             (m[0] - at[0]).hypot(m[1] - at[1])
         };
-        let near = panel.objects().filter(|o| o.visible && aim::speaks(o)).min_by(|a, b| (Some(b.id) == who).cmp(&(Some(a.id) == who)).then(far(a).total_cmp(&far(b)))).map(|o| o.id);
+        let near = panel
+            .objects()
+            .filter(|o| o.visible && aim::speaks(o))
+            .min_by(|a, b| {
+                (Some(b.id) == who)
+                    .cmp(&(Some(a.id) == who))
+                    .then(far(a).total_cmp(&far(b)))
+            })
+            .map(|o| o.id);
         if let Some(Kind::Bubble(b)) = page.object_mut(id).map(|o| &mut o.kind)
             && let Some(t) = b.tails.first_mut()
         {
@@ -1430,7 +1738,10 @@ impl App {
         let Some(id) = self.object else { return };
         if let Some(Kind::Bubble(b)) = self.page_mut().object_mut(id).map(|o| &mut o.kind) {
             if b.tails.is_empty() {
-                b.tails.push(Tail { width: 4.0, ..Tail::default() });
+                b.tails.push(Tail {
+                    width: 4.0,
+                    ..Tail::default()
+                });
             }
             b.tails[0].kind = TailKind::Cut;
         }
@@ -1442,7 +1753,8 @@ impl App {
     pub fn aim_all(&mut self) {
         let ids: Vec<u64> = self.page().panels.iter().flat_map(|k| k.objects()).filter(|o| matches!(&o.kind, Kind::Bubble(b) if b.shape.has_tail() && b.tails.first().is_some_and(|t| t.to == 0))).map(|o| o.id).collect();
         if !self.page().all_objects().any(aim::speaks) {
-            return self.say("There are no characters or animals on this page for the tails to point at");
+            return self
+                .say("There are no characters or animals on this page for the tails to point at");
         }
         ids.iter().for_each(|id| self.aim_tail(*id, None));
         self.say(tf("Tails aimed: {}", &[&ids.len()]));
@@ -1457,7 +1769,11 @@ impl App {
     pub fn add_letters(&mut self, s: &Letters, rot: f32, text: Option<&str>, at: Option<P>) {
         let panel = self.target(at);
         // Ordinary text keeps the size of its letters.
-        let k = if s.obj.stretch { (self.room(panel)[0] * 0.6 / s.size[0]).min(1.4) } else { 1.0 };
+        let k = if s.obj.stretch {
+            (self.room(panel)[0] * 0.6 / s.size[0]).min(1.4)
+        } else {
+            1.0
+        };
         let mut t = s.obj.clone();
         let mut size = [s.size[0] * k, s.size[1] * k];
         if let Some(x) = text {
@@ -1484,7 +1800,9 @@ impl App {
     /// A title, a place, "to be continued": each has its usual place in the panel.
     pub fn add_inscription(&mut self, i: usize, at: Option<P>) {
         let panel = self.target(at);
-        let r = panel.and_then(|id| self.page().panel(id)).map_or(self.page().trim(), |k| k.bbox());
+        let r = panel
+            .and_then(|id| self.page().panel(id))
+            .map_or(self.page().trim(), |k| k.bbox());
         let r = self.page().open_part(r);
         let pt = self.usual_letters().unwrap_or(11.0);
         let mut o = crate::starters::inscription(i, r, pt);
@@ -1493,12 +1811,22 @@ impl App {
         } else if let Some(k) = panel.and_then(|id| self.page().panel(id)) {
             // It steps aside for words that already stand there.
             let up = o.pos[1] > r.center()[1];
-            let taken: Vec<Rect> = k.objects().filter(|x| x.visible && matches!(x.kind, Kind::Bubble(_) | Kind::Text(_))).map(|x| geom::bbox(&x.corners())).collect();
+            let taken: Vec<Rect> = k
+                .objects()
+                .filter(|x| x.visible && matches!(x.kind, Kind::Bubble(_) | Kind::Text(_)))
+                .map(|x| geom::bbox(&x.corners()))
+                .collect();
             let start = o.pos;
             for _ in 0..12 {
                 let me = geom::bbox(&o.corners());
-                let Some(b) = taken.iter().find(|b| b.intersects(&me)) else { break };
-                o.pos[1] = if up { b.y0 - o.size[1] / 2.0 - 1.0 } else { b.y1 + o.size[1] / 2.0 + 1.0 };
+                let Some(b) = taken.iter().find(|b| b.intersects(&me)) else {
+                    break;
+                };
+                o.pos[1] = if up {
+                    b.y0 - o.size[1] / 2.0 - 1.0
+                } else {
+                    b.y1 + o.size[1] / 2.0 + 1.0
+                };
             }
             if o.pos[1] - o.size[1] / 2.0 < r.y0 || o.pos[1] + o.size[1] / 2.0 > r.y1 {
                 o.pos = start;
@@ -1511,28 +1839,65 @@ impl App {
     /// Two lines of a meme on the panel or the whole page. The upper one waits for words.
     pub fn add_meme_text(&mut self) {
         let panel = self.target(None);
-        let r = panel.and_then(|id| self.page().panel(id)).map_or(self.page().trim(), |k| k.bbox());
+        let r = panel
+            .and_then(|id| self.page().panel(id))
+            .map_or(self.page().trim(), |k| k.bbox());
         let r = self.page().open_part(r);
-        self.put(panel, L_TEXT, crate::starters::meme_text(tr("BOTTOM TEXT"), r, false));
-        self.put(panel, L_TEXT, crate::starters::meme_text(tr("TOP TEXT"), r, true));
+        self.put(
+            panel,
+            L_TEXT,
+            crate::starters::meme_text(tr("BOTTOM TEXT"), r, false),
+        );
+        self.put(
+            panel,
+            L_TEXT,
+            crate::starters::meme_text(tr("TOP TEXT"), r, true),
+        );
         self.write_here();
     }
 
     /// A short caption that names a person or a thing, as in memes.
     pub fn add_label(&mut self) {
-        let who = self.object.and_then(|id| self.page().object(id)).filter(|o| !o.fills_panel()).map(|o| (o.id, if aim::speaks(o) { aim::mouth(o) } else { [o.pos[0], o.pos[1] - o.size[1] / 2.0, 0.0] }));
+        let who = self
+            .object
+            .and_then(|id| self.page().object(id))
+            .filter(|o| !o.fills_panel())
+            .map(|o| {
+                (
+                    o.id,
+                    if aim::speaks(o) {
+                        aim::mouth(o)
+                    } else {
+                        [o.pos[0], o.pos[1] - o.size[1] / 2.0, 0.0]
+                    },
+                )
+            });
         let panel = self.target(None);
-        let r = panel.and_then(|id| self.page().panel(id)).map_or(self.page().trim(), |k| k.bbox());
-        self.put(panel, L_TEXT, crate::starters::label(tr("Label"), r, who.map(|w| w.1)));
+        let r = panel
+            .and_then(|id| self.page().panel(id))
+            .map_or(self.page().trim(), |k| k.bbox());
+        self.put(
+            panel,
+            L_TEXT,
+            crate::starters::label(tr("Label"), r, who.map(|w| w.1)),
+        );
         self.write_here();
     }
 
     /// The current page as a picture in the system clipboard, ready for a chat.
     pub fn copy_page(&mut self, ctx: &Context) {
         let page = crate::numbers::shown(&self.project, self.page);
-        match self.store.render(&page, page.trim(), crate::export::share_scale(&page).min(4000.0 / page.h), true) {
+        match self.store.render(
+            &page,
+            page.trim(),
+            crate::export::share_scale(&page).min(4000.0 / page.h),
+            true,
+        ) {
             Ok(pm) => {
-                ctx.copy_image(egui::ColorImage::from_rgba_premultiplied([pm.width() as usize, pm.height() as usize], pm.data()));
+                ctx.copy_image(egui::ColorImage::from_rgba_premultiplied(
+                    [pm.width() as usize, pm.height() as usize],
+                    pm.data(),
+                ));
                 self.say("The page is in the clipboard. Paste it into a chat or a post");
             }
             Err(e) => self.fail(format!("{e:#}")),
@@ -1544,20 +1909,49 @@ impl App {
         let room = self.room(panel);
         let (fw, fh) = assets::frame(&c);
         let small = fh < assets::CHAR_H;
-        let h = if small { (room[1] * 0.5).min(room[0] * 0.7) } else { (room[1] * 0.8).min(room[0] * 1.5) };
+        let h = if small {
+            (room[1] * 0.5).min(room[0] * 0.7)
+        } else {
+            (room[1] * 0.8).min(room[0] * 1.5)
+        };
         let mut pos = self.spot(panel, at);
-        let who: Vec<&Object> = panel.and_then(|id| self.page().panel(id)).into_iter().flat_map(|k| k.objects()).filter(|o| matches!(o.kind, Kind::Character(_))).collect();
+        let who: Vec<&Object> = panel
+            .and_then(|id| self.page().panel(id))
+            .into_iter()
+            .flat_map(|k| k.objects())
+            .filter(|o| matches!(o.kind, Kind::Character(_)))
+            .collect();
         if at.is_none() {
             pos[1] += room[1] * if small { 0.2 } else { 0.08 };
             // The next person stands beside the others, in the loosest place of the panel.
-            if let Some(b) = panel.and_then(|id| self.page().panel(id)).map(|k| k.bbox()).filter(|_| !who.is_empty()) {
-                let alone = |x: f32| who.iter().map(|o| (o.pos[0] - x).abs()).fold(f32::MAX, f32::min);
-                pos[0] = [0.5, 0.25, 0.75, 0.12, 0.88].map(|k| b.x0 + b.w() * k).into_iter().fold(pos[0], |a, x| if alone(x) > alone(a) + 1.0 { x } else { a });
+            if let Some(b) = panel
+                .and_then(|id| self.page().panel(id))
+                .map(|k| k.bbox())
+                .filter(|_| !who.is_empty())
+            {
+                let alone = |x: f32| {
+                    who.iter()
+                        .map(|o| (o.pos[0] - x).abs())
+                        .fold(f32::MAX, f32::min)
+                };
+                pos[0] = [0.5, 0.25, 0.75, 0.12, 0.88]
+                    .map(|k| b.x0 + b.w() * k)
+                    .into_iter()
+                    .fold(pos[0], |a, x| if alone(x) > alone(a) + 1.0 { x } else { a });
             }
         }
         // A character sticking out of the frame would hide the new one, so the new one sticks out too.
-        let pop = who.iter().map(|o| o.pop).find(|p| *p != Pop::None).unwrap_or(Pop::None);
-        let mut o = Object::new(if small { "Animal" } else { "Character" }, pos, [h * fw / fh, h], Kind::Character(c));
+        let pop = who
+            .iter()
+            .map(|o| o.pop)
+            .find(|p| *p != Pop::None)
+            .unwrap_or(Pop::None);
+        let mut o = Object::new(
+            if small { "Animal" } else { "Character" },
+            pos,
+            [h * fw / fh, h],
+            Kind::Character(c),
+        );
         o.pop = pop;
         self.put(panel, L_COLOR, o);
     }
@@ -1565,9 +1959,19 @@ impl App {
     pub fn add_elem(&mut self, i: usize, at: Option<P>) {
         let e = &assets::catalogue()[i];
         // A tall panel gets the upright drawing of the same place.
-        let e = if e.cat == "Backgrounds" { assets::upright(e, self.room(self.target(at))) } else { e };
+        let e = if e.cat == "Backgrounds" {
+            assets::upright(e, self.room(self.target(at)))
+        } else {
+            e
+        };
         let back = e.cat == assets::TALL || e.cat == "Backgrounds";
-        match self.store.import(e.name, e.svg.clone().into_bytes(), tr("Artwork built into Kadrino"), "Kadrino", "") {
+        match self.store.import(
+            e.name,
+            e.svg.clone().into_bytes(),
+            tr("Artwork built into Kadrino"),
+            "Kadrino",
+            "",
+        ) {
             Ok(a) => {
                 let who = self.object.filter(|_| e.cat == "Emotions" && at.is_none());
                 self.add_asset(&a, back, (e.cat == "Paper").then_some(60.0), at);
@@ -1579,14 +1983,28 @@ impl App {
 
     /// A sticker with an emotion lands at the temple of the selected character.
     fn beside_head(&mut self, who: Option<u64>) {
-        let (Some(who), Some(id)) = (who, self.object) else { return };
+        let (Some(who), Some(id)) = (who, self.object) else {
+            return;
+        };
         let page = self.page_mut();
-        let Some(m) = page.object(who).filter(|o| aim::speaks(o)).map(aim::mouth) else { return };
-        let room = page.owner(id).and_then(|k| page.panel(k)).map_or(page.trim(), |k| k.bbox());
+        let Some(m) = page.object(who).filter(|o| aim::speaks(o)).map(aim::mouth) else {
+            return;
+        };
+        let room = page
+            .owner(id)
+            .and_then(|k| page.panel(k))
+            .map_or(page.trim(), |k| k.bbox());
         if let Some(o) = page.object_mut(id).filter(|_| who != id) {
             o.scale(m[2] * 1.1 / o.size[0].max(o.size[1]).max(0.1));
-            let side = if m[0] + m[2] * 1.9 < room.x1 { 1.0 } else { -1.0 };
-            o.pos = [m[0] + side * m[2] * 1.35, (m[1] - m[2] * 1.45).max(room.y0 + o.size[1] / 2.0)];
+            let side = if m[0] + m[2] * 1.9 < room.x1 {
+                1.0
+            } else {
+                -1.0
+            };
+            o.pos = [
+                m[0] + side * m[2] * 1.35,
+                (m[1] - m[2] * 1.45).max(room.y0 + o.size[1] / 2.0),
+            ];
         }
     }
 
@@ -1609,10 +2027,25 @@ impl App {
         let room = self.room(panel);
         let fill = fill && panel.is_some();
         let k = (room[0] * 0.5 / a.w).min(room[1] * 0.5 / a.h);
-        let img = ImageObj { asset: a.id.clone(), fill, focus: a.focus, zoom: 1.0, tile, recolor: Default::default(), photo: Default::default(), origin: None, turn: 0.0, shift: [0.0; 2] };
+        let img = ImageObj {
+            asset: a.id.clone(),
+            fill,
+            focus: a.focus,
+            zoom: 1.0,
+            tile,
+            recolor: Default::default(),
+            photo: Default::default(),
+            origin: None,
+            turn: 0.0,
+            shift: [0.0; 2],
+        };
         let mut spot = self.spot(panel, at);
         // Pictures added one after another do not hide each other.
-        let taken = |s: P| self.page().all_objects().any(|o| !o.fills_panel() && (o.pos[0] - s[0]).hypot(o.pos[1] - s[1]) < 3.0);
+        let taken = |s: P| {
+            self.page()
+                .all_objects()
+                .any(|o| !o.fills_panel() && (o.pos[0] - s[0]).hypot(o.pos[1] - s[1]) < 3.0)
+        };
         for _ in 0..12 {
             if at.is_none() && !fill && taken(spot) {
                 spot = add(spot, [room[0] * 0.07, room[1] * 0.04]);
@@ -1620,21 +2053,38 @@ impl App {
         }
         let mut o = Object::new(&a.name, spot, [a.w * k, a.h * k], Kind::Image(img));
         let keep = self.stack_bg;
-        let below = |l: &Layer| l.objects.iter().any(|x| matches!(&x.kind, Kind::Image(i) if i.fill));
-        if fill && keep && panel.and_then(|id| self.page().panel(id)).is_some_and(|k| k.layers.iter().any(|l| l.name == L_BG && below(l))) {
+        let below = |l: &Layer| {
+            l.objects
+                .iter()
+                .any(|x| matches!(&x.kind, Kind::Image(i) if i.fill))
+        };
+        if fill
+            && keep
+            && panel
+                .and_then(|id| self.page().panel(id))
+                .is_some_and(|k| k.layers.iter().any(|l| l.name == L_BG && below(l)))
+        {
             // Half see-through, so both pictures show.
             o.opacity = 0.5;
             self.say("The second background lies on the first. Change its opacity on the right");
         }
-        if fill && let Some(l) = panel.and_then(|id| self.page_mut().panel_mut(id)).map(|k| k.layer_mut(L_BG)) {
+        if fill
+            && let Some(l) = panel
+                .and_then(|id| self.page_mut().panel_mut(id))
+                .map(|k| k.layer_mut(L_BG))
+        {
             // The previous background would be invisible anyway.
             let n = l.objects.len();
             if !keep {
-                l.objects.retain(|x| x.locked || !matches!(&x.kind, Kind::Image(i) if i.fill && i.tile.is_none()));
+                l.objects.retain(|x| {
+                    x.locked || !matches!(&x.kind, Kind::Image(i) if i.fill && i.tile.is_none())
+                });
             }
             let mut gone = l.objects.len() < n;
             // Somebody's own picture takes the place of the whole sample scene.
-            if a.ext != "svg" && let Some(k) = panel.and_then(|id| self.page_mut().panel_mut(id)) {
+            if a.ext != "svg"
+                && let Some(k) = panel.and_then(|id| self.page_mut().panel_mut(id))
+            {
                 for l in &mut k.layers {
                     let n = l.objects.len();
                     l.objects.retain(|x| x.name != crate::starters::SAMPLE);
@@ -1645,14 +2095,33 @@ impl App {
                 self.say("The new background replaced the old one");
             }
         }
-        self.put(panel, if fill || tile.is_some() { L_BG } else { L_COLOR }, o);
+        self.put(
+            panel,
+            if fill || tile.is_some() {
+                L_BG
+            } else {
+                L_COLOR
+            },
+            o,
+        );
     }
 
     /// On a page without panels a background covers the whole page and lies under everything else.
     fn page_background(&mut self, a: &Asset) {
         let r = self.page().bleed_rect();
         let k = (r.w() / a.w).max(r.h() / a.h);
-        let img = ImageObj { asset: a.id.clone(), fill: false, focus: a.focus, zoom: 1.0, tile: None, recolor: Default::default(), photo: Default::default(), origin: None, turn: 0.0, shift: [0.0; 2] };
+        let img = ImageObj {
+            asset: a.id.clone(),
+            fill: false,
+            focus: a.focus,
+            zoom: 1.0,
+            tile: None,
+            recolor: Default::default(),
+            photo: Default::default(),
+            origin: None,
+            turn: 0.0,
+            shift: [0.0; 2],
+        };
         let mut o = Object::new(&a.name, r.center(), [a.w * k, a.h * k], Kind::Image(img));
         o.loose = L_BG.into();
         let keep = self.stack_bg;
@@ -1661,7 +2130,10 @@ impl App {
         if !keep {
             all.retain(|x| x.locked || x.loose != L_BG);
         }
-        let at = all.iter().rposition(|x| x.loose == L_BG).map_or(0, |i| i + 1);
+        let at = all
+            .iter()
+            .rposition(|x| x.loose == L_BG)
+            .map_or(0, |i| i + 1);
         if at > 0 {
             // Half see-through, so both pictures show.
             o.opacity = 0.5;
@@ -1680,12 +2152,17 @@ impl App {
             o.loose = L_COLOR.into();
             let id = o.id;
             let all = &mut self.page_mut().objects;
-            let at = all.iter().rposition(|x| x.loose == L_BG).map_or(0, |i| i + 1);
+            let at = all
+                .iter()
+                .rposition(|x| x.loose == L_BG)
+                .map_or(0, |i| i + 1);
             all.insert(at, o);
             return self.select_object(Some(id));
         }
         let Some(panel) = panel else {
-            return self.fail("An effect needs a panel. Drop it on one or choose a layout in the Panels tab");
+            return self.fail(
+                "An effect needs a panel. Drop it on one or choose a layout in the Panels tab",
+            );
         };
         let o = Object::new(name, [0.0; 2], [1.0; 2], Kind::Tone(t));
         let id = o.id;
@@ -1700,14 +2177,31 @@ impl App {
     /// The outlined part of the panel gets a tone: the selected one or a new one.
     pub fn tone_on(&mut self, pts: Vec<P>) {
         let r = crate::geom::bbox(&pts);
-        let Some(panel) = self.page().panel_at(r.center()).filter(|_| r.w() > 2.0 && r.h() > 2.0) else {
+        let Some(panel) = self
+            .page()
+            .panel_at(r.center())
+            .filter(|_| r.w() > 2.0 && r.h() > 2.0)
+        else {
             return self.fail("Outline a place inside a panel in one stroke");
         };
-        let old = self.object.filter(|id| self.page().owner(*id) == Some(panel) && self.page().object(*id).is_some_and(|o| matches!(o.kind, Kind::Tone(_))));
-        let Some(k) = self.page_mut().panel_mut(panel) else { return };
+        let old = self.object.filter(|id| {
+            self.page().owner(*id) == Some(panel)
+                && self
+                    .page()
+                    .object(*id)
+                    .is_some_and(|o| matches!(o.kind, Kind::Tone(_)))
+        });
+        let Some(k) = self.page_mut().panel_mut(panel) else {
+            return;
+        };
         let b = k.bbox();
         let id = old.unwrap_or_else(|| {
-            let o = Object::new("Tone on a part", b.center(), [b.w(), b.h()], Kind::Tone(ToneObj::new(ToneKind::Dots)));
+            let o = Object::new(
+                "Tone on a part",
+                b.center(),
+                [b.w(), b.h()],
+                Kind::Tone(ToneObj::new(ToneKind::Dots)),
+            );
             let id = o.id;
             // Shade or hair lies on the character, so the tone goes on top of the colour.
             k.layer_mut(L_COLOR).objects.push(o);
@@ -1737,7 +2231,11 @@ impl App {
         }
         self.select_object(None);
         // The first panel already waits for a background and characters.
-        self.panels = crate::convert::reading_order(&self.page().panels, rtl).first().map(|&i| self.page().panels[i].id).into_iter().collect();
+        self.panels = crate::convert::reading_order(&self.page().panels, rtl)
+            .first()
+            .map(|&i| self.page().panels[i].id)
+            .into_iter()
+            .collect();
         self.tried = Some((base, self.page().clone()));
     }
 
@@ -1745,10 +2243,18 @@ impl App {
     pub fn give_shape(&mut self, ids: &[u64], name: &str) {
         // The shape is measured by the place in the layout, so trying many of them changes nothing around.
         let page = self.page();
-        let new = |id: &u64| page.panel(*id).map(|k| crate::geom::shape(name, crate::geom::bbox(&crate::curve::flat(&k.home()).0))).map(|v| (*id, fit::Edit::Own(crate::curve::plain(&v))));
+        let new = |id: &u64| {
+            page.panel(*id)
+                .map(|k| {
+                    crate::geom::shape(name, crate::geom::bbox(&crate::curve::flat(&k.home()).0))
+                })
+                .map(|v| (*id, fit::Edit::Own(crate::curve::plain(&v))))
+        };
         let edits: Vec<_> = ids.iter().filter_map(new).collect();
         let mut orig = page.panels.clone();
-        orig.iter_mut().filter(|k| ids.contains(&k.id)).for_each(Panel::drop_stamps);
+        orig.iter_mut()
+            .filter(|k| ids.contains(&k.id))
+            .for_each(Panel::drop_stamps);
         if self.follow {
             return self.refit(&orig, &edits, true);
         }
@@ -1766,7 +2272,9 @@ impl App {
     fn refit(&mut self, orig: &[Panel], edits: &[(u64, fit::Edit)], pull: bool) {
         self.page_mut().panels = orig.to_vec();
         for (id, v, cell) in fit::resolve(self.page(), edits) {
-            let Some(k) = self.page_mut().panel_mut(id) else { continue };
+            let Some(k) = self.page_mut().panel_mut(id) else {
+                continue;
+            };
             // The chosen shape is cut out of the panel; around it the contents go with the panel.
             if pull && edits.iter().any(|e| e.0 == id) {
                 k.set_nodes(&v);
@@ -1787,20 +2295,40 @@ impl App {
     fn stretch_panel(&mut self, orig: &[Panel], id: u64, corner: usize, d: P) {
         let mut plain = self.page().clone();
         plain.panels = fit::homes(orig);
-        let Some(i) = plain.panels.iter().position(|k| k.id == id) else { return };
+        let Some(i) = plain.panels.iter().position(|k| k.id == id) else {
+            return;
+        };
         if !plain.panels[i].is_box() {
             return;
         }
-        for (axis, sign) in [(0, if corner == 1 || corner == 2 { 1.0 } else { -1.0 }), (1, if corner >= 2 { 1.0 } else { -1.0 })] {
+        for (axis, sign) in [
+            (
+                0,
+                if corner == 1 || corner == 2 {
+                    1.0
+                } else {
+                    -1.0
+                },
+            ),
+            (1, if corner >= 2 { 1.0 } else { -1.0 }),
+        ] {
             let c = plain.panels[i].corners();
-            let Some(e) = (0..c.len()).find(|&e| crate::geom::edge_normal(&c, e)[axis] * sign > 0.9) else { continue };
+            let Some(e) =
+                (0..c.len()).find(|&e| crate::geom::edge_normal(&c, e)[axis] * sign > 0.9)
+            else {
+                continue;
+            };
             let group = crate::geom::linked_edges(&plain, (i, e));
             let from = plain.panels.clone();
             for (j, v) in canvas::push_edges(&from, &group, d[axis] * sign) {
                 plain.panels[j].set_corners(v);
             }
         }
-        let edits: Vec<_> = plain.panels.iter().map(|k| (k.id, fit::Edit::Home(k.nodes()))).collect();
+        let edits: Vec<_> = plain
+            .panels
+            .iter()
+            .map(|k| (k.id, fit::Edit::Home(k.nodes())))
+            .collect();
         self.refit(orig, &edits, false);
     }
 
@@ -1811,7 +2339,11 @@ impl App {
                 self.add_bubble(BubbleObj::new(shape, &text), at);
             }
             Some(Item::Sfx(t)) => {
-                let known = assets::sfx().iter().position(|s| s.text.trim_matches('!').eq_ignore_ascii_case(t.trim_matches('!')));
+                let known = assets::sfx().iter().position(|s| {
+                    s.text
+                        .trim_matches('!')
+                        .eq_ignore_ascii_case(t.trim_matches('!'))
+                });
                 self.add_sfx(known.unwrap_or(0), Some(&t), at);
             }
             _ => return,
@@ -1828,11 +2360,14 @@ impl App {
         let order = crate::convert::reading_order(&self.page().panels, self.project.rtl);
         let ids: Vec<u64> = order.iter().map(|&i| self.page().panels[i].id).collect();
         if ids.is_empty() {
-            return self.fail("There are no panels on this page. Choose a layout in the Panels tab");
+            return self
+                .fail("There are no panels on this page. Choose a layout in the Panels tab");
         }
         // A "Panel" heading moves on to the next panel; without headings
         // the lines are shared out evenly.
-        let has_heads = items.iter().any(|i| matches!(i, Item::Heading(h) if h.to_lowercase().starts_with("panel")));
+        let has_heads = items
+            .iter()
+            .any(|i| matches!(i, Item::Heading(h) if h.to_lowercase().starts_with("panel")));
         let mut groups: Vec<Vec<usize>> = vec![vec![]];
         let mut first_page = true;
         let mut seen = false;
@@ -1852,7 +2387,9 @@ impl App {
                     }
                     first_page = false;
                 }
-                Item::Line { .. } | Item::Sfx(_) if !self.project.used_lines.contains(&i) => groups.last_mut().unwrap().push(i),
+                Item::Line { .. } | Item::Sfx(_) if !self.project.used_lines.contains(&i) => {
+                    groups.last_mut().unwrap().push(i)
+                }
                 _ => {}
             }
         }
@@ -1862,15 +2399,26 @@ impl App {
             groups = all.chunks(per).map(|c| c.to_vec()).collect();
         }
         let mut n = 0;
-        let before: Vec<u64> = self.page().all_objects().filter(|o| o.visible && matches!(o.kind, Kind::Bubble(_) | Kind::Text(_))).map(|o| o.id).collect();
+        let before: Vec<u64> = self
+            .page()
+            .all_objects()
+            .filter(|o| o.visible && matches!(o.kind, Kind::Bubble(_) | Kind::Text(_)))
+            .map(|o| o.id)
+            .collect();
         for (g, id_of) in groups.iter().zip(&ids) {
             let b = self.page().panel(*id_of).unwrap().bbox();
             let mut y = b.y0 + 3.0;
             for (k, &line) in g.iter().enumerate() {
                 let left = (k % 2 == 0) != self.project.rtl;
                 self.add_script(line, Some(b.center()));
-                let Some(o) = self.object.and_then(|o| self.page_mut().object_mut(o)) else { continue };
-                let x = if left { b.x0 + 3.0 + o.size[0] / 2.0 } else { b.x1 - 3.0 - o.size[0] / 2.0 };
+                let Some(o) = self.object.and_then(|o| self.page_mut().object_mut(o)) else {
+                    continue;
+                };
+                let x = if left {
+                    b.x0 + 3.0 + o.size[0] / 2.0
+                } else {
+                    b.x1 - 3.0 - o.size[0] / 2.0
+                };
                 // Slanted lettering takes more room than straight one.
                 let h = geom::bbox(&o.corners()).h();
                 o.pos = [x, (y + h / 2.0).min(b.y1 - h / 2.0).max(b.y0 + h / 2.0)];
@@ -1879,19 +2427,48 @@ impl App {
                 let (id, size, me) = (o.id, o.size, o.pos);
                 // A balloon on a face or on an older balloon looks for free room nearby.
                 let mut k = self.page().panel(*id_of).unwrap().clone();
-                k.layers.iter_mut().for_each(|l| l.objects.retain(|x| x.id != id));
-                let hides = k.objects().filter(|x| x.visible && aim::speaks(x)).map(aim::mouth).any(|m| (m[0] - me[0]).abs() < size[0] / 2.0 + m[2] && (m[1] - me[1]).abs() < size[1] / 2.0 + m[2]);
-                let covers = k.objects().filter(|x| before.contains(&x.id)).map(|x| geom::bbox(&x.corners())).any(|b| b.x0 < me[0] + size[0] / 2.0 && b.x1 > me[0] - size[0] / 2.0 && b.y0 < me[1] + size[1] / 2.0 && b.y1 > me[1] - size[1] / 2.0);
+                k.layers
+                    .iter_mut()
+                    .for_each(|l| l.objects.retain(|x| x.id != id));
+                let hides = k
+                    .objects()
+                    .filter(|x| x.visible && aim::speaks(x))
+                    .map(aim::mouth)
+                    .any(|m| {
+                        (m[0] - me[0]).abs() < size[0] / 2.0 + m[2]
+                            && (m[1] - me[1]).abs() < size[1] / 2.0 + m[2]
+                    });
+                let covers = k
+                    .objects()
+                    .filter(|x| before.contains(&x.id))
+                    .map(|x| geom::bbox(&x.corners()))
+                    .any(|b| {
+                        b.x0 < me[0] + size[0] / 2.0
+                            && b.x1 > me[0] - size[0] / 2.0
+                            && b.y0 < me[1] + size[1] / 2.0
+                            && b.y1 > me[1] - size[1] / 2.0
+                    });
                 // Lines placed in a row may touch, but not cover each other's words.
                 // The rays around a sound count too.
                 let own = self.page().object(id).map_or(b, |o| o.bounds());
-                let heavy = k.objects().filter(|x| x.visible && matches!(x.kind, Kind::Bubble(_) | Kind::Text(_))).map(|x| geom::bbox(&x.corners())).any(|b| {
-                    let (w, t) = (b.x1.min(own.x1) - b.x0.max(own.x0), b.y1.min(own.y1) - b.y0.max(own.y0));
-                    w > 0.0 && t > 0.0 && w * t > 0.2 * (b.w() * b.h()).min(own.w() * own.h())
-                });
+                let heavy = k
+                    .objects()
+                    .filter(|x| x.visible && matches!(x.kind, Kind::Bubble(_) | Kind::Text(_)))
+                    .map(|x| geom::bbox(&x.corners()))
+                    .any(|b| {
+                        let (w, t) = (
+                            b.x1.min(own.x1) - b.x0.max(own.x0),
+                            b.y1.min(own.y1) - b.y0.max(own.y0),
+                        );
+                        w > 0.0 && t > 0.0 && w * t > 0.2 * (b.w() * b.h()).min(own.w() * own.h())
+                    });
                 if hides || covers || heavy {
                     // A sound is too big for the free room among the words; it stands at the bottom.
-                    let new = if matches!(items[line], Item::Sfx(_)) { [b.center()[0], b.y1 - own.h() / 2.0 - 1.0] } else { aim::free_spot(&k, size, None) };
+                    let new = if matches!(items[line], Item::Sfx(_)) {
+                        [b.center()[0], b.y1 - own.h() / 2.0 - 1.0]
+                    } else {
+                        aim::free_spot(&k, size, None)
+                    };
                     if let Some(o) = self.page_mut().object_mut(id) {
                         o.pos = new;
                     }
@@ -1899,7 +2476,11 @@ impl App {
                 self.aim_tail(id, None);
             }
         }
-        self.say(if n == 0 { tr("All the lines are already on the pages").into() } else { tf("Lines placed: {n}", &[&n]) });
+        self.say(if n == 0 {
+            tr("All the lines are already on the pages").into()
+        } else {
+            tf("Lines placed: {n}", &[&n])
+        });
     }
 
     pub fn accept_drop(&mut self, d: Drop, at: Option<P>) {
@@ -1912,7 +2493,10 @@ impl App {
         }
         // A background or an effect goes to every selected panel.
         let many = at.is_none() && self.object.is_none() && self.panels.len() > 1;
-        if many && (matches!(d, Drop::Tone(_)) || matches!(d, Drop::Elem(i) if assets::catalogue()[i].cat == "Backgrounds")) {
+        if many
+            && (matches!(d, Drop::Tone(_))
+                || matches!(d, Drop::Elem(i) if assets::catalogue()[i].cat == "Backgrounds"))
+        {
             let all = std::mem::take(&mut self.panels);
             for id in &all {
                 self.select_object(None);
@@ -1923,7 +2507,10 @@ impl App {
             self.panels = all;
             return self.say(tf("Added to panels: {}", &[&self.panels.len()]));
         }
-        if matches!(d, Drop::Bubble(_) | Drop::BubbleLook(_) | Drop::Style(_) | Drop::Duo) {
+        if matches!(
+            d,
+            Drop::Bubble(_) | Drop::BubbleLook(_) | Drop::Style(_) | Drop::Duo
+        ) {
             self.last_bubble = Some(d.clone());
         }
         match d {
@@ -1934,16 +2521,37 @@ impl App {
             Drop::Duo => {
                 let id = self.add_bubble(BubbleObj::new(BubbleShape::Oval, tr("Type text")), at);
                 let page = self.page_mut();
-                let first = page.object(id).and_then(|o| if let Kind::Bubble(b) = &o.kind { b.tails.first().cloned() } else { None });
+                let first = page.object(id).and_then(|o| {
+                    if let Kind::Bubble(b) = &o.kind {
+                        b.tails.first().cloned()
+                    } else {
+                        None
+                    }
+                });
                 let at = page.object(id).map_or([0.0; 2], |o| o.pos);
                 let far = |o: &Object| (o.pos[0] - at[0]).hypot(o.pos[1] - at[1]);
                 let other = page
                     .owner(id)
                     .and_then(|k| page.panel(k))
-                    .and_then(|k| k.objects().filter(|o| o.visible && aim::speaks(o) && first.as_ref().is_some_and(|t| t.to != o.id)).min_by(|a, b| far(a).total_cmp(&far(b))))
+                    .and_then(|k| {
+                        k.objects()
+                            .filter(|o| {
+                                o.visible
+                                    && aim::speaks(o)
+                                    && first.as_ref().is_some_and(|t| t.to != o.id)
+                            })
+                            .min_by(|a, b| far(a).total_cmp(&far(b)))
+                    })
                     .map(|o| o.id);
-                if let (Some(t), Some(Kind::Bubble(b))) = (first, page.object_mut(id).map(|o| &mut o.kind)) {
-                    b.tails.push(Tail { tip: [-t.tip[0], t.tip[1]], bend: -t.bend, to: other.unwrap_or(0), ..t });
+                if let (Some(t), Some(Kind::Bubble(b))) =
+                    (first, page.object_mut(id).map(|o| &mut o.kind))
+                {
+                    b.tails.push(Tail {
+                        tip: [-t.tip[0], t.tip[1]],
+                        bend: -t.bend,
+                        to: other.unwrap_or(0),
+                        ..t
+                    });
                 }
                 aim::follow(page);
                 self.write_here();
@@ -1968,7 +2576,12 @@ impl App {
             }
             Drop::Text => {
                 let panel = self.target(at);
-                let mut o = Object::new("Text", self.spot(panel, at), [60.0, 8.0], Kind::Text(TextObj::plain(tr("Type text"))));
+                let mut o = Object::new(
+                    "Text",
+                    self.spot(panel, at),
+                    [60.0, 8.0],
+                    Kind::Text(TextObj::plain(tr("Type text"))),
+                );
                 o.pop = Pop::Full;
                 refit(&mut o);
                 self.put(panel, L_TEXT, o);
@@ -2011,7 +2624,15 @@ impl App {
 
     /// Puts the clicked card in the place of the selected object. False when they do not match.
     pub fn replace_with(&mut self, d: &Drop) -> bool {
-        let Some(mut o) = self.object.filter(|_| self.more.is_empty()).and_then(|id| self.page().object(id)).filter(|o| !o.locked).cloned() else { return false };
+        let Some(mut o) = self
+            .object
+            .filter(|_| self.more.is_empty())
+            .and_then(|id| self.page().object(id))
+            .filter(|o| !o.locked)
+            .cloned()
+        else {
+            return false;
+        };
         let asset = match (&mut o.kind, d) {
             (Kind::Character(x), Drop::Person(c)) => {
                 let c = x.posed_as(c);
@@ -2029,7 +2650,10 @@ impl App {
                         // A ready set has colours and a line; the lettering stays.
                         let mut l = BubbleObj::look(*i, "");
                         let ink = l.text.color;
-                        l.text = TextStyle { color: ink, ..b.text.clone() };
+                        l.text = TextStyle {
+                            color: ink,
+                            ..b.text.clone()
+                        };
                         l
                     }
                     Drop::Style(l) => (**l).clone(),
@@ -2055,9 +2679,21 @@ impl App {
             }
             (Kind::Image(_), Drop::Elem(i)) => {
                 let e = &assets::catalogue()[*i];
-                self.store.import(e.name, e.svg.clone().into_bytes(), tr("Artwork built into Kadrino"), "Kadrino", "").ok()
+                self.store
+                    .import(
+                        e.name,
+                        e.svg.clone().into_bytes(),
+                        tr("Artwork built into Kadrino"),
+                        "Kadrino",
+                        "",
+                    )
+                    .ok()
             }
-            (Kind::Image(_), Drop::Library(id)) => self.library.read(id).ok().inspect(|a| self.store.put(a.clone())),
+            (Kind::Image(_), Drop::Library(id)) => self
+                .library
+                .read(id)
+                .ok()
+                .inspect(|a| self.store.put(a.clone())),
             _ => return false,
         };
         if let (Kind::Image(_), Some(a)) = (&o.kind, asset) {
@@ -2072,8 +2708,14 @@ impl App {
 
     pub fn import_files(&mut self, files: Vec<PathBuf>, at: Option<P>) {
         for f in files {
-            let name = f.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-            let ext = f.extension().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+            let name = f
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let ext = f
+                .extension()
+                .map(|s| s.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
             if ext == "comic" {
                 self.leave(AfterSave::OpenPath(f));
                 return;
@@ -2088,13 +2730,25 @@ impl App {
             if matches!(ext.as_str(), "ttf" | "otf") {
                 if crate::text::add_font(&name, vec![data.clone()]) {
                     let _ = self.library.add_font(&name, &[data]);
-                    self.say(tf("Font {name} added. Check that its licence allows commercial use", &[&name]));
+                    self.say(tf(
+                        "Font {name} added. Check that its licence allows commercial use",
+                        &[&name],
+                    ));
                 } else {
                     self.fail(tf("Could not read the font {name}", &[&name]));
                 }
                 continue;
             }
-            match self.store.import(&name, data, tr("Own file"), &tf("file {}", &[&f.file_name().unwrap_or_default().to_string_lossy()]), "") {
+            match self.store.import(
+                &name,
+                data,
+                tr("Own file"),
+                &tf(
+                    "file {}",
+                    &[&f.file_name().unwrap_or_default().to_string_lossy()],
+                ),
+                "",
+            ) {
                 Ok(a) => {
                     let _ = self.library.add(&a);
                     self.add_asset(&a, a.ext != "svg", None, at);
@@ -2111,9 +2765,14 @@ impl App {
             return self.delete_grip();
         }
         if self.object.is_some() {
-            let (shut, free): (Vec<Object>, Vec<Object>) = self.picked_objects().into_iter().partition(|o| self.page().fixed(o.id));
+            let (shut, free): (Vec<Object>, Vec<Object>) = self
+                .picked_objects()
+                .into_iter()
+                .partition(|o| self.page().fixed(o.id));
             if free.is_empty() && shut.iter().any(|o| !o.locked) {
-                return self.say("The layer is locked or hidden. Change that in Layers to delete the object");
+                return self.say(
+                    "The layer is locked or hidden. Change that in Layers to delete the object",
+                );
             }
             if free.is_empty() && !shut.is_empty() {
                 return self.say("The object is locked. Untick “Locked” to delete it");
@@ -2124,11 +2783,25 @@ impl App {
                 self.free_line(&o);
             }
             self.select_object(None);
-            self.deleted(if n == 1 { tr("The object is deleted").into() } else { tf("Objects deleted: {n}", &[&n]) });
+            self.deleted(if n == 1 {
+                tr("The object is deleted").into()
+            } else {
+                tf("Objects deleted: {n}", &[&n])
+            });
         } else if !self.panels.is_empty() {
             let ids = std::mem::take(&mut self.panels);
-            let full = ids.iter().filter_map(|id| self.page().panel(*id)).any(|k| k.objects().next().is_some());
-            self.deleted(tf(if full { "Panels deleted with their contents: {n}" } else { "Panels deleted: {n}" }, &[&ids.len()]));
+            let full = ids
+                .iter()
+                .filter_map(|id| self.page().panel(*id))
+                .any(|k| k.objects().next().is_some());
+            self.deleted(tf(
+                if full {
+                    "Panels deleted with their contents: {n}"
+                } else {
+                    "Panels deleted: {n}"
+                },
+                &[&ids.len()],
+            ));
             aim::remove_panels(self.page_mut(), &ids);
         }
     }
@@ -2144,7 +2817,11 @@ impl App {
                 return self.fail("No neighbouring panel fits this space");
             }
             let orig: Vec<Panel> = was.into_iter().filter(|k| k.id != id).collect();
-            let edits: Vec<_> = plain.panels.iter().map(|k| (k.id, fit::Edit::Home(k.nodes()))).collect();
+            let edits: Vec<_> = plain
+                .panels
+                .iter()
+                .map(|k| (k.id, fit::Edit::Home(k.nodes())))
+                .collect();
             self.refit(&orig, &edits, false);
             self.panels.clear();
             return self.select_object(None);
@@ -2163,24 +2840,40 @@ impl App {
 
     /// A line whose balloon disappears from the page goes back to the list.
     fn free_line(&mut self, o: &Object) {
-        let (Kind::Bubble(BubbleObj { text, .. }) | Kind::Text(TextObj { text, .. })) = &o.kind else { return };
+        let (Kind::Bubble(BubbleObj { text, .. }) | Kind::Text(TextObj { text, .. })) = &o.kind
+        else {
+            return;
+        };
         let items = crate::script::parse(&self.project.script);
-        if let Some(k) = self.project.used_lines.iter().position(|i| items.get(*i).is_some_and(|it| crate::script::words(it) == Some(text.text.as_str()))) {
+        if let Some(k) = self.project.used_lines.iter().position(|i| {
+            items
+                .get(*i)
+                .is_some_and(|it| crate::script::words(it) == Some(text.text.as_str()))
+        }) {
             self.project.used_lines.remove(k);
         }
     }
 
     /// After edits in the script, lines already placed stay marked.
     pub fn script_changed(&mut self, old: &str) {
-        let (a, b) = (crate::script::parse(old), crate::script::parse(&self.project.script));
+        let (a, b) = (
+            crate::script::parse(old),
+            crate::script::parse(&self.project.script),
+        );
         let used = std::mem::take(&mut self.project.used_lines);
         if a.len() == b.len() {
             self.project.used_lines = used;
             return;
         }
-        let mut left: Vec<Option<&str>> = used.iter().filter_map(|i| a.get(*i)).map(crate::script::words).collect();
+        let mut left: Vec<Option<&str>> = used
+            .iter()
+            .filter_map(|i| a.get(*i))
+            .map(crate::script::words)
+            .collect();
         for (i, it) in b.iter().enumerate() {
-            if let Some(k) = crate::script::words(it).and_then(|w| left.iter().position(|l| *l == Some(w))) {
+            if let Some(k) =
+                crate::script::words(it).and_then(|w| left.iter().position(|l| *l == Some(w)))
+            {
                 left.remove(k);
                 self.project.used_lines.push(i);
             }
@@ -2193,7 +2886,12 @@ impl App {
 
     /// Only one window covers the page at a time.
     pub fn close_windows(&mut self) {
-        (self.start, self.export.open, self.show_webtoon, self.show_help) = (false, false, false, false);
+        (
+            self.start,
+            self.export.open,
+            self.show_webtoon,
+            self.show_help,
+        ) = (false, false, false, false);
     }
 
     /// A page with no panel, for a cover or one big picture.
@@ -2204,14 +2902,20 @@ impl App {
 
     pub fn add_strip(&mut self) {
         let mut p = Page::webtoon("Webtoon", 400.0);
-        p.panels.push(Panel::new(crate::model::Rect::new(4.0, 12.0, 96.0, 90.0).poly()));
+        p.panels.push(Panel::new(
+            crate::model::Rect::new(4.0, 12.0, 96.0, 90.0).poly(),
+        ));
         self.project.pages.push(p);
         self.go_to(self.project.pages.len() - 1);
     }
 
     pub fn shift_page(&mut self, later: bool) {
         self.leave_pattern();
-        let to = if later { self.page + 1 } else { self.page.wrapping_sub(1) };
+        let to = if later {
+            self.page + 1
+        } else {
+            self.page.wrapping_sub(1)
+        };
         if to < self.project.pages.len() {
             self.project.pages.swap(self.page, to);
             self.page = to;
@@ -2250,7 +2954,11 @@ impl App {
             }
         }
         if cmd && !shift && hit(Key::K) {
-            self.palette = if self.palette.is_some() { None } else { Some(Default::default()) };
+            self.palette = if self.palette.is_some() {
+                None
+            } else {
+                Some(Default::default())
+            };
             return;
         }
         // The window with commands takes every other key.
@@ -2302,7 +3010,12 @@ impl App {
             if self.look_for.take().is_some() {
                 return;
             }
-            for w in [&mut self.export.open, &mut self.show_webtoon, &mut self.show_help, &mut self.phone.open] {
+            for w in [
+                &mut self.export.open,
+                &mut self.show_webtoon,
+                &mut self.show_help,
+                &mut self.phone.open,
+            ] {
                 if std::mem::take(w) {
                     return;
                 }
@@ -2312,7 +3025,13 @@ impl App {
                 return;
             }
             // With nothing to interrupt, Escape clears the selection.
-            if self.editing.is_none() && self.drag.is_none() && self.tool == PanelTool::Edit && !self.bubble_pen && !self.tone_pen && self.line_pen.is_none() {
+            if self.editing.is_none()
+                && self.drag.is_none()
+                && self.tool == PanelTool::Edit
+                && !self.bubble_pen
+                && !self.tone_pen
+                && self.line_pen.is_none()
+            {
                 if self.object.is_none() && self.panels.is_empty() {
                     self.page_asked = false;
                 }
@@ -2342,20 +3061,39 @@ impl App {
         }
         // The same keys end writing as in other programs.
         if cmd && hit(Key::Enter) && ctx.text_edit_focused() {
-            ctx.memory_mut(|m| if let Some(f) = m.focused() { m.surrender_focus(f) });
+            ctx.memory_mut(|m| {
+                if let Some(f) = m.focused() {
+                    m.surrender_focus(f)
+                }
+            });
             self.editing = None;
             return;
         }
         // A button reached with the keyboard takes only the keys that press or move it.
         let button = ctx.egui_wants_keyboard_input() && !ctx.text_edit_focused();
-        if button && [Key::Enter, Key::Space, Key::ArrowLeft, Key::ArrowRight, Key::ArrowUp, Key::ArrowDown].into_iter().any(hit) {
+        if button
+            && [
+                Key::Enter,
+                Key::Space,
+                Key::ArrowLeft,
+                Key::ArrowRight,
+                Key::ArrowUp,
+                Key::ArrowDown,
+            ]
+            .into_iter()
+            .any(hit)
+        {
             return;
         }
         if ctx.text_edit_focused() {
             // Undo right after adding a balloon removes the balloon, not letters.
             let fresh = self.object.and_then(|id| self.page().object(id)).is_some_and(|o| matches!(&o.kind, Kind::Bubble(BubbleObj { text, .. }) | Kind::Text(TextObj { text, .. }) if i18n::is(&text.text, "Type text") || (self.editing == Some(o.id) && text.text == self.text_before)));
             if fresh && cmd && !shift && hit(Key::Z) {
-                ctx.memory_mut(|m| if let Some(f) = m.focused() { m.surrender_focus(f) });
+                ctx.memory_mut(|m| {
+                    if let Some(f) = m.focused() {
+                        m.surrender_focus(f)
+                    }
+                });
                 self.step_history(true);
             }
             // A picture has no place in a text field, so it goes on the page.
@@ -2376,7 +3114,11 @@ impl App {
                 egui::Event::PasteImage(p) => Some((Some(p.clone()), None)),
                 _ => None,
             });
-            (has(&|e| matches!(e, egui::Event::Copy)), has(&|e| matches!(e, egui::Event::Cut)) && self.drag.is_none(), paste.or((i.modifiers.command && i.key_pressed(Key::V)).then_some((None, None))))
+            (
+                has(&|e| matches!(e, egui::Event::Copy)),
+                has(&|e| matches!(e, egui::Event::Cut)) && self.drag.is_none(),
+                paste.or((i.modifiers.command && i.key_pressed(Key::V)).then_some((None, None))),
+            )
         });
         if copy && shift {
             copy = false;
@@ -2399,11 +3141,19 @@ impl App {
             let step = if shift { 5.0 } else { 0.5 };
             let d = ctx.input(|i| {
                 let k = |k| i.key_pressed(k) as i32 as f32;
-                [(k(Key::ArrowRight) - k(Key::ArrowLeft)) * step, (k(Key::ArrowDown) - k(Key::ArrowUp)) * step]
+                [
+                    (k(Key::ArrowRight) - k(Key::ArrowLeft)) * step,
+                    (k(Key::ArrowDown) - k(Key::ArrowUp)) * step,
+                ]
             });
             if d != [0.0, 0.0] && self.look_for.is_some() {
                 // With the faces open the arrows walk over them; with Shift over the poses.
-                self.next_look((d[0].signum() * (d[0] != 0.0) as i32 as f32 + d[1].signum() * (d[1] != 0.0) as i32 as f32 * 5.0) as i32, !shift);
+                self.next_look(
+                    (d[0].signum() * (d[0] != 0.0) as i32 as f32
+                        + d[1].signum() * (d[1] != 0.0) as i32 as f32 * 5.0)
+                        as i32,
+                    !shift,
+                );
             } else if d != [0.0, 0.0] {
                 self.nudge(d);
                 self.nudged = ctx.input(|i| i.time);
@@ -2412,7 +3162,11 @@ impl App {
                 self.editing = Some(o.id);
             }
             if hit(Key::Enter) && matches!(o.kind, Kind::Character(_)) {
-                self.look_for = if self.look_for.is_some() { None } else { Some(o.id) };
+                self.look_for = if self.look_for.is_some() {
+                    None
+                } else {
+                    Some(o.id)
+                };
             }
             for (k, top) in [(Key::CloseBracket, true), (Key::OpenBracket, false)] {
                 if cmd && hit(k) {
@@ -2422,7 +3176,11 @@ impl App {
             if !cmd && hit(Key::H) {
                 self.mirror();
             }
-            for (k, s) in [(Key::Num1, aim::Shot::Face), (Key::Num2, aim::Shot::Bust), (Key::Num3, aim::Shot::Whole)] {
+            for (k, s) in [
+                (Key::Num1, aim::Shot::Face),
+                (Key::Num2, aim::Shot::Bust),
+                (Key::Num3, aim::Shot::Whole),
+            ] {
                 if !cmd && hit(k) {
                     self.shoot(s);
                 }
@@ -2451,7 +3209,14 @@ impl App {
             self.duplicate_page();
         }
         if ctx.input(|i| i.modifiers.alt) {
-            for (k, axis, at) in [(Key::A, 0, 0.0), (Key::H, 0, 0.5), (Key::D, 0, 1.0), (Key::W, 1, 0.0), (Key::V, 1, 0.5), (Key::S, 1, 1.0)] {
+            for (k, axis, at) in [
+                (Key::A, 0, 0.0),
+                (Key::H, 0, 0.5),
+                (Key::D, 0, 1.0),
+                (Key::W, 1, 0.0),
+                (Key::V, 1, 0.5),
+                (Key::S, 1, 1.0),
+            ] {
                 if hit(k) {
                     self.align(axis, at);
                 }
@@ -2482,14 +3247,21 @@ impl App {
                 *w = (*w * 1.25).min(12.0);
             }
             if hit(Key::E) {
-                self.brush.tool = if self.brush.tool == Tool::Eraser { Tool::Pen } else { Tool::Eraser };
+                self.brush.tool = if self.brush.tool == Tool::Eraser {
+                    Tool::Pen
+                } else {
+                    Tool::Eraser
+                };
             }
             if hit(Key::V) {
                 self.tab = self.back_tab;
             }
         }
         if shift && hit(Key::B) {
-            let d = self.last_bubble.clone().unwrap_or(Drop::Bubble(BubbleShape::Oval));
+            let d = self
+                .last_bubble
+                .clone()
+                .unwrap_or(Drop::Bubble(BubbleShape::Oval));
             if self.tab == Tab::Draw || self.tab == Tab::Panels {
                 self.open_tab(Tab::Bubbles);
             }
@@ -2555,16 +3327,29 @@ impl App {
     /// Objects of the page in reading order: panel by panel, from the top.
     fn tour(&self, words: bool) -> Vec<u64> {
         let p = self.page();
-        let ok = |o: &&Object| o.visible && !o.locked && !o.fills_panel() && (!words || matches!(o.kind, Kind::Bubble(_) | Kind::Text(_)));
+        let ok = |o: &&Object| {
+            o.visible
+                && !o.locked
+                && !o.fills_panel()
+                && (!words || matches!(o.kind, Kind::Bubble(_) | Kind::Text(_)))
+        };
         let mut all = vec![];
         let mut add = |mut v: Vec<&Object>| {
-            v.sort_by(|a, b| a.pos[1].total_cmp(&b.pos[1]).then(a.pos[0].total_cmp(&b.pos[0])));
+            v.sort_by(|a, b| {
+                a.pos[1]
+                    .total_cmp(&b.pos[1])
+                    .then(a.pos[0].total_cmp(&b.pos[0]))
+            });
             all.extend(v.iter().map(|o| o.id));
         };
         for i in crate::convert::reading_order(&p.panels, self.project.rtl) {
             add(p.panels[i].objects().filter(ok).collect());
         }
-        add(p.all_objects().filter(ok).filter(|o| p.owner(o.id).is_none()).collect());
+        add(p
+            .all_objects()
+            .filter(ok)
+            .filter(|o| p.owner(o.id).is_none())
+            .collect());
         all
     }
 
@@ -2579,7 +3364,11 @@ impl App {
         let i = match now {
             Some(i) => (i + if back { n - 1 } else { 1 }) % n,
             // From a selected panel the walk starts inside it.
-            None => self.panels.first().and_then(|k| all.iter().position(|id| self.page().owner(*id) == Some(*k))).unwrap_or(if back { n - 1 } else { 0 }),
+            None => self
+                .panels
+                .first()
+                .and_then(|k| all.iter().position(|id| self.page().owner(*id) == Some(*k)))
+                .unwrap_or(if back { n - 1 } else { 0 }),
         };
         if self.tab == Tab::Panels || self.tab == Tab::Draw {
             self.open_tab(Tab::Layers);
@@ -2594,7 +3383,10 @@ impl App {
             self.editing = self.editing.map(|_| all[i]);
         }
         // An object outside the window comes into view.
-        let (half, c) = (self.view.rect.size() / 2.0 / self.view.zoom, self.view.center);
+        let (half, c) = (
+            self.view.rect.size() / 2.0 / self.view.zoom,
+            self.view.center,
+        );
         if let Some(o) = self.page().object(all[i]).map(|o| o.pos)
             && ((o[0] - c[0]).abs() > half.x || (o[1] - c[1]).abs() > half.y)
         {
@@ -2604,16 +3396,40 @@ impl App {
 
     /// Takes the Tab key before the interface does, when it means the page.
     fn catch_tab(&mut self, ctx: &Context, raw: &mut egui::RawInput) {
-        let window = self.start || self.show_help || self.show_webtoon || self.export.open || self.phone.open || self.issues.is_some() || self.ask_save.is_some() || self.recovery.is_some();
-        let writing = self.editing.is_some() || (ctx.text_edit_focused() && ctx.data(|d| d.get_temp(egui::Id::unique("writing"))).unwrap_or(false));
-        let free = writing || !(window || ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx));
+        let window = self.start
+            || self.show_help
+            || self.show_webtoon
+            || self.export.open
+            || self.phone.open
+            || self.issues.is_some()
+            || self.ask_save.is_some()
+            || self.recovery.is_some();
+        let writing = self.editing.is_some()
+            || (ctx.text_edit_focused()
+                && ctx
+                    .data(|d| d.get_temp(egui::Id::unique("writing")))
+                    .unwrap_or(false));
+        let free = writing
+            || !(window || ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx));
         let any = free && !self.tour(writing).is_empty();
         let mut steps = vec![];
         raw.events.retain_mut(|e| {
-            let egui::Event::Key { key: Key::Tab, pressed, modifiers, .. } = e else { return true };
+            let egui::Event::Key {
+                key: Key::Tab,
+                pressed,
+                modifiers,
+                ..
+            } = e
+            else {
+                return true;
+            };
             if modifiers.command {
                 // Ctrl+Tab walks over the buttons.
-                *modifiers = if modifiers.shift { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE };
+                *modifiers = if modifiers.shift {
+                    egui::Modifiers::SHIFT
+                } else {
+                    egui::Modifiers::NONE
+                };
                 return true;
             }
             if any && *pressed {
@@ -2627,7 +3443,11 @@ impl App {
     /// Mirrors what is selected, apart from texts.
     pub fn mirror(&mut self) {
         for id in self.picked() {
-            if let Some(o) = self.page_mut().object_mut(id).filter(|o| !o.locked && !matches!(o.kind, Kind::Bubble(_) | Kind::Text(_))) {
+            if let Some(o) = self
+                .page_mut()
+                .object_mut(id)
+                .filter(|o| !o.locked && !matches!(o.kind, Kind::Bubble(_) | Kind::Text(_)))
+            {
                 o.flip = !o.flip;
             }
         }
@@ -2636,8 +3456,16 @@ impl App {
     /// Close-up, bust or whole figure for the selected characters.
     pub fn shoot(&mut self, s: aim::Shot) {
         for id in self.picked() {
-            let home = self.page().owner(id).and_then(|k| self.page().panel(k)).map_or(self.page().safe(), |k| k.bbox());
-            if let Some(o) = self.page_mut().object_mut(id).filter(|o| !o.locked && matches!(o.kind, Kind::Character(_))) {
+            let home = self
+                .page()
+                .owner(id)
+                .and_then(|k| self.page().panel(k))
+                .map_or(self.page().safe(), |k| k.bbox());
+            if let Some(o) = self
+                .page_mut()
+                .object_mut(id)
+                .filter(|o| !o.locked && matches!(o.kind, Kind::Character(_)))
+            {
                 aim::frame(o, s, home);
             }
         }
@@ -2657,7 +3485,13 @@ impl App {
 
     /// The next face or pose of the selected characters.
     fn next_look(&mut self, by: i32, face: bool) {
-        let Some(Kind::Character(c)) = self.object.and_then(|id| self.page().object(id)).map(|o| o.kind.clone()) else { return };
+        let Some(Kind::Character(c)) = self
+            .object
+            .and_then(|id| self.page().object(id))
+            .map(|o| o.kind.clone())
+        else {
+            return;
+        };
         let mut new = c.clone();
         fn turn<T: Copy + PartialEq>(all: &[(T, &str)], v: &mut T, by: i32) {
             let i = all.iter().position(|x| x.0 == *v).unwrap_or(0) as i32;
@@ -2688,7 +3522,9 @@ impl App {
         }
         if self.drawn.as_ref() != Some(&page) {
             self.drawn = Some(page.clone());
-            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("comic-colours"), self.project.colours(8)));
+            ctx.data_mut(|d| {
+                d.insert_temp(egui::Id::unique("comic-colours"), self.project.colours(8))
+            });
             self.serial += 1;
             self.asked = None;
         }
@@ -2696,21 +3532,36 @@ impl App {
         let most = ctx.input(|i| i.max_texture_side) as f32 - 2.0;
         let scale = scale.min(most / visible.w().max(visible.h()).max(0.1));
         let q = |v: f32| (v * scale).round() as i32;
-        let key = [q(visible.x0), q(visible.y0), q(visible.x1), q(visible.y1), (scale * 1000.0) as i32];
+        let key = [
+            q(visible.x0),
+            q(visible.y0),
+            q(visible.x1),
+            q(visible.y1),
+            (scale * 1000.0) as i32,
+        ];
         if self.asked != Some(key) && visible.w() > 0.1 && visible.h() > 0.1 {
             self.asked = Some(key);
-            self.worker.request(Request { page, rect: visible, scale, serial: self.serial });
+            self.worker.request(Request {
+                page,
+                rect: visible,
+                scale,
+                serial: self.serial,
+            });
         }
         if let Some(f) = self.worker.take() {
             self.render_ms = f.millis;
             let mut f = f;
             if self.grey {
                 for p in f.pixmap.data_mut().as_chunks_mut::<4>().0 {
-                    let y = ((p[0] as u32 * 299 + p[1] as u32 * 587 + p[2] as u32 * 114 + 500) / 1000) as u8;
+                    let y = ((p[0] as u32 * 299 + p[1] as u32 * 587 + p[2] as u32 * 114 + 500)
+                        / 1000) as u8;
                     *p = [y, y, y, p[3]];
                 }
             }
-            let img = egui::ColorImage::from_rgba_premultiplied([f.pixmap.width() as usize, f.pixmap.height() as usize], f.pixmap.data());
+            let img = egui::ColorImage::from_rgba_premultiplied(
+                [f.pixmap.width() as usize, f.pixmap.height() as usize],
+                f.pixmap.data(),
+            );
             let t = ctx.load_texture("canvas", img, egui::TextureOptions::LINEAR);
             self.tex = Some((t, f.rect, f.page));
         }
@@ -2731,7 +3582,10 @@ impl App {
         self.online.error = None;
         self.online.retry = None;
         let (q, c) = (self.online.query.clone(), ctx.clone());
-        self.online.job = Some(online::spawn(move || c.request_repaint(), move || online::search(&q)));
+        self.online.job = Some(online::spawn(
+            move || c.request_repaint(),
+            move || online::search(&q),
+        ));
     }
 
     pub fn download(&mut self, h: Hit, at: Option<P>) {
@@ -2743,14 +3597,25 @@ impl App {
         self.say(tf("Downloading: {}", &[&h.title]));
         let hit = h.clone();
         let is_font = h.license.starts_with("OFL");
-        let job = online::spawn(|| {}, move || if is_font { Ok((online::font(&hit.file)?, hit)) } else { online::download(&hit).map(|(d, h)| (vec![d], h)) });
+        let job = online::spawn(
+            || {},
+            move || {
+                if is_font {
+                    Ok((online::font(&hit.file)?, hit))
+                } else {
+                    online::download(&hit).map(|(d, h)| (vec![d], h))
+                }
+            },
+        );
         self.online.downloads.push((h, at, job));
     }
 
     /// The finished photo goes to its object if that still exists.
     fn poll_photo(&mut self) {
         for n in (0..self.photo_jobs.len()).rev() {
-            let Ok(r) = self.photo_jobs[n].job.try_recv() else { continue };
+            let Ok(r) = self.photo_jobs[n].job.try_recv() else {
+                continue;
+            };
             let PhotoJob { id, from, want, .. } = self.photo_jobs.remove(n);
             match r {
                 Ok(new) => {
@@ -2785,7 +3650,9 @@ impl App {
             }
         }
         for i in (0..self.online.downloads.len()).rev() {
-            let Ok(r) = self.online.downloads[i].2.try_recv() else { continue };
+            let Ok(r) = self.online.downloads[i].2.try_recv() else {
+                continue;
+            };
             let (h, at, _) = self.online.downloads.remove(i);
             match r {
                 Ok((files, _)) if h.license.starts_with("OFL") => {
@@ -2795,13 +3662,22 @@ impl App {
                         if miss.is_empty() {
                             self.say(tf("The font {} is ready to use", &[&h.title]));
                         } else {
-                            self.fail(tf("Font {} added, but it lacks these letters: {miss}", &[&h.title, &miss]));
+                            self.fail(tf(
+                                "Font {} added, but it lacks these letters: {miss}",
+                                &[&h.title, &miss],
+                            ));
                         }
                     } else {
                         self.fail(tf("Could not read the font {}", &[&h.title]));
                     }
                 }
-                Ok((mut files, h)) => match self.store.import(&h.title, files.remove(0), &h.license, &h.page_url, &h.author) {
+                Ok((mut files, h)) => match self.store.import(
+                    &h.title,
+                    files.remove(0),
+                    &h.license,
+                    &h.page_url,
+                    &h.author,
+                ) {
                     Ok(a) => {
                         if let Err(e) = self.library.add(&a) {
                             self.fail(tf("Library: {e:#}", &[&format!("{:#}", e)]));
@@ -2814,36 +3690,56 @@ impl App {
                 Err(e) => {
                     // It stays in the panel too, because the status bar fades after a while.
                     let msg = format!("{}: {e}", h.title);
-                    self.online.error = Some(tf("{msg}. You can also open the file’s page (the licence link under the thumbnail), save it and drop it on the window.", &[&msg]));
+                    self.online.error = Some(tf(
+                        "{msg}. You can also open the file’s page (the licence link under the thumbnail), save it and drop it on the window.",
+                        &[&msg],
+                    ));
                     self.online.retry = Some((h, at));
                     self.fail(msg);
                 }
             }
         }
         for i in (0..self.online.checks.len()).rev() {
-            let Ok(r) = self.online.checks[i].1.try_recv() else { continue };
+            let Ok(r) = self.online.checks[i].1.try_recv() else {
+                continue;
+            };
             let (url, _) = self.online.checks.remove(i);
             match r {
-                Ok(h) => self.online.results.iter_mut().filter(|o| o.page_url == url).for_each(|o| *o = h.clone()),
+                Ok(h) => self
+                    .online
+                    .results
+                    .iter_mut()
+                    .filter(|o| o.page_url == url)
+                    .for_each(|o| *o = h.clone()),
                 // Another licence or no answer: the picture is not offered.
                 Err(_) => self.online.results.retain(|o| o.page_url != url),
             }
         }
         for i in (0..self.online.thumbs.len()).rev() {
-            let Ok(r) = self.online.thumbs[i].1.try_recv() else { continue };
+            let Ok(r) = self.online.thumbs[i].1.try_recv() else {
+                continue;
+            };
             let (url, _) = self.online.thumbs.remove(i);
             match r.ok().and_then(|d| crate::render::preview(&d, 260.0)) {
                 Some(im) => {
                     let im = im.thumbnail(260, 260).to_rgba8();
-                    let c = egui::ColorImage::from_rgba_unmultiplied([im.width() as usize, im.height() as usize], &im);
-                    self.thumbs.insert(url.clone(), ctx.load_texture(url, c, Default::default()));
+                    let c = egui::ColorImage::from_rgba_unmultiplied(
+                        [im.width() as usize, im.height() as usize],
+                        &im,
+                    );
+                    self.thumbs
+                        .insert(url.clone(), ctx.load_texture(url, c, Default::default()));
                 }
                 None => {
                     self.online.failed.insert(url);
                 }
             }
         }
-        if !self.online.downloads.is_empty() || self.online.job.is_some() || !self.online.thumbs.is_empty() || !self.online.checks.is_empty() {
+        if !self.online.downloads.is_empty()
+            || self.online.job.is_some()
+            || !self.online.thumbs.is_empty()
+            || !self.online.checks.is_empty()
+        {
             ctx.request_repaint_after_secs(0.15);
         }
     }
@@ -2852,7 +3748,10 @@ impl App {
     pub fn check_license(&mut self, ctx: &Context, h: &Hit) {
         if self.online.checks.len() < 2 && !self.online.checks.iter().any(|c| c.0 == h.page_url) {
             let (h, c) = (h.clone(), ctx.clone());
-            self.online.checks.push((h.page_url.clone(), online::spawn(move || c.request_repaint(), move || online::verified(&h))));
+            self.online.checks.push((
+                h.page_url.clone(),
+                online::spawn(move || c.request_repaint(), move || online::verified(&h)),
+            ));
         }
     }
 
@@ -2861,16 +3760,25 @@ impl App {
         if let Some(t) = self.thumbs.get(url) {
             return Some(t.clone());
         }
-        let known = self.online.failed.contains(url) || self.online.thumbs.iter().any(|t| t.0 == url);
+        let known =
+            self.online.failed.contains(url) || self.online.thumbs.iter().any(|t| t.0 == url);
         if !url.is_empty() && !known && self.online.thumbs.len() < 4 {
             let (u, c) = (url.to_string(), ctx.clone());
-            self.online.thumbs.push((url.into(), online::spawn(move || c.request_repaint(), move || online::fetch(&u))));
+            self.online.thumbs.push((
+                url.into(),
+                online::spawn(move || c.request_repaint(), move || online::fetch(&u)),
+            ));
         }
         None
     }
 
     /// A thumbnail of the whole page; for a strip only its beginning.
-    pub fn page_thumb(&mut self, ctx: &Context, key: &str, make: impl FnOnce(&Store) -> Page) -> Option<TextureHandle> {
+    pub fn page_thumb(
+        &mut self,
+        ctx: &Context,
+        key: &str,
+        make: impl FnOnce(&Store) -> Page,
+    ) -> Option<TextureHandle> {
         if let Some(t) = self.thumbs.get(key) {
             return Some(t.clone());
         }
@@ -2882,15 +3790,26 @@ impl App {
         let p = make(&self.store);
         let r = p.trim();
         let r = crate::model::Rect::new(r.x0, r.y0, r.x1, r.y1.min(r.x0 + r.w() * 1.5));
-        let pm = self.store.render(&p, r, 360.0 / r.w().max(r.h()), false).ok()?;
-        let img = egui::ColorImage::from_rgba_premultiplied([pm.width() as usize, pm.height() as usize], pm.data());
+        let pm = self
+            .store
+            .render(&p, r, 360.0 / r.w().max(r.h()), false)
+            .ok()?;
+        let img = egui::ColorImage::from_rgba_premultiplied(
+            [pm.width() as usize, pm.height() as usize],
+            pm.data(),
+        );
         let t = ctx.load_texture(key, img, Default::default());
         self.thumbs.insert(key.into(), t.clone());
         Some(t)
     }
 
     /// A thumbnail of an object drawn by the same code as the canvas.
-    pub fn thumb(&mut self, ctx: &Context, key: &str, make: impl FnOnce() -> (Vec<Object>, P)) -> Option<TextureHandle> {
+    pub fn thumb(
+        &mut self,
+        ctx: &Context,
+        key: &str,
+        make: impl FnOnce() -> (Vec<Object>, P),
+    ) -> Option<TextureHandle> {
         self.thumb_panel(ctx, key, || {
             let (objs, size) = make();
             let mut k = Panel::new(Rect::new(0.0, 0.0, size[0], size[1]).poly());
@@ -2908,7 +3827,12 @@ impl App {
     }
 
     /// A thumbnail of one panel on a sheet of the given size.
-    pub fn thumb_panel(&mut self, ctx: &Context, key: &str, make: impl FnOnce() -> (Panel, P)) -> Option<TextureHandle> {
+    pub fn thumb_panel(
+        &mut self,
+        ctx: &Context,
+        key: &str,
+        make: impl FnOnce() -> (Panel, P),
+    ) -> Option<TextureHandle> {
         if let Some(t) = self.thumbs.get(key) {
             return Some(t.clone());
         }
@@ -2933,11 +3857,20 @@ impl App {
         }
         // Without a wrap the frame of the thumbnail would end at one tile.
         let mut p = page.clone();
-        p.bg = if page.wrap.is_some_and(|w| w.clear) { [PAPER.r(), PAPER.g(), PAPER.b()] } else { page.bg };
+        p.bg = if page.wrap.is_some_and(|w| w.clear) {
+            [PAPER.r(), PAPER.g(), PAPER.b()]
+        } else {
+            page.bg
+        };
         p.wrap = Some(Wrap::default());
         let seen = page.clone();
         let side = page.w.max(page.h) * 2.0;
-        let t = self.picture(ctx, "pattern", &p, crate::model::Rect::new(0.0, 0.0, side, side))?;
+        let t = self.picture(
+            ctx,
+            "pattern",
+            &p,
+            crate::model::Rect::new(0.0, 0.0, side, side),
+        )?;
         self.pattern_pictures.insert(id, (seen, t.clone()));
         Some(t)
     }
@@ -2948,12 +3881,21 @@ impl App {
         Some(t)
     }
 
-    fn picture(&self, ctx: &Context, key: &str, p: &Page, r: crate::model::Rect) -> Option<TextureHandle> {
+    fn picture(
+        &self,
+        ctx: &Context,
+        key: &str,
+        p: &Page,
+        r: crate::model::Rect,
+    ) -> Option<TextureHandle> {
         let size = [r.w(), r.h()];
         // A much bigger picture would look ragged in a list.
         let scale = if key.starts_with("mini") { 60.0 } else { 190.0 } / size[0].max(size[1]);
         let pm = self.store.render(p, r, scale, false).ok()?;
-        let img = egui::ColorImage::from_rgba_premultiplied([pm.width() as usize, pm.height() as usize], pm.data());
+        let img = egui::ColorImage::from_rgba_premultiplied(
+            [pm.width() as usize, pm.height() as usize],
+            pm.data(),
+        );
         Some(ctx.load_texture(key, img, Default::default()))
     }
 
@@ -2985,7 +3927,15 @@ impl App {
     }
 
     pub fn mini(&mut self, ctx: &Context, o: &Object) -> Option<TextureHandle> {
-        let mut o = Object { pos: [o.size[0] / 2.0, o.size[1] / 2.0], rot: 0.0, visible: true, locked: false, pop: Pop::None, group: 0, ..o.clone() };
+        let mut o = Object {
+            pos: [o.size[0] / 2.0, o.size[1] / 2.0],
+            rot: 0.0,
+            visible: true,
+            locked: false,
+            pop: Pop::None,
+            group: 0,
+            ..o.clone()
+        };
         let old = self.minis.get(&o.id);
         if let Some((_, t)) = old.filter(|m| m.0 == o) {
             return Some(t.clone());
@@ -3041,7 +3991,17 @@ pub fn electric(s: BubbleShape) -> bool {
 
 /// The project name without characters forbidden in file names.
 pub fn file_name(name: &str) -> String {
-    let s: String = name.trim().chars().map(|c| if c.is_alphanumeric() || " -_".contains(c) { c } else { '_' }).collect();
+    let s: String = name
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || " -_".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
     if s.is_empty() { "comic".into() } else { s }
 }
 
@@ -3058,7 +4018,10 @@ fn sync_fills(p: &mut Page) {
 /// How many times wider the lettering will be with the new word.
 fn wide(t: &TextStyle, new: &str) -> f32 {
     let w = |s: &str| {
-        let t = TextStyle { text: s.into(), ..t.clone() };
+        let t = TextStyle {
+            text: s.into(),
+            ..t.clone()
+        };
         crate::text::layout(&t, 10.0, &|_, _| 1e6).map_or(0.0, |l| l.width())
     };
     (w(new) / w(&t.text).max(0.1)).clamp(0.05, 40.0)
@@ -3087,7 +4050,11 @@ pub fn refit(o: &mut Object) {
             let w = o.size[0];
             let mut hold = -0.5;
             if let Some(f) = t.fit {
-                hold = match f.hold { Hold::Top => -0.5, Hold::Middle => 0.0, Hold::Bottom => 0.5 };
+                hold = match f.hold {
+                    Hold::Top => -0.5,
+                    Hold::Middle => 0.0,
+                    Hold::Bottom => 0.5,
+                };
                 let was = t.text.size_pt;
                 t.text.size_pt = crate::text::biggest(&t.text, f.most_pt, w, f.height);
                 t.outline_w *= t.text.size_pt / was.max(0.1);
@@ -3110,16 +4077,43 @@ fn letters_of_window(ctx: &Context) {
     const INTER: &[u8] = include_bytes!("../../assets/ui/InterVariable.ttf");
     let mut f = egui::FontDefinitions::default();
     // The built-in letters follow as a source of rare signs.
-    let rest = f.families.get(&egui::FontFamily::Proportional).cloned().unwrap_or_default();
-    for (name, weight, family) in [("window", 400.0, egui::FontFamily::Proportional), ("window-bold", 600.0, egui::FontFamily::Name("bold".into()))] {
-        let tweak = egui::FontTweak { scale: 0.95, coords: egui::epaint::text::VariationCoords::new([(b"wght", weight)]), ..Default::default() };
-        f.font_data.insert(name.into(), std::sync::Arc::new(egui::FontData::from_static(INTER).tweak(tweak)));
-        f.families.insert(family, std::iter::once(name.to_string()).chain(rest.iter().cloned()).collect());
+    let rest = f
+        .families
+        .get(&egui::FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    for (name, weight, family) in [
+        ("window", 400.0, egui::FontFamily::Proportional),
+        ("window-bold", 600.0, egui::FontFamily::Name("bold".into())),
+    ] {
+        let tweak = egui::FontTweak {
+            scale: 0.95,
+            coords: egui::epaint::text::VariationCoords::new([(b"wght", weight)]),
+            ..Default::default()
+        };
+        f.font_data.insert(
+            name.into(),
+            std::sync::Arc::new(egui::FontData::from_static(INTER).tweak(tweak)),
+        );
+        f.families.insert(
+            family,
+            std::iter::once(name.to_string())
+                .chain(rest.iter().cloned())
+                .collect(),
+        );
     }
     // The typefaces for comics too, so that the list shows each of them in its own letters.
     for (name, data) in crate::text::BUNDLED.iter().copied() {
-        f.font_data.insert(name.into(), std::sync::Arc::new(egui::FontData::from_static(data)));
-        f.families.insert(egui::FontFamily::Name(name.into()), std::iter::once(name.to_string()).chain(rest.iter().cloned()).collect());
+        f.font_data.insert(
+            name.into(),
+            std::sync::Arc::new(egui::FontData::from_static(data)),
+        );
+        f.families.insert(
+            egui::FontFamily::Name(name.into()),
+            std::iter::once(name.to_string())
+                .chain(rest.iter().cloned())
+                .collect(),
+        );
     }
     ctx.set_fonts(f);
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique("real-bold"), true));
@@ -3145,7 +4139,9 @@ impl eframe::App for App {
         self.poll_network(&ctx);
         self.shortcuts(&ctx);
         // A pattern has no panels and no script.
-        if self.pattern.is_some() && matches!(self.tab, Tab::Panels | Tab::Script) || self.pattern.is_some() && self.pattern_page().is_none() {
+        if self.pattern.is_some() && matches!(self.tab, Tab::Panels | Tab::Script)
+            || self.pattern.is_some() && self.pattern_page().is_none()
+        {
             self.leave_pattern();
         }
         let closing = ctx.input(|i| i.viewport().close_requested());
@@ -3156,11 +4152,18 @@ impl eframe::App for App {
         if self.quitting && !closing {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
-        let title = format!("{}{} – Kadrino", if self.dirty { "• " } else { "" }, self.project.name);
+        let title = format!(
+            "{}{} – Kadrino",
+            if self.dirty { "• " } else { "" },
+            self.project.name
+        );
         if ctx.input(|i| i.viewport().title.as_deref() != Some(&title)) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
         }
-        let subject = self.object.or(self.panels.first().copied()).unwrap_or(self.page().id);
+        let subject = self
+            .object
+            .or(self.panels.first().copied())
+            .unwrap_or(self.page().id);
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("subject"), subject));
         self.sync_fills();
         self.top_bar(ui);

@@ -52,7 +52,20 @@ impl Before {
 
 impl Default for Track {
     fn default() -> Self {
-        Track { pts: vec![], item: 10.0, gap: 1.5, away: 0.0, shift: 0.0, turn: 0.0, upright: false, steps: false, grow: 0.0, home: [10.0; 2], stretch: false, before: Before::default() }
+        Track {
+            pts: vec![],
+            item: 10.0,
+            gap: 1.5,
+            away: 0.0,
+            shift: 0.0,
+            turn: 0.0,
+            upright: false,
+            steps: false,
+            grow: 0.0,
+            home: [10.0; 2],
+            stretch: false,
+            before: Before::default(),
+        }
     }
 }
 
@@ -62,27 +75,42 @@ pub const LINES: [&str; 5] = ["Straight", "Arch", "Wave", "Circle", "Spiral"];
 /// A ready line around a point, `w` wide.
 pub fn ready(kind: usize, at: P, w: f32) -> Vec<P> {
     use std::f32::consts::TAU;
-    let round = |n: usize, f: &dyn Fn(f32) -> P| -> Vec<P> { (0..=n).map(|i| add(at, mul(f(i as f32 / n as f32), w / 2.0))).collect() };
+    let round = |n: usize, f: &dyn Fn(f32) -> P| -> Vec<P> {
+        (0..=n)
+            .map(|i| add(at, mul(f(i as f32 / n as f32), w / 2.0)))
+            .collect()
+    };
     match kind {
         0 => round(2, &|t| [t * 2.0 - 1.0, 0.0]),
-        1 => round(4, &|t| [-(t * TAU / 2.0).cos(), 0.35 - (t * TAU / 2.0).sin() * 0.7]),
+        1 => round(4, &|t| {
+            [-(t * TAU / 2.0).cos(), 0.35 - (t * TAU / 2.0).sin() * 0.7]
+        }),
         2 => round(8, &|t| [t * 2.0 - 1.0, -(t * TAU * 2.0).sin() * 0.22]),
         // The circle starts at the bottom, so a centred text comes to its top.
         3 => round(8, &|t| [-(t * TAU).sin(), (t * TAU).cos()]),
-        _ => round(12, &|t| [-(t * TAU * 1.75).sin() * (1.0 - 0.75 * t), (t * TAU * 1.75).cos() * (1.0 - 0.75 * t)]),
+        _ => round(12, &|t| {
+            [
+                -(t * TAU * 1.75).sin() * (1.0 - 0.75 * t),
+                (t * TAU * 1.75).cos() * (1.0 - 0.75 * t),
+            ]
+        }),
     }
 }
 
 /// A few points that give the shape of a line drawn by hand.
 pub fn few(drawn: &[P]) -> Vec<P> {
-    let (Some(&a), Some(&z)) = (drawn.first(), drawn.last()) else { return vec![] };
+    let (Some(&a), Some(&z)) = (drawn.first(), drawn.last()) else {
+        return vec![];
+    };
     let long: f32 = drawn.windows(2).map(|w| len(sub(w[1], w[0]))).sum();
     let mut v = drawn.to_vec();
     if len(sub(a, z)) < long * 0.08 && v.len() > 4 {
         *v.last_mut().unwrap() = a;
     }
     // A closed line has no direction from its start to its end, so it is taken in two halves.
-    let far = (0..v.len()).max_by(|&i, &j| len(sub(v[i], a)).total_cmp(&len(sub(v[j], a)))).unwrap_or(0);
+    let far = (0..v.len())
+        .max_by(|&i, &j| len(sub(v[i], a)).total_cmp(&len(sub(v[j], a))))
+        .unwrap_or(0);
     let mut most = (long * 0.012).max(0.2);
     loop {
         let mut one = crate::fit::thin(&v[..=far], most);
@@ -114,7 +142,11 @@ impl Way {
 
     pub fn point(&self, d: f32) -> P {
         let total = self.total();
-        let d = if self.closed { d.rem_euclid(total.max(1e-3)) } else { d };
+        let d = if self.closed {
+            d.rem_euclid(total.max(1e-3))
+        } else {
+            d
+        };
         let n = self.pts.len();
         if n < 2 {
             return self.pts.first().copied().unwrap_or([0.0; 2]);
@@ -138,7 +170,10 @@ impl Way {
         (0..self.pts.len())
             .map(|i| {
                 if i > 0 {
-                    let (low, d) = (self.at[i] - self.at[i - 1], sub(self.pts[i], self.pts[i - 1]));
+                    let (low, d) = (
+                        self.at[i] - self.at[i - 1],
+                        sub(self.pts[i], self.pts[i - 1]),
+                    );
                     // Tops that go backwards have no room at all.
                     let up = crate::geom::dot(sub(top[i], top[i - 1]), d) / low.max(1e-4);
                     sum += up.clamp(low * 0.2, low);
@@ -171,16 +206,29 @@ impl Track {
 
     /// The smooth line in mm, measured from the middle of the object.
     pub fn way(&self, size: P) -> Way {
-        let p: Vec<P> = self.pts.iter().map(|v| [v[0] * size[0], v[1] * size[1]]).collect();
+        let p: Vec<P> = self
+            .pts
+            .iter()
+            .map(|v| [v[0] * size[0], v[1] * size[1]])
+            .collect();
         let (n, closed) = (p.len() as isize, self.closed());
         let mut pts: Vec<P> = p.first().copied().into_iter().collect();
-        let at = |i: isize| if closed { p[i.rem_euclid(n - 1) as usize] } else { p[i.clamp(0, n - 1) as usize] };
+        let at = |i: isize| {
+            if closed {
+                p[i.rem_euclid(n - 1) as usize]
+            } else {
+                p[i.clamp(0, n - 1) as usize]
+            }
+        };
         for i in 0..n - 1 {
             let (a, b, c, d) = (at(i - 1), at(i), at(i + 1), at(i + 2));
             for k in 1..=16 {
                 let t = k as f32 / 16.0;
                 let f = |j: usize| {
-                    0.5 * (2.0 * b[j] + (c[j] - a[j]) * t + (2.0 * a[j] - 5.0 * b[j] + 4.0 * c[j] - d[j]) * t * t + (3.0 * b[j] - a[j] - 3.0 * c[j] + d[j]) * t * t * t)
+                    0.5 * (2.0 * b[j]
+                        + (c[j] - a[j]) * t
+                        + (2.0 * a[j] - 5.0 * b[j] + 4.0 * c[j] - d[j]) * t * t
+                        + (3.0 * b[j] - a[j] - 3.0 * c[j] + d[j]) * t * t * t)
                 };
                 pts.push([f(0), f(1)]);
             }
@@ -189,7 +237,11 @@ impl Track {
         let mut sum = 0.0;
         let at = (0..pts.len())
             .map(|i| {
-                sum += if i > 0 { len(sub(pts[i], pts[i - 1])) } else { 0.0 };
+                sum += if i > 0 {
+                    len(sub(pts[i], pts[i - 1]))
+                } else {
+                    0.0
+                };
                 sum
             })
             .collect();
@@ -201,23 +253,62 @@ impl Track {
         let way = self.way(size);
         let (total, item) = (way.total(), self.item.max(0.3));
         let step = (item + self.gap).max(item * 0.15);
-        let n = if way.closed { (total / step).round() } else { ((total - item) / step).floor() + 1.0 }.clamp(1.0, 600.0).max(1.0) as usize;
-        let scale = |i: usize| if n < 2 { 1.0 } else { 1.0 + self.grow.clamp(-1.0, 1.0) * 0.7 * (2.0 * i as f32 / (n - 1) as f32 - 1.0) };
+        let n = if way.closed {
+            (total / step).round()
+        } else {
+            ((total - item) / step).floor() + 1.0
+        }
+        .clamp(1.0, 600.0)
+        .max(1.0) as usize;
+        let scale = |i: usize| {
+            if n < 2 {
+                1.0
+            } else {
+                1.0 + self.grow.clamp(-1.0, 1.0) * 0.7 * (2.0 * i as f32 / (n - 1) as f32 - 1.0)
+            }
+        };
         // Bigger pictures take more room.
         let mut at = vec![0.0];
         for i in 1..n {
             at.push(at[i - 1] + (scale(i - 1) + scale(i)) / 2.0);
         }
-        let (from, room) = if way.closed { (0.0, total * (n - 1) as f32 / n as f32) } else { (item * scale(0) / 2.0, total - item * (scale(0) + scale(n - 1)) / 2.0) };
+        let (from, room) = if way.closed {
+            (0.0, total * (n - 1) as f32 / n as f32)
+        } else {
+            (
+                item * scale(0) / 2.0,
+                total - item * (scale(0) + scale(n - 1)) / 2.0,
+            )
+        };
         let whole = at[n - 1].max(1e-3);
         (0..n)
             .map(|i| {
-                let d = if n < 2 { total / 2.0 } else { from + at[i] / whole * room };
+                let d = if n < 2 {
+                    total / 2.0
+                } else {
+                    from + at[i] / whole * room
+                };
                 let (k, other) = (scale(i), self.steps && i % 2 == 1);
                 let dir = way.dir(d, item * k);
-                let side = if !self.steps { 0.0 } else if other { -0.45 } else { 0.45 } * item * k;
+                let side = if !self.steps {
+                    0.0
+                } else if other {
+                    -0.45
+                } else {
+                    0.45
+                } * item
+                    * k;
                 let p = add(way.point(d), mul([dir[1], -dir[0]], self.away + side));
-                Spot { at: p, angle: if self.upright { 0.0 } else { dir[1].atan2(dir[0]).to_degrees() } + self.turn, scale: k, other }
+                Spot {
+                    at: p,
+                    angle: if self.upright {
+                        0.0
+                    } else {
+                        dir[1].atan2(dir[0]).to_degrees()
+                    } + self.turn,
+                    scale: k,
+                    other,
+                }
             })
             .collect()
     }
@@ -227,12 +318,21 @@ impl Track {
         let w = one_line(t).map_or(0.0, |l| l.1);
         let way = self.way(size);
         // Smaller letters find more room; the odd steps come from below.
-        (0..5).fold(1.0, |k, _| (way.room(t.size_pt * k * TALL + self.away).last().copied().unwrap_or(0.0) / w.max(0.1)).min(1.0))
+        (0..5).fold(1.0, |k, _| {
+            (way.room(t.size_pt * k * TALL + self.away)
+                .last()
+                .copied()
+                .unwrap_or(0.0)
+                / w.max(0.1))
+            .min(1.0)
+        })
     }
 
     /// Curves of the letters standing on the line.
     pub fn letters(&self, t: &TextStyle, fonts: &Fonts, size: P) -> Vec<Cmd> {
-        let Some((line, w)) = one_line(t) else { return vec![] };
+        let Some((line, w)) = one_line(t) else {
+            return vec![];
+        };
         let way = self.way(size);
         let (mut c, mut marks) = (vec![], vec![]);
         fonts.glyphs(&line, t.size_pt * text::PT, &mut c, &mut marks);
@@ -244,7 +344,11 @@ impl Track {
             Align::Center => free / 2.0,
             Align::Right => free,
         } + self.shift * if way.closed { all / 2.0 } else { free };
-        let from = if way.closed { from } else { from.clamp(0.0, free) };
+        let from = if way.closed {
+            from
+        } else {
+            from.clamp(0.0, free)
+        };
         let g = self.grow.clamp(-1.0, 1.0) * 0.6;
         for (i, &(a, mid, wide)) in marks.iter().enumerate() {
             let end = marks.get(i + 1).map_or(c.len(), |m| m.0);
@@ -254,7 +358,9 @@ impl Track {
             if way.closed {
                 d = d.rem_euclid(all.max(1e-3));
             }
-            let j = room.partition_point(|x| *x <= d).clamp(1, room.len().max(2) - 1);
+            let j = room
+                .partition_point(|x| *x <= d)
+                .clamp(1, room.len().max(2) - 1);
             if j < room.len() {
                 let s = (d - room[j - 1]) / (room[j] - room[j - 1]).max(1e-4);
                 d = way.at[j - 1] + s * (way.at[j] - way.at[j - 1]);
@@ -262,7 +368,10 @@ impl Track {
             let (p, dir) = (way.point(d), way.dir(d, wide * k));
             text::map(&mut c[a..end], |q| {
                 let (x, y) = ((q[0] - mid) * k, q[1] * k - self.away);
-                [p[0] + x * dir[0] - y * dir[1], p[1] + x * dir[1] + y * dir[0]]
+                [
+                    p[0] + x * dir[0] - y * dir[1],
+                    p[1] + x * dir[1] + y * dir[0],
+                ]
             });
         }
         c
@@ -274,14 +383,26 @@ const TALL: f32 = text::PT * 0.62;
 
 /// The whole text in one line and its width.
 fn one_line(t: &TextStyle) -> Option<(String, f32)> {
-    let flat = TextStyle { text: t.text.split_whitespace().collect::<Vec<_>>().join(" "), vertical: false, arc: 0.0, ..t.clone() };
-    text::layout(&flat, t.size_pt, &|_, _| 1e6)?.lines.into_iter().next()
+    let flat = TextStyle {
+        text: t.text.split_whitespace().collect::<Vec<_>>().join(" "),
+        vertical: false,
+        arc: 0.0,
+        ..t.clone()
+    };
+    text::layout(&flat, t.size_pt, &|_, _| 1e6)?
+        .lines
+        .into_iter()
+        .next()
 }
 
 impl Object {
     /// Points of the line on the page.
     pub fn track_points(&self) -> Vec<P> {
-        self.track.iter().flat_map(|t| &t.pts).map(|v| self.to_page([v[0] * self.size[0], v[1] * self.size[1]])).collect()
+        self.track
+            .iter()
+            .flat_map(|t| &t.pts)
+            .map(|v| self.to_page([v[0] * self.size[0], v[1] * self.size[1]]))
+            .collect()
     }
 
     /// Leads the line through other points of the page. The object always reaches as far as the points.
@@ -296,7 +417,10 @@ impl Object {
         self.size = [b.w().max(3.0), b.h().max(3.0)];
         let size = self.size;
         if let Some(t) = &mut self.track {
-            t.pts = l.iter().map(|p| [(p[0] - m[0]) / size[0], (p[1] - m[1]) / size[1]]).collect();
+            t.pts = l
+                .iter()
+                .map(|p| [(p[0] - m[0]) / size[0], (p[1] - m[1]) / size[1]])
+                .collect();
         }
     }
 
@@ -308,7 +432,14 @@ impl Object {
         }
         let long: f32 = pts.windows(2).map(|w| len(sub(w[1], w[0]))).sum();
         if self.track.is_none() {
-            let mut t = Track { home: self.size, before: Before { rot: self.rot, ..Before::default() }, ..Track::default() };
+            let mut t = Track {
+                home: self.size,
+                before: Before {
+                    rot: self.rot,
+                    ..Before::default()
+                },
+                ..Track::default()
+            };
             match &mut self.kind {
                 Kind::Text(x) => {
                     // Letters keep their height; the line decides about everything else.
@@ -329,7 +460,10 @@ impl Object {
             self.track = Some(t);
         }
         // Letters drawn from right to left would stand on their heads.
-        if matches!(self.kind, Kind::Text(_)) && pts.first() != pts.last() && pts[pts.len() - 1][0] < pts[0][0] {
+        if matches!(self.kind, Kind::Text(_))
+            && pts.first() != pts.last()
+            && pts[pts.len() - 1][0] < pts[0][0]
+        {
             pts.reverse();
         }
         self.set_track_points(&pts);
@@ -361,31 +495,51 @@ mod tests {
     use super::*;
 
     fn text_on(line: &[P], words: &str) -> Object {
-        let mut o = Object::new("", [50.0, 50.0], [40.0, 8.0], Kind::Text(TextObj::plain(words)));
+        let mut o = Object::new(
+            "",
+            [50.0, 50.0],
+            [40.0, 8.0],
+            Kind::Text(TextObj::plain(words)),
+        );
         o.lay_along(line);
         o
     }
 
     fn drawn(o: &Object) -> Vec<P> {
-        let Kind::Text(t) = &o.kind else { unreachable!() };
+        let Kind::Text(t) = &o.kind else {
+            unreachable!()
+        };
         let tr = o.track.as_ref().unwrap();
         let mut st = t.text.clone();
         st.size_pt *= tr.squeeze(&st, o.size);
-        crate::ornament::contours(&tr.letters(&st, &Fonts::of(&st), o.size), 0.5).concat().into_iter().map(|p| o.to_page(p)).collect()
+        crate::ornament::contours(&tr.letters(&st, &Fonts::of(&st), o.size), 0.5)
+            .concat()
+            .into_iter()
+            .map(|p| o.to_page(p))
+            .collect()
     }
 
     #[test]
     fn letters_stand_on_the_line_and_never_leave_it() {
-        for kind in 0..LINES.len() {
-            for words in ["Hop", "A much longer text that has to shrink to find room on this line, word after word", "*Two*\nlines"] {
+        for (kind, name) in LINES.iter().enumerate() {
+            for words in [
+                "Hop",
+                "A much longer text that has to shrink to find room on this line, word after word",
+                "*Two*\nlines",
+            ] {
                 let o = text_on(&ready(kind, [60.0, 60.0], 70.0), words);
                 let way = o.track.as_ref().unwrap().way(o.size);
-                let line: Vec<P> = (0..=400).map(|i| o.to_page(way.point(way.total() * i as f32 / 400.0))).collect();
+                let line: Vec<P> = (0..=400)
+                    .map(|i| o.to_page(way.point(way.total() * i as f32 / 400.0)))
+                    .collect();
                 let all = drawn(&o);
                 assert!(all.len() > 20);
                 for p in all {
-                    let far = line.iter().map(|q| len(sub(*q, p))).fold(f32::MAX, f32::min);
-                    assert!(far < 6.0, "{} {words} {p:?} {far}", LINES[kind]);
+                    let far = line
+                        .iter()
+                        .map(|q| len(sub(*q, p)))
+                        .fold(f32::MAX, f32::min);
+                    assert!(far < 6.0, "{} {words} {p:?} {far}", name);
                 }
             }
         }
@@ -399,9 +553,17 @@ mod tests {
 
     #[test]
     fn letters_do_not_run_into_each_other_in_a_hollow() {
-        let line = [[0.0, 0.0], [12.0, 14.0], [24.0, 18.0], [36.0, 14.0], [48.0, 0.0]];
+        let line = [
+            [0.0, 0.0],
+            [12.0, 14.0],
+            [24.0, 18.0],
+            [36.0, 14.0],
+            [48.0, 0.0],
+        ];
         let o = text_on(&line, "HHHHHHHHHHHHHHHHHH");
-        let Kind::Text(t) = &o.kind else { unreachable!() };
+        let Kind::Text(t) = &o.kind else {
+            unreachable!()
+        };
         let tr = o.track.as_ref().unwrap();
         let mut st = t.text.clone();
         st.size_pt = 20.0;
@@ -409,32 +571,61 @@ mod tests {
         let c = crate::ornament::contours(&tr.letters(&st, &Fonts::of(&st), o.size), 0.2);
         assert!(c.len() == 18 && st.size_pt < 20.0, "{}", c.len());
         for w in c.windows(2) {
-            assert!(!w[0].iter().any(|p| crate::geom::contains(&w[1], *p)), "{:?}", w[0][0]);
+            assert!(
+                !w[0].iter().any(|p| crate::geom::contains(&w[1], *p)),
+                "{:?}",
+                w[0][0]
+            );
         }
     }
 
     #[test]
     fn pictures_stand_evenly_and_stay_on_the_line() {
-        let base = Track { item: 6.0, gap: 2.0, ..Track::default() };
-        for kind in 0..LINES.len() {
+        let base = Track {
+            item: 6.0,
+            gap: 2.0,
+            ..Track::default()
+        };
+        for (kind, name) in LINES.iter().enumerate() {
             for grow in [0.0, 1.0, -0.6] {
                 let mut o = Object::new("", [0.0; 2], [6.0; 2], Kind::Text(TextObj::plain("")));
-                o.track = Some(Track { grow, ..base.clone() });
+                o.track = Some(Track {
+                    grow,
+                    ..base.clone()
+                });
                 o.set_track_points(&ready(kind, [0.0; 2], 80.0));
                 let t = o.track.as_ref().unwrap();
                 let (s, way) = (t.spots(o.size), t.way(o.size));
-                assert!(s.len() > 5, "{} {}", LINES[kind], s.len());
+                assert!(s.len() > 5, "{} {}", name, s.len());
                 if grow == 0.0 && kind == 0 {
                     let steps: Vec<f32> = s.windows(2).map(|w| w[1].at[0] - w[0].at[0]).collect();
-                    assert!(steps.iter().all(|d| (d - steps[0]).abs() < 0.01 && *d >= 7.9));
-                    assert!((s[0].at[0] + 37.0).abs() < 0.1 && (s[s.len() - 1].at[0] - 37.0).abs() < 0.1);
+                    assert!(
+                        steps
+                            .iter()
+                            .all(|d| (d - steps[0]).abs() < 0.01 && *d >= 7.9)
+                    );
+                    assert!(
+                        (s[0].at[0] + 37.0).abs() < 0.1
+                            && (s[s.len() - 1].at[0] - 37.0).abs() < 0.1
+                    );
                 }
-                assert!(s.iter().all(|x| x.at.iter().all(|v| v.is_finite()) && x.scale > 0.0));
+                assert!(
+                    s.iter()
+                        .all(|x| x.at.iter().all(|v| v.is_finite()) && x.scale > 0.0)
+                );
                 assert!(way.total() > 60.0);
             }
         }
         // A line shorter than the picture holds one.
-        assert_eq!(Track { pts: vec![[-0.5, 0.0], [0.5, 0.0]], ..base }.spots([2.0, 3.0]).len(), 1);
+        assert_eq!(
+            Track {
+                pts: vec![[-0.5, 0.0], [0.5, 0.0]],
+                ..base
+            }
+            .spots([2.0, 3.0])
+            .len(),
+            1
+        );
     }
 
     #[test]
@@ -444,21 +635,37 @@ mod tests {
         let mut p = o.track_points();
         p[2] = [80.0, 20.0];
         o.set_track_points(&p);
-        assert!(o.track_points().iter().zip(&p).all(|(a, b)| len(sub(*a, *b)) < 0.01));
+        assert!(
+            o.track_points()
+                .iter()
+                .zip(&p)
+                .all(|(a, b)| len(sub(*a, *b)) < 0.01)
+        );
         let copy: Object = serde_json::from_str(&serde_json::to_string(&o).unwrap()).unwrap();
         assert_eq!(copy, o);
         o.leave_track();
         assert_eq!((o.size, o.track.is_none()), ([40.0, 8.0], true));
         // Many points of a drawn circle become a few, and the circle stays closed.
-        let round: Vec<P> = (0..=200).map(|i| (i as f32 / 200.0 * 6.2).sin_cos()).map(|(s, c)| [50.0 + 30.0 * s, 50.0 + 30.0 * c]).collect();
+        let round: Vec<P> = (0..=200)
+            .map(|i| (i as f32 / 200.0 * 6.2).sin_cos())
+            .map(|(s, c)| [50.0 + 30.0 * s, 50.0 + 30.0 * c])
+            .collect();
         let v = few(&round);
-        assert!(v.len() > 5 && v.len() <= 14 && v[0] == v[v.len() - 1], "{v:?}");
+        assert!(
+            v.len() > 5 && v.len() <= 14 && v[0] == v[v.len() - 1],
+            "{v:?}"
+        );
         assert_eq!(few(&[[0.0; 2], [5.0, 0.0], [10.0, 0.0]]).len(), 3);
     }
 
     #[test]
     fn leaving_the_line_brings_back_what_was_before() {
-        let mut o = Object::new("", [50.0, 50.0], [40.0, 8.0], Kind::Text(TextObj::plain("wave")));
+        let mut o = Object::new(
+            "",
+            [50.0, 50.0],
+            [40.0, 8.0],
+            Kind::Text(TextObj::plain("wave")),
+        );
         o.rot = 20.0;
         if let Kind::Text(t) = &mut o.kind {
             t.stretch = true;
@@ -467,7 +674,13 @@ mod tests {
         o.lay_along(&[[10.0, 50.0], [50.0, 30.0], [90.0, 60.0]]);
         assert!(o.rot == 0.0);
         o.leave_track();
-        let words = |o: &Object| if let Kind::Text(t) = &o.kind { t.clone() } else { unreachable!() };
+        let words = |o: &Object| {
+            if let Kind::Text(t) = &o.kind {
+                t.clone()
+            } else {
+                unreachable!()
+            }
+        };
         assert!(words(&o) == words(&was));
         assert_eq!((o.size, o.rot), (was.size, was.rot));
     }

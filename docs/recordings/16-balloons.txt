@@ -1,0 +1,29 @@
+wait 40
+key ctrl N
+wait 60
+click 331 200
+wait 60
+click 38 140
+wait 30
+film target/film/16-balloons
+wait 10
+drag 227 285 736 260
+wait 15
+text Where did everybody go?
+wait 15
+key ctrl Enter
+wait 20
+drag 778 289 900 360
+wait 20
+click 1091 627
+wait 25
+click 247 318
+wait 30
+click 247 646
+wait 30
+click 101 262
+wait 30
+wait 45
+cut
+wait 30
+quit

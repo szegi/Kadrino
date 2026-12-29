@@ -54,10 +54,20 @@ impl Rect {
         self.x0 < o.x1 && o.x0 < self.x1 && self.y0 < o.y1 && o.y0 < self.y1
     }
     pub fn union(&self, o: &Rect) -> Self {
-        Self::new(self.x0.min(o.x0), self.y0.min(o.y0), self.x1.max(o.x1), self.y1.max(o.y1))
+        Self::new(
+            self.x0.min(o.x0),
+            self.y0.min(o.y0),
+            self.x1.max(o.x1),
+            self.y1.max(o.y1),
+        )
     }
     pub fn poly(&self) -> Vec<P> {
-        vec![[self.x0, self.y0], [self.x1, self.y0], [self.x1, self.y1], [self.x0, self.y1]]
+        vec![
+            [self.x0, self.y0],
+            [self.x1, self.y0],
+            [self.x1, self.y1],
+            [self.x0, self.y1],
+        ]
     }
 }
 
@@ -200,7 +210,12 @@ impl Page {
         if !self.is_story() {
             return r;
         }
-        Rect::new(r.x0, r.y0.max(self.h * 250.0 / 1920.0), r.x1, r.y1.min(self.h * (1.0 - 340.0 / 1920.0)))
+        Rect::new(
+            r.x0,
+            r.y0.max(self.h * 250.0 / 1920.0),
+            r.x1,
+            r.y1.min(self.h * (1.0 - 340.0 / 1920.0)),
+        )
     }
     pub fn safe(&self) -> Rect {
         let m = self.margin;
@@ -211,7 +226,11 @@ impl Page {
     }
     /// The same place in the first tile of a pattern; on a plain page nothing changes.
     pub fn wrapped(&self, p: P) -> P {
-        if self.wrap.is_some() { [p[0].rem_euclid(self.w), p[1].rem_euclid(self.h)] } else { p }
+        if self.wrap.is_some() {
+            [p[0].rem_euclid(self.w), p[1].rem_euclid(self.h)]
+        } else {
+            p
+        }
     }
     /// Places where something lies that shows at `p`: only `p` on a page, and nine in a pattern,
     /// where a drawing can stick out over any edge of the tile.
@@ -220,7 +239,14 @@ impl Page {
             return vec![p];
         }
         let q = self.wrapped(p);
-        (0..9).map(|i| [q[0] + (i % 3 - 1) as f32 * self.w, q[1] + (i / 3 - 1) as f32 * self.h]).collect()
+        (0..9)
+            .map(|i| {
+                [
+                    q[0] + (i % 3 - 1) as f32 * self.w,
+                    q[1] + (i / 3 - 1) as f32 * self.h,
+                ]
+            })
+            .collect()
     }
     pub fn bleed_rect(&self) -> Rect {
         self.trim().grow(self.bleed)
@@ -233,19 +259,34 @@ impl Page {
     }
     /// The topmost panel under the point.
     pub fn panel_at(&self, p: P) -> Option<u64> {
-        self.panels.iter().rev().find(|k| crate::geom::contains(&k.poly, p)).map(|k| k.id)
+        self.panels
+            .iter()
+            .rev()
+            .find(|k| crate::geom::contains(&k.poly, p))
+            .map(|k| k.id)
     }
     pub fn object(&self, id: u64) -> Option<&Object> {
         self.objects
             .iter()
-            .chain(self.panels.iter().flat_map(|p| p.layers.iter().flat_map(|l| &l.objects)))
+            .chain(
+                self.panels
+                    .iter()
+                    .flat_map(|p| p.layers.iter().flat_map(|l| &l.objects)),
+            )
             .find(|o| o.id == id)
     }
     pub fn all_objects(&self) -> impl Iterator<Item = &Object> {
-        self.panels.iter().flat_map(|k| k.objects()).chain(&self.objects)
+        self.panels
+            .iter()
+            .flat_map(|k| k.objects())
+            .chain(&self.objects)
     }
     pub fn all_objects_mut(&mut self) -> impl Iterator<Item = &mut Object> {
-        self.objects.iter_mut().chain(self.panels.iter_mut().flat_map(|p| p.layers.iter_mut().flat_map(|l| &mut l.objects)))
+        self.objects.iter_mut().chain(
+            self.panels
+                .iter_mut()
+                .flat_map(|p| p.layers.iter_mut().flat_map(|l| &mut l.objects)),
+        )
     }
     pub fn object_mut(&mut self, id: u64) -> Option<&mut Object> {
         self.all_objects_mut().find(|o| o.id == id)
@@ -253,13 +294,21 @@ impl Page {
     /// Whether the object must stay as it is: locked itself, or on a locked or hidden layer.
     pub fn fixed(&self, id: u64) -> bool {
         self.object(id).is_some_and(|o| o.locked)
-            || self.panels.iter().flat_map(|k| &k.layers).any(|l| (l.locked || !l.visible) && l.objects.iter().any(|o| o.id == id))
+            || self
+                .panels
+                .iter()
+                .flat_map(|k| &k.layers)
+                .any(|l| (l.locked || !l.visible) && l.objects.iter().any(|o| o.id == id))
     }
     /// The panel the object belongs to.
     pub fn owner(&self, id: u64) -> Option<u64> {
         self.panels
             .iter()
-            .find(|p| p.layers.iter().any(|l| l.objects.iter().any(|o| o.id == id)))
+            .find(|p| {
+                p.layers
+                    .iter()
+                    .any(|l| l.objects.iter().any(|o| o.id == id))
+            })
             .map(|p| p.id)
     }
     /// The list (siblings on the layer) in which the object lies, and its index.
@@ -282,7 +331,10 @@ impl Page {
     pub fn insert(&mut self, panel: Option<u64>, layer: &str, obj: Object) {
         match panel.and_then(|id| self.panel_mut(id)) {
             Some(p) => p.layer_mut(layer).objects.push(obj),
-            None => self.objects.push(Object { loose: layer.into(), ..obj }),
+            None => self.objects.push(Object {
+                loose: layer.into(),
+                ..obj
+            }),
         }
     }
 }
@@ -348,7 +400,13 @@ pub struct Frame {
 }
 
 const fn frame(name: &'static str, border: Border, w: f32, radius: f32, color: Rgb) -> Frame {
-    Frame { name, border, w, radius, color }
+    Frame {
+        name,
+        border,
+        w,
+        radius,
+        color,
+    }
 }
 
 pub const FRAMES: [Frame; 26] = [
@@ -409,7 +467,9 @@ pub const L_TEXT: &str = "Balloons";
 impl Panel {
     /// The panel lost its stamped outline, so the drawings of the stamps go too.
     pub fn drop_stamps(&mut self) {
-        self.layers.iter_mut().for_each(|l| l.objects.retain(|o| !o.edge));
+        self.layers
+            .iter_mut()
+            .for_each(|l| l.objects.retain(|o| !o.edge));
     }
     pub fn new(poly: Vec<P>) -> Self {
         Panel {
@@ -425,14 +485,21 @@ impl Panel {
             cell: None,
             layers: [L_BG, L_COLOR, L_INK, L_SKETCH, L_TEXT]
                 .iter()
-                .map(|n| Layer { export: *n != L_SKETCH, ..Layer::new(n) })
+                .map(|n| Layer {
+                    export: *n != L_SKETCH,
+                    ..Layer::new(n)
+                })
                 .collect(),
         }
     }
     /// Whether the outline is an upright rectangle.
     pub fn is_box(&self) -> bool {
         let c = self.corners();
-        c.len() == 4 && (0..4).all(|i| { let (a, b) = (c[i], c[(i + 1) % 4]); (a[0] - b[0]).abs() < 0.05 || (a[1] - b[1]).abs() < 0.05 })
+        c.len() == 4
+            && (0..4).all(|i| {
+                let (a, b) = (c[i], c[(i + 1) % 4]);
+                (a[0] - b[0]).abs() < 0.05 || (a[1] - b[1]).abs() < 0.05
+            })
     }
     pub fn bbox(&self) -> Rect {
         crate::geom::bbox(&self.poly)
@@ -480,7 +547,14 @@ impl ImageObj {
 
 impl Layer {
     pub fn new(name: &str) -> Self {
-        Layer { name: name.into(), visible: true, locked: false, opacity: 1.0, export: true, objects: vec![] }
+        Layer {
+            name: name.into(),
+            visible: true,
+            locked: false,
+            opacity: 1.0,
+            export: true,
+            objects: vec![],
+        }
     }
 }
 
@@ -493,7 +567,11 @@ pub enum Hatch {
 }
 
 impl Hatch {
-    pub const ALL: [(Hatch, &'static str); 3] = [(Hatch::Solid, "Full colour"), (Hatch::Lines, "Marker strokes"), (Hatch::Cross, "Crossed strokes")];
+    pub const ALL: [(Hatch, &'static str); 3] = [
+        (Hatch::Solid, "Full colour"),
+        (Hatch::Lines, "Marker strokes"),
+        (Hatch::Cross, "Crossed strokes"),
+    ];
 }
 
 /// The look of a drawing made by hand, for an object or a panel.
@@ -511,7 +589,13 @@ pub struct Sketch {
 
 impl Default for Sketch {
     fn default() -> Self {
-        Sketch { rough: 1.0, fill: Hatch::Lines, gap: 1.0, seed: 1, inside: true }
+        Sketch {
+            rough: 1.0,
+            fill: Hatch::Lines,
+            gap: 1.0,
+            seed: 1,
+            inside: true,
+        }
     }
 }
 
@@ -606,11 +690,23 @@ impl Object {
     /// Stretches the drawing of a stamp like the outline around it, from `a` to `b`.
     pub fn follow_edge(&mut self, a: Rect, b: Rect) {
         // A part of the outline that is or becomes straight has no height, and the drawing must not vanish with it.
-        let part = |from: f32, to: f32| if from < 0.1 || to < 0.1 { 1.0 } else { to / from };
+        let part = |from: f32, to: f32| {
+            if from < 0.1 || to < 0.1 {
+                1.0
+            } else {
+                to / from
+            }
+        };
         let k = [part(a.w(), b.w()), part(a.h(), b.h())];
         let (s, c) = self.rot.to_radians().sin_cos();
-        self.pos = [b.x0 + (self.pos[0] - a.x0) * k[0], b.y0 + (self.pos[1] - a.y0) * k[1]];
-        self.size = [self.size[0] * (c * k[0]).hypot(s * k[1]), self.size[1] * (s * k[0]).hypot(c * k[1])];
+        self.pos = [
+            b.x0 + (self.pos[0] - a.x0) * k[0],
+            b.y0 + (self.pos[1] - a.y0) * k[1],
+        ];
+        self.size = [
+            self.size[0] * (c * k[0]).hypot(s * k[1]),
+            self.size[1] * (s * k[0]).hypot(c * k[1]),
+        ];
     }
     /// The name for lists. Older comics call every effect after its kind only.
     pub fn title(&self) -> &str {
@@ -647,7 +743,10 @@ impl Object {
     }
     pub fn to_page(&self, p: P) -> P {
         let (s, c) = self.rot.to_radians().sin_cos();
-        [self.pos[0] + p[0] * c - p[1] * s, self.pos[1] + p[0] * s + p[1] * c]
+        [
+            self.pos[0] + p[0] * c - p[1] * s,
+            self.pos[1] + p[0] * s + p[1] * c,
+        ]
     }
     pub fn corners(&self) -> [P; 4] {
         let (a, b) = (self.size[0] / 2.0, self.size[1] / 2.0);
@@ -656,12 +755,18 @@ impl Object {
     /// Changes the look of a character. An animal on its own legs has another drawing area than
     /// a figure on two legs, so the size follows it and the feet stay in place.
     pub fn dress(&mut self, new: crate::assets::CharSpec) {
-        let Kind::Character(c) = &mut self.kind else { return };
+        let Kind::Character(c) = &mut self.kind else {
+            return;
+        };
         let (a, b) = (crate::assets::frame(c), crate::assets::frame(&new));
         // A circle around a hand goes where the hand goes.
         let (was, now) = (crate::assets::parts(c), crate::assets::parts(&new));
         for s in &mut self.spots {
-            if let Some(at) = was.iter().find(|p| p.1 == *s).and_then(|p| now.iter().find(|q| q.0 == p.0)) {
+            if let Some(at) = was
+                .iter()
+                .find(|p| p.1 == *s)
+                .and_then(|p| now.iter().find(|q| q.0 == p.0))
+            {
                 *s = at.1;
             }
         }
@@ -677,24 +782,39 @@ impl Object {
     }
     /// Whether the picture is drawn mirrored.
     pub fn mirrored(&self) -> bool {
-        self.flip && self.track.is_none() && matches!(self.kind, Kind::Image(_) | Kind::Character(_) | Kind::Stroke(_) | Kind::Solid(_))
+        self.flip
+            && self.track.is_none()
+            && matches!(
+                self.kind,
+                Kind::Image(_) | Kind::Character(_) | Kind::Stroke(_) | Kind::Solid(_)
+            )
     }
     /// Centre on the page and radius of a circle that sticks out.
     pub fn spot(&self, s: &[f32; 3]) -> (P, f32) {
         let x = if self.mirrored() { -s[0] } else { s[0] };
-        (self.to_page([x * self.size[0], s[1] * self.size[1]]), s[2] * self.size[1])
+        (
+            self.to_page([x * self.size[0], s[1] * self.size[1]]),
+            s[2] * self.size[1],
+        )
     }
     /// The place of a point of the page in the measure of `spots`.
     pub fn spot_at(&self, p: P) -> P {
         let l = self.to_local(p);
         let x = l[0] / self.size[0].max(0.1);
-        [if self.mirrored() { -x } else { x }.clamp(-0.7, 0.7), (l[1] / self.size[1].max(0.1)).clamp(-0.7, 0.7)]
+        [
+            if self.mirrored() { -x } else { x }.clamp(-0.7, 0.7),
+            (l[1] / self.size[1].max(0.1)).clamp(-0.7, 0.7),
+        ]
     }
     /// Whether the point lies in a part that sticks out of the frame.
     pub fn sticks_out(&self, p: P) -> bool {
         match self.pop {
             Pop::None => false,
-            Pop::Part => self.spots.iter().map(|s| self.spot(s)).any(|(c, r)| (p[0] - c[0]).hypot(p[1] - c[1]) <= r),
+            Pop::Part => self
+                .spots
+                .iter()
+                .map(|s| self.spot(s))
+                .any(|(c, r)| (p[0] - c[0]).hypot(p[1] - c[1]) <= r),
             _ => true,
         }
     }
@@ -703,7 +823,9 @@ impl Object {
         if let Some(t) = &self.track {
             let (way, r) = (t.way(self.size), self.track_reach());
             let n = (way.total() / (r * 0.4).max(0.3)).ceil().clamp(2.0, 400.0) as usize;
-            return (0..=n).map(|i| way.point(way.total() * i as f32 / n as f32)).any(|q| (q[0] - l[0]).hypot(q[1] - l[1]) < r);
+            return (0..=n)
+                .map(|i| way.point(way.total() * i as f32 / n as f32))
+                .any(|q| (q[0] - l[0]).hypot(q[1] - l[1]) < r);
         }
         let (x, y) = (l[0] / self.size[0] * 2.0, l[1] / self.size[1] * 2.0);
         if matches!(&self.kind, Kind::Stroke(s) if !s.area.is_empty()) {
@@ -718,7 +840,12 @@ impl Object {
         let Some(t) = &self.track else { return 0.0 };
         let one = match &self.kind {
             Kind::Text(x) => x.letter(self.size) * 1.5,
-            _ => t.item * (0.5 + 0.5 * t.home[1] / t.home[0].max(0.1)).min(6.0) * if t.steps { 1.5 } else { 1.0 } * 0.8,
+            _ => {
+                t.item
+                    * (0.5 + 0.5 * t.home[1] / t.home[0].max(0.1)).min(6.0)
+                    * if t.steps { 1.5 } else { 1.0 }
+                    * 0.8
+            }
         };
         one * (1.0 + t.grow.abs() * 0.7) + t.away.abs()
     }
@@ -726,9 +853,15 @@ impl Object {
     pub fn bounds(&self) -> Rect {
         let mut pts = self.corners().to_vec();
         if let Kind::Bubble(b) = &self.kind {
-            pts.extend(b.tails.iter().flat_map(|t| t.mids.iter().chain([&t.tip])).map(|p| self.to_page(*p)));
+            pts.extend(
+                b.tails
+                    .iter()
+                    .flat_map(|t| t.mids.iter().chain([&t.tip]))
+                    .map(|p| self.to_page(*p)),
+            );
         }
-        if matches!(&self.kind, Kind::Character(c) if c.pet.as_ref().is_some_and(|p| p.ears == crate::pets::Ears::Long)) {
+        if matches!(&self.kind, Kind::Character(c) if c.pet.as_ref().is_some_and(|p| p.ears == crate::pets::Ears::Long))
+        {
             // Long ears stand higher than any hair.
             pts.extend([-0.5, 0.5].map(|x| self.to_page([x * self.size[0], -0.62 * self.size[1]])));
         }
@@ -736,9 +869,22 @@ impl Object {
             Kind::Bubble(b) if b.aura != Aura::None => 3.0 + b.aura_size * 1.5,
             Kind::Text(t) => {
                 let x = &t.deco;
-                let depth = if x.depth == Depth::None { 0.0 } else { x.depth_size * 1.5 };
-                let bend = if x.warp == Warp::None { 0.0 } else { x.warp_k.abs() * self.size[1].max(self.size[0] * 0.3) * 0.7 };
-                3.0 + t.outline_w + t.outline2_w + depth + bend + (x.wild + x.rough) * t.letter(self.size) * 0.3 + if t.burst { self.size[0] * 0.3 } else { 0.0 }
+                let depth = if x.depth == Depth::None {
+                    0.0
+                } else {
+                    x.depth_size * 1.5
+                };
+                let bend = if x.warp == Warp::None {
+                    0.0
+                } else {
+                    x.warp_k.abs() * self.size[1].max(self.size[0] * 0.3) * 0.7
+                };
+                3.0 + t.outline_w
+                    + t.outline2_w
+                    + depth
+                    + bend
+                    + (x.wild + x.rough) * t.letter(self.size) * 0.3
+                    + if t.burst { self.size[0] * 0.3 } else { 0.0 }
             }
             Kind::Stroke(s) => 1.0 + s.width * 0.8 * s.wide.iter().fold(1.0, |a: f32, b| a.max(*b)),
             _ => 3.0,
@@ -753,7 +899,8 @@ impl Object {
     }
     /// Whether the image fills the whole panel and crops itself.
     pub fn fills_panel(&self) -> bool {
-        matches!(&self.kind, Kind::Image(i) if i.fill || i.tile.is_some()) || matches!(self.kind, Kind::Tone(_))
+        matches!(&self.kind, Kind::Image(i) if i.fill || i.tile.is_some())
+            || matches!(self.kind, Kind::Tone(_))
     }
     /// Scales the object along with line widths and text.
     pub fn scale(&mut self, k: f32) {
@@ -849,7 +996,11 @@ pub struct Photo {
 
 impl Default for Photo {
     fn default() -> Self {
-        Photo { look: PhotoLook::Plain, cut: false, reach: 0.15 }
+        Photo {
+            look: PhotoLook::Plain,
+            cut: false,
+            reach: 0.15,
+        }
     }
 }
 
@@ -863,8 +1014,13 @@ pub enum PhotoLook {
 }
 
 impl PhotoLook {
-    pub const ALL: [(PhotoLook, &'static str); 5] =
-        [(PhotoLook::Plain, "Steady"), (PhotoLook::Comic, "Comic"), (PhotoLook::Dots, "Dots"), (PhotoLook::Gray, "Greys"), (PhotoLook::Ink, "Ink")];
+    pub const ALL: [(PhotoLook, &'static str); 5] = [
+        (PhotoLook::Plain, "Steady"),
+        (PhotoLook::Comic, "Comic"),
+        (PhotoLook::Dots, "Dots"),
+        (PhotoLook::Gray, "Greys"),
+        (PhotoLook::Ink, "Ink"),
+    ];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -899,14 +1055,26 @@ pub const STRONG: [char; 2] = ['\u{E000}', '\u{E001}'];
 
 /// Pairs of asterisks that emphasize the text between them. Single asterisks stay letters.
 fn pairs(c: &[char]) -> Vec<(usize, usize)> {
-    let word = |i: Option<usize>| i.and_then(|i| c.get(i)).is_some_and(|c| c.is_alphanumeric());
-    let solid = |i: Option<usize>| i.and_then(|i| c.get(i)).is_some_and(|c| !c.is_whitespace() && *c != '*');
+    let word = |i: Option<usize>| {
+        i.and_then(|i| c.get(i))
+            .is_some_and(|c| c.is_alphanumeric())
+    };
+    let solid = |i: Option<usize>| {
+        i.and_then(|i| c.get(i))
+            .is_some_and(|c| !c.is_whitespace() && *c != '*')
+    };
     let mut out = vec![];
     let mut i = 0;
     while i < c.len() {
-        if c[i] == '*' && solid(Some(i + 1)) && !word(i.checked_sub(1))
-            && let Some(n) = c[i + 1..].iter().take_while(|c| **c != '\n').position(|c| *c == '*')
-            && solid(Some(i + n)) && !word(Some(i + n + 2))
+        if c[i] == '*'
+            && solid(Some(i + 1))
+            && !word(i.checked_sub(1))
+            && let Some(n) = c[i + 1..]
+                .iter()
+                .take_while(|c| **c != '\n')
+                .position(|c| *c == '*')
+            && solid(Some(i + n))
+            && !word(Some(i + n + 2))
         {
             out.push((i, i + 1 + n));
             i += n + 2;
@@ -927,7 +1095,11 @@ fn marked(s: &str) -> String {
         out.push(STRONG[0]);
         for &x in &c[a + 1..b] {
             // Every word has its own pair, because a line may break at a space.
-            if x.is_whitespace() { out.extend([STRONG[1], x, STRONG[0]]) } else { out.push(x) }
+            if x.is_whitespace() {
+                out.extend([STRONG[1], x, STRONG[0]])
+            } else {
+                out.push(x)
+            }
         }
         out.push(STRONG[1]);
         last = b + 1;
@@ -943,35 +1115,56 @@ pub fn emphasize(text: &str, from: usize, to: usize) -> (String, usize, usize) {
     let (mut a, mut b) = (from.min(to).min(c.len()), from.max(to).min(c.len()));
     if a == b {
         let stop = |x: char| x.is_whitespace() || x == '{' || x == '}';
-        while a > 0 && !stop(c[a - 1]) { a -= 1 }
-        while b < c.len() && !stop(c[b]) { b += 1 }
+        while a > 0 && !stop(c[a - 1]) {
+            a -= 1
+        }
+        while b < c.len() && !stop(c[b]) {
+            b += 1
+        }
     } else {
         // Only whole words can be emphasized.
-        while a > 0 && c[a - 1].is_alphanumeric() && c[a].is_alphanumeric() { a -= 1 }
-        while b < c.len() && c[b].is_alphanumeric() && c[b - 1].is_alphanumeric() { b += 1 }
+        while a > 0 && c[a - 1].is_alphanumeric() && c[a].is_alphanumeric() {
+            a -= 1
+        }
+        while b < c.len() && c[b].is_alphanumeric() && c[b - 1].is_alphanumeric() {
+            b += 1
+        }
     }
     let marks = pairs(&c);
     let mut v: Vec<(char, bool, bool)> = c
         .iter()
         .enumerate()
         .filter(|(i, _)| !marks.iter().any(|m| m.0 == *i || m.1 == *i))
-        .map(|(i, x)| (*x, marks.iter().any(|m| m.0 < i && i < m.1), (a..b).contains(&i) && !x.is_whitespace()))
+        .map(|(i, x)| {
+            (
+                *x,
+                marks.iter().any(|m| m.0 < i && i < m.1),
+                (a..b).contains(&i) && !x.is_whitespace(),
+            )
+        })
         .collect();
     let on = v.iter().any(|x| x.2 && !x.1);
     if !v.iter().any(|x| x.2) {
         return (text.into(), a, b);
     }
     let picked = |i: usize| v[..i].iter().any(|x| x.2) && v[i..].iter().any(|x| x.2);
-    let inner: Vec<bool> = (0..v.len()).map(|i| v[i].2 || (v[i].0 != '\n' && v[i].0.is_whitespace() && picked(i))).collect();
+    let inner: Vec<bool> = (0..v.len())
+        .map(|i| v[i].2 || (v[i].0 != '\n' && v[i].0.is_whitespace() && picked(i)))
+        .collect();
     for (x, i) in v.iter_mut().zip(&inner) {
         x.1 = if *i { on } else { x.1 };
     }
     // A space at the edge of the emphasis stays outside the asterisks.
     let strong = |i: usize| {
-        v[i].1 && v[i].0 != '\n' && (!v[i].0.is_whitespace() || {
-            let near = |mut it: Box<dyn Iterator<Item = usize>>| it.find(|&j| !v[j].0.is_whitespace() || v[j].0 == '\n').is_some_and(|j| v[j].1 && v[j].0 != '\n');
-            near(Box::new((0..i).rev())) && near(Box::new(i + 1..v.len()))
-        })
+        v[i].1
+            && v[i].0 != '\n'
+            && (!v[i].0.is_whitespace() || {
+                let near = |mut it: Box<dyn Iterator<Item = usize>>| {
+                    it.find(|&j| !v[j].0.is_whitespace() || v[j].0 == '\n')
+                        .is_some_and(|j| v[j].1 && v[j].0 != '\n')
+                };
+                near(Box::new((0..i).rev())) && near(Box::new(i + 1..v.len()))
+            })
     };
     let mut out = vec![];
     let (mut lo, mut hi, mut open) = (None, 0, false);
@@ -979,7 +1172,9 @@ pub fn emphasize(text: &str, from: usize, to: usize) -> (String, usize, usize) {
         let now = strong(i);
         if open && !now {
             out.push('*');
-            if v[i - 1].2 { hi = out.len() }
+            if v[i - 1].2 {
+                hi = out.len()
+            }
         }
         let at = out.len();
         if now && !open {
@@ -994,7 +1189,9 @@ pub fn emphasize(text: &str, from: usize, to: usize) -> (String, usize, usize) {
     }
     if open {
         out.push('*');
-        if v.last().is_some_and(|x| x.2) { hi = out.len() }
+        if v.last().is_some_and(|x| x.2) {
+            hi = out.len()
+        }
     }
     (out.into_iter().collect(), lo.unwrap_or(0), hi)
 }
@@ -1022,7 +1219,12 @@ impl TextStyle {
     /// All typefaces used in the text.
     pub fn fonts(&self) -> Vec<String> {
         let mut v = vec![self.font.clone()];
-        v.extend(crate::words::parse(&self.text).1.into_iter().map(|f| f.font));
+        v.extend(
+            crate::words::parse(&self.text)
+                .1
+                .into_iter()
+                .map(|f| f.font),
+        );
         v
     }
     /// Only the letters to draw, without marks.
@@ -1036,7 +1238,10 @@ impl TextStyle {
             return s;
         }
         let s = s.replace(|c| STRONG.contains(&c) || crate::words::is_mark(c), "");
-        let words: Vec<String> = s.split_whitespace().map(|w| w.chars().map(String::from).collect::<Vec<_>>().join("\n")).collect();
+        let words: Vec<String> = s
+            .split_whitespace()
+            .map(|w| w.chars().map(String::from).collect::<Vec<_>>().join("\n"))
+            .collect();
         words.join("\n\n")
     }
 }
@@ -1084,7 +1289,13 @@ pub enum Line {
 }
 
 impl Line {
-    pub const ALL: [(Line, &'static str); 5] = [(Line::Solid, "Plain"), (Line::Dashed, "Dashed"), (Line::Dotted, "Dots"), (Line::Double, "Double"), (Line::Pen, "Pen")];
+    pub const ALL: [(Line, &'static str); 5] = [
+        (Line::Solid, "Plain"),
+        (Line::Dashed, "Dashed"),
+        (Line::Dotted, "Dots"),
+        (Line::Double, "Double"),
+        (Line::Pen, "Pen"),
+    ];
 }
 
 /// Settings of a flash balloon.
@@ -1100,7 +1311,11 @@ pub struct Flash {
 
 impl Default for Flash {
     fn default() -> Self {
-        Flash { gap: 0.6, length: 0.85, rough: 0.6 }
+        Flash {
+            gap: 0.6,
+            length: 0.85,
+            rough: 0.6,
+        }
     }
 }
 
@@ -1185,7 +1400,11 @@ pub enum Aura {
 }
 
 impl Aura {
-    pub const ALL: [(Aura, &'static str); 3] = [(Aura::None, "None"), (Aura::Shadow, "Shadow"), (Aura::Glow, "Glow")];
+    pub const ALL: [(Aura, &'static str); 3] = [
+        (Aura::None, "None"),
+        (Aura::Shadow, "Shadow"),
+        (Aura::Glow, "Glow"),
+    ];
 }
 
 /// The side of a balloon pressed flat against the panel's border.
@@ -1317,7 +1536,11 @@ impl BubbleObj {
             tails: vec![],
             fill,
             stroke,
-            stroke_w: if shape == BubbleShape::Shout { 0.8 } else { 0.5 },
+            stroke_w: if shape == BubbleShape::Shout {
+                0.8
+            } else {
+                0.5
+            },
             auto_size: true,
             seed: 7,
             link: 0,
@@ -1341,24 +1564,143 @@ impl BubbleObj {
 
 /// Ready colour sets for balloons: name, shape, fill, outline, type, line.
 pub const BUBBLE_LOOKS: [(&str, BubbleShape, Rgb, Rgb, Rgb, Line); 18] = [
-    ("Night", BubbleShape::Oval, [34, 38, 66], [240, 220, 120], WHITE, Line::Solid),
-    ("Candy", BubbleShape::Oval, [255, 226, 240], [226, 60, 140], [130, 20, 80], Line::Double),
-    ("Sky", BubbleShape::Oval, [222, 242, 255], [30, 120, 200], [10, 60, 110], Line::Solid),
-    ("Polka dots", BubbleShape::Oval, WHITE, [230, 90, 30], BLACK, Line::Dotted),
-    ("Anger", BubbleShape::Shout, [226, 40, 34], BLACK, WHITE, Line::Solid),
-    ("Hooray", BubbleShape::Shout, [255, 226, 60], [214, 60, 20], [150, 20, 10], Line::Solid),
-    ("Daydream", BubbleShape::Cloud, [232, 224, 255], [110, 80, 190], [70, 40, 140], Line::Solid),
-    ("Computer", BubbleShape::Robot, [20, 34, 30], [60, 220, 120], [120, 255, 160], Line::Solid),
-    ("Little note", BubbleShape::Rect, [255, 250, 226], [150, 110, 60], [90, 60, 30], Line::Dashed),
-    ("Text message", BubbleShape::Rect, [52, 132, 246], [24, 84, 190], WHITE, Line::Solid),
-    ("Monster", BubbleShape::Slime, [150, 90, 200], [60, 20, 100], WHITE, Line::Solid),
-    ("Lava", BubbleShape::Fire, [214, 44, 20], [90, 10, 0], [255, 232, 120], Line::Solid),
-    ("Magic", BubbleShape::Star, [104, 70, 190], [255, 214, 90], WHITE, Line::Solid),
+    (
+        "Night",
+        BubbleShape::Oval,
+        [34, 38, 66],
+        [240, 220, 120],
+        WHITE,
+        Line::Solid,
+    ),
+    (
+        "Candy",
+        BubbleShape::Oval,
+        [255, 226, 240],
+        [226, 60, 140],
+        [130, 20, 80],
+        Line::Double,
+    ),
+    (
+        "Sky",
+        BubbleShape::Oval,
+        [222, 242, 255],
+        [30, 120, 200],
+        [10, 60, 110],
+        Line::Solid,
+    ),
+    (
+        "Polka dots",
+        BubbleShape::Oval,
+        WHITE,
+        [230, 90, 30],
+        BLACK,
+        Line::Dotted,
+    ),
+    (
+        "Anger",
+        BubbleShape::Shout,
+        [226, 40, 34],
+        BLACK,
+        WHITE,
+        Line::Solid,
+    ),
+    (
+        "Hooray",
+        BubbleShape::Shout,
+        [255, 226, 60],
+        [214, 60, 20],
+        [150, 20, 10],
+        Line::Solid,
+    ),
+    (
+        "Daydream",
+        BubbleShape::Cloud,
+        [232, 224, 255],
+        [110, 80, 190],
+        [70, 40, 140],
+        Line::Solid,
+    ),
+    (
+        "Computer",
+        BubbleShape::Robot,
+        [20, 34, 30],
+        [60, 220, 120],
+        [120, 255, 160],
+        Line::Solid,
+    ),
+    (
+        "Little note",
+        BubbleShape::Rect,
+        [255, 250, 226],
+        [150, 110, 60],
+        [90, 60, 30],
+        Line::Dashed,
+    ),
+    (
+        "Text message",
+        BubbleShape::Rect,
+        [52, 132, 246],
+        [24, 84, 190],
+        WHITE,
+        Line::Solid,
+    ),
+    (
+        "Monster",
+        BubbleShape::Slime,
+        [150, 90, 200],
+        [60, 20, 100],
+        WHITE,
+        Line::Solid,
+    ),
+    (
+        "Lava",
+        BubbleShape::Fire,
+        [214, 44, 20],
+        [90, 10, 0],
+        [255, 232, 120],
+        Line::Solid,
+    ),
+    (
+        "Magic",
+        BubbleShape::Star,
+        [104, 70, 190],
+        [255, 214, 90],
+        WHITE,
+        Line::Solid,
+    ),
     ("Pen", BubbleShape::Oval, WHITE, BLACK, BLACK, Line::Pen),
-    ("Narrator", BubbleShape::Caption, WHITE, BLACK, BLACK, Line::Solid),
-    ("Bare words", BubbleShape::Caption, WHITE, BLACK, BLACK, Line::Solid),
-    ("Sunset", BubbleShape::Oval, [255, 246, 214], [214, 90, 90], [110, 30, 60], Line::Solid),
-    ("Telephone", BubbleShape::Radio, [232, 246, 255], [20, 60, 110], [10, 40, 80], Line::Solid),
+    (
+        "Narrator",
+        BubbleShape::Caption,
+        WHITE,
+        BLACK,
+        BLACK,
+        Line::Solid,
+    ),
+    (
+        "Bare words",
+        BubbleShape::Caption,
+        WHITE,
+        BLACK,
+        BLACK,
+        Line::Solid,
+    ),
+    (
+        "Sunset",
+        BubbleShape::Oval,
+        [255, 246, 214],
+        [214, 90, 90],
+        [110, 30, 60],
+        Line::Solid,
+    ),
+    (
+        "Telephone",
+        BubbleShape::Radio,
+        [232, 246, 255],
+        [20, 60, 110],
+        [10, 40, 80],
+        Line::Solid,
+    ),
 ];
 
 impl BubbleObj {
@@ -1366,23 +1708,34 @@ impl BubbleObj {
     pub fn wear(&mut self, like: &BubbleObj) {
         let mut b = like.clone();
         (b.text.text, b.text.vertical) = (std::mem::take(&mut self.text.text), self.text.vertical);
-        (b.link, b.press, b.text_at, b.auto_size) = (self.link, self.press, self.text_at, self.auto_size);
+        (b.link, b.press, b.text_at, b.auto_size) =
+            (self.link, self.press, self.text_at, self.auto_size);
         b.tails = std::mem::take(&mut self.tails);
         if let Some(t) = like.tails.first() {
-            b.tails.iter_mut().for_each(|x| (x.kind, x.width, x.sharp) = (t.kind, t.width, t.sharp));
+            b.tails
+                .iter_mut()
+                .for_each(|x| (x.kind, x.width, x.sharp) = (t.kind, t.width, t.sharp));
         }
         *self = b;
     }
 
     pub fn look(i: usize, text: &str) -> Self {
         let (name, shape, fill, stroke, ink, line) = BUBBLE_LOOKS[i];
-        let mut b = BubbleObj { fill, stroke, line, ..BubbleObj::new(shape, text) };
+        let mut b = BubbleObj {
+            fill,
+            stroke,
+            line,
+            ..BubbleObj::new(shape, text)
+        };
         b.text.color = ink;
         b.stroke_w = b.stroke_w.max(0.55);
         match name {
             "Narrator" => (b.aura, b.aura_color, b.aura_size) = (Aura::Shadow, [230, 90, 50], 1.4),
             "Bare words" => (b.fill_opacity, b.stroke_w) = (0.0, 0.0),
-            "Sunset" => (b.fade, b.aura, b.aura_color, b.aura_size) = (Some([255, 176, 150]), Aura::Glow, [255, 150, 90], 2.0),
+            "Sunset" => {
+                (b.fade, b.aura, b.aura_color, b.aura_size) =
+                    (Some([255, 176, 150]), Aura::Glow, [255, 150, 90], 2.0)
+            }
             _ => {}
         }
         b
@@ -1441,7 +1794,20 @@ pub struct Deco {
 
 impl Default for Deco {
     fn default() -> Self {
-        Deco { depth: Depth::None, depth_color: BLACK, depth_size: 1.0, depth_dir: 45.0, fill: Fill::Solid, fill2: WHITE, hollow: false, warp: Warp::None, warp_k: 0.5, wild: 0.0, rough: 0.0, seed: 1 }
+        Deco {
+            depth: Depth::None,
+            depth_color: BLACK,
+            depth_size: 1.0,
+            depth_dir: 45.0,
+            fill: Fill::Solid,
+            fill2: WHITE,
+            hollow: false,
+            warp: Warp::None,
+            warp_k: 0.5,
+            wild: 0.0,
+            rough: 0.0,
+            seed: 1,
+        }
     }
 }
 
@@ -1460,7 +1826,12 @@ pub enum Depth {
 }
 
 impl Depth {
-    pub const ALL: [(Depth, &'static str); 4] = [(Depth::None, "None"), (Depth::Shadow, "Shadow"), (Depth::Block, "3D block"), (Depth::Glow, "Glow")];
+    pub const ALL: [(Depth, &'static str); 4] = [
+        (Depth::None, "None"),
+        (Depth::Shadow, "Shadow"),
+        (Depth::Block, "3D block"),
+        (Depth::Glow, "Glow"),
+    ];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1472,7 +1843,12 @@ pub enum Fill {
 }
 
 impl Fill {
-    pub const ALL: [(Fill, &'static str); 4] = [(Fill::Solid, "One colour"), (Fill::Fade, "Gradient"), (Fill::Dots, "Print dots"), (Fill::Stripes, "Stripes")];
+    pub const ALL: [(Fill, &'static str); 4] = [
+        (Fill::Solid, "One colour"),
+        (Fill::Fade, "Gradient"),
+        (Fill::Dots, "Print dots"),
+        (Fill::Stripes, "Stripes"),
+    ];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1488,8 +1864,15 @@ pub enum Warp {
 }
 
 impl Warp {
-    pub const ALL: [(Warp, &'static str); 7] =
-        [(Warp::None, "None"), (Warp::Wave, "Wave"), (Warp::Ripple, "Small waves"), (Warp::Bulge, "Bulge"), (Warp::Rise, "Uphill"), (Warp::Arch, "Arch"), (Warp::Distance, "Into the distance")];
+    pub const ALL: [(Warp, &'static str); 7] = [
+        (Warp::None, "None"),
+        (Warp::Wave, "Wave"),
+        (Warp::Ripple, "Small waves"),
+        (Warp::Bulge, "Bulge"),
+        (Warp::Rise, "Uphill"),
+        (Warp::Arch, "Arch"),
+        (Warp::Distance, "Into the distance"),
+    ];
 }
 
 /// A look of letters: an example of them together with its size, to which all widths belong.
@@ -1519,14 +1902,27 @@ impl TextObj {
     /// Roughly how high one letter is, in mm.
     pub fn letter(&self, size: P) -> f32 {
         let lines = self.text.text.lines().count().max(1) as f32;
-        (if self.stretch { size[1] / lines } else { self.text.size_pt * crate::text::PT * 0.7 }).max(0.1)
+        (if self.stretch {
+            size[1] / lines
+        } else {
+            self.text.size_pt * crate::text::PT * 0.7
+        })
+        .max(0.1)
     }
 
     /// Takes over the look of other letters. The words, their size and place stay.
     pub fn wear(&mut self, like: &Letters, size: P) {
         let k = self.letter(size) / like.obj.letter(like.size);
         let mut t = like.obj.clone();
-        t.text = TextStyle { text: std::mem::take(&mut self.text.text), size_pt: self.text.size_pt, align: self.text.align, vertical: self.text.vertical, arc: self.text.arc, line_h: self.text.line_h, ..t.text };
+        t.text = TextStyle {
+            text: std::mem::take(&mut self.text.text),
+            size_pt: self.text.size_pt,
+            align: self.text.align,
+            vertical: self.text.vertical,
+            arc: self.text.arc,
+            line_h: self.text.line_h,
+            ..t.text
+        };
         (t.stretch, t.fit) = (self.stretch, self.fit);
         t.burst &= t.stretch;
         for w in [&mut t.outline_w, &mut t.outline2_w, &mut t.deco.depth_size] {
@@ -1537,7 +1933,10 @@ impl TextObj {
 
     pub fn plain(text: &str) -> Self {
         TextObj {
-            text: TextStyle { caps: false, ..TextStyle::new(text, "Comic Neue Bold", 14.0) },
+            text: TextStyle {
+                caps: false,
+                ..TextStyle::new(text, "Comic Neue Bold", 14.0)
+            },
             outline: WHITE,
             outline_w: 0.0,
             outline2: BLACK,
@@ -1593,14 +1992,31 @@ impl StrokeObj {
             .map(|i| i as f32 / (n - 1).max(1) as f32 * (m - 1) as f32)
             .map(|x| (x as usize, x.fract()))
             .map(|(i, t)| self.wide[i] + (self.wide[(i + 1).min(m - 1)] - self.wide[i]) * t)
-            .map(|k| if k.is_finite() { k.clamp(0.0, 20.0) } else { 1.0 })
+            .map(|k| {
+                if k.is_finite() {
+                    k.clamp(0.0, 20.0)
+                } else {
+                    1.0
+                }
+            })
             .collect()
     }
 }
 
 impl Default for StrokeObj {
     fn default() -> Self {
-        StrokeObj { pts: vec![], width: 1.6, color: BLACK, taper: false, nib: Nib::Pen, sharp: false, cut: [false; 2], area: vec![], wide: vec![], knots: false }
+        StrokeObj {
+            pts: vec![],
+            width: 1.6,
+            color: BLACK,
+            taper: false,
+            nib: Nib::Pen,
+            sharp: false,
+            cut: [false; 2],
+            area: vec![],
+            wide: vec![],
+            knots: false,
+        }
     }
 }
 
@@ -1624,7 +2040,16 @@ pub enum Nib {
 }
 
 impl Nib {
-    pub const ALL: [(Nib, &'static str); 8] = [(Nib::Pen, "Pen"), (Nib::Pencil, "Pencil"), (Nib::Marker, "Marker"), (Nib::Chalk, "Chalk"), (Nib::Flat, "Calligraphy"), (Nib::Hatch, "Hatching"), (Nib::Dots, "Dotted line"), (Nib::Dashes, "Dashed line")];
+    pub const ALL: [(Nib, &'static str); 8] = [
+        (Nib::Pen, "Pen"),
+        (Nib::Pencil, "Pencil"),
+        (Nib::Marker, "Marker"),
+        (Nib::Chalk, "Chalk"),
+        (Nib::Flat, "Calligraphy"),
+        (Nib::Hatch, "Hatching"),
+        (Nib::Dots, "Dotted line"),
+        (Nib::Dashes, "Dashed line"),
+    ];
 
     fn is_pen(&self) -> bool {
         *self == Nib::Pen
@@ -1677,7 +2102,11 @@ pub enum Taper {
 }
 
 impl Taper {
-    pub const ALL: [(Taper, &'static str); 3] = [(Taper::Inner, "Sharp near the middle"), (Taper::Both, "Sharp at both ends"), (Taper::Outer, "Sharp outside")];
+    pub const ALL: [(Taper, &'static str); 3] = [
+        (Taper::Inner, "Sharp near the middle"),
+        (Taper::Both, "Sharp at both ends"),
+        (Taper::Outer, "Sharp outside"),
+    ];
 }
 
 /// What a ray is made of.
@@ -1691,7 +2120,12 @@ pub enum Stamp {
 }
 
 impl Stamp {
-    pub const ALL: [(Stamp, &'static str); 4] = [(Stamp::Line, "Dashes"), (Stamp::Circle, "Circles"), (Stamp::Star, "Stars"), (Stamp::Heart, "Hearts")];
+    pub const ALL: [(Stamp, &'static str); 4] = [
+        (Stamp::Line, "Dashes"),
+        (Stamp::Circle, "Circles"),
+        (Stamp::Star, "Stars"),
+        (Stamp::Heart, "Hearts"),
+    ];
 }
 
 /// Extra settings of the rays around a centre.
@@ -1723,29 +2157,198 @@ pub struct Rays {
 
 impl Default for Rays {
     fn default() -> Self {
-        Rays { group: 0, gap: 3, jags: 0, jag: 0.3, rough: 0.35, bend: 0.0, reach: 1.0, sides: 0, taper: Taper::Inner, stamp: Stamp::Line, dots: false, ground: None }
+        Rays {
+            group: 0,
+            gap: 3,
+            jags: 0,
+            jag: 0.3,
+            rough: 0.35,
+            bend: 0.0,
+            reach: 1.0,
+            sides: 0,
+            taper: Taper::Inner,
+            stamp: Stamp::Line,
+            dots: false,
+            ground: None,
+        }
     }
 }
 
 /// Special effects ready to insert.
 pub fn effects() -> Vec<(&'static str, ToneObj)> {
-    let e = |pitch, from, to, color, rays| ToneObj { pitch, from, to, color, rays, ..ToneObj::new(ToneKind::Focus) };
+    let e = |pitch, from, to, color, rays| ToneObj {
+        pitch,
+        from,
+        to,
+        color,
+        rays,
+        ..ToneObj::new(ToneKind::Focus)
+    };
     let d = Rays::default;
     vec![
         ("Focus", e(2.0, 0.3, 0.5, BLACK, d())),
-        ("Scattered", e(1.6, 0.25, 0.4, BLACK, Rays { group: 6, gap: 5, ..d() })),
+        (
+            "Scattered",
+            e(
+                1.6,
+                0.25,
+                0.4,
+                BLACK,
+                Rays {
+                    group: 6,
+                    gap: 5,
+                    ..d()
+                },
+            ),
+        ),
         ("Dark", e(2.2, 0.2, 0.95, BLACK, Rays { rough: 0.5, ..d() })),
-        ("Dense with teeth", e(1.1, 0.45, 0.45, BLACK, Rays { jags: 14, jag: 0.35, rough: 0.05, ..d() })),
-        ("Glow", e(5.0, 0.05, 0.35, [255, 205, 60], Rays { taper: Taper::Both, reach: 0.75, rough: 0.6, ..d() })),
-        ("Explosion", e(3.0, 0.2, 0.9, [226, 60, 20], Rays { jags: 12, jag: 0.4, rough: 0.1, ground: Some([255, 226, 70]), ..d() })),
-        ("Sun", e(30.0, -0.25, 0.25, [255, 200, 50], Rays { rough: 0.0, ..d() })),
-        ("Whirl", e(6.0, -0.15, 0.6, [90, 70, 200], Rays { bend: 0.8, rough: 0.15, ..d() })),
-        ("Dotted flower", e(1.6, 0.2, 0.95, [226, 60, 140], Rays { jags: 8, jag: 0.45, rough: 0.05, dots: true, ..d() })),
-        ("Stars", e(26.0, 0.1, 0.5, [255, 190, 30], Rays { stamp: Stamp::Star, rough: 0.3, ..d() })),
-        ("Little hearts", e(26.0, 0.1, 0.5, [236, 70, 120], Rays { stamp: Stamp::Heart, rough: 0.3, ..d() })),
-        ("Bubbles", e(22.0, 0.05, 0.5, [70, 170, 230], Rays { stamp: Stamp::Circle, rough: 0.4, ..d() })),
-        ("Speed", ToneObj { from: 0.2, to: 0.6, ..ToneObj::new(ToneKind::Speed) }),
-        ("Rain", ToneObj { pitch: 3.0, angle: 105.0, from: 0.1, to: 0.12, color: [60, 120, 190], ..ToneObj::new(ToneKind::Speed) }),
+        (
+            "Dense with teeth",
+            e(
+                1.1,
+                0.45,
+                0.45,
+                BLACK,
+                Rays {
+                    jags: 14,
+                    jag: 0.35,
+                    rough: 0.05,
+                    ..d()
+                },
+            ),
+        ),
+        (
+            "Glow",
+            e(
+                5.0,
+                0.05,
+                0.35,
+                [255, 205, 60],
+                Rays {
+                    taper: Taper::Both,
+                    reach: 0.75,
+                    rough: 0.6,
+                    ..d()
+                },
+            ),
+        ),
+        (
+            "Explosion",
+            e(
+                3.0,
+                0.2,
+                0.9,
+                [226, 60, 20],
+                Rays {
+                    jags: 12,
+                    jag: 0.4,
+                    rough: 0.1,
+                    ground: Some([255, 226, 70]),
+                    ..d()
+                },
+            ),
+        ),
+        (
+            "Sun",
+            e(
+                30.0,
+                -0.25,
+                0.25,
+                [255, 200, 50],
+                Rays { rough: 0.0, ..d() },
+            ),
+        ),
+        (
+            "Whirl",
+            e(
+                6.0,
+                -0.15,
+                0.6,
+                [90, 70, 200],
+                Rays {
+                    bend: 0.8,
+                    rough: 0.15,
+                    ..d()
+                },
+            ),
+        ),
+        (
+            "Dotted flower",
+            e(
+                1.6,
+                0.2,
+                0.95,
+                [226, 60, 140],
+                Rays {
+                    jags: 8,
+                    jag: 0.45,
+                    rough: 0.05,
+                    dots: true,
+                    ..d()
+                },
+            ),
+        ),
+        (
+            "Stars",
+            e(
+                26.0,
+                0.1,
+                0.5,
+                [255, 190, 30],
+                Rays {
+                    stamp: Stamp::Star,
+                    rough: 0.3,
+                    ..d()
+                },
+            ),
+        ),
+        (
+            "Little hearts",
+            e(
+                26.0,
+                0.1,
+                0.5,
+                [236, 70, 120],
+                Rays {
+                    stamp: Stamp::Heart,
+                    rough: 0.3,
+                    ..d()
+                },
+            ),
+        ),
+        (
+            "Bubbles",
+            e(
+                22.0,
+                0.05,
+                0.5,
+                [70, 170, 230],
+                Rays {
+                    stamp: Stamp::Circle,
+                    rough: 0.4,
+                    ..d()
+                },
+            ),
+        ),
+        (
+            "Speed",
+            ToneObj {
+                from: 0.2,
+                to: 0.6,
+                ..ToneObj::new(ToneKind::Speed)
+            },
+        ),
+        (
+            "Rain",
+            ToneObj {
+                pitch: 3.0,
+                angle: 105.0,
+                from: 0.1,
+                to: 0.12,
+                color: [60, 120, 190],
+                ..ToneObj::new(ToneKind::Speed)
+            },
+        ),
     ]
 }
 
@@ -1773,7 +2376,11 @@ pub struct ToneObj {
 
 /// Ready tones of dots and lines.
 pub fn tones() -> Vec<(&'static str, ToneObj)> {
-    let dots = |k: ToneKind, from: f32, to: f32| ToneObj { from, to, ..ToneObj::new(k) };
+    let dots = |k: ToneKind, from: f32, to: f32| ToneObj {
+        from,
+        to,
+        ..ToneObj::new(k)
+    };
     vec![
         ("Light dots", dots(ToneKind::Dots, 0.12, 0.12)),
         ("Medium dots", dots(ToneKind::Dots, 0.3, 0.3)),
@@ -1783,21 +2390,40 @@ pub fn tones() -> Vec<(&'static str, ToneObj)> {
         ("Hatching", dots(ToneKind::Lines, 0.25, 0.25)),
         ("Line gradient", dots(ToneKind::Lines, 0.05, 0.6)),
         ("Crosshatch", dots(ToneKind::Cross, 0.25, 0.25)),
-        ("Grain", ToneObj { pitch: 0.9, ..dots(ToneKind::Grain, 0.18, 0.18) }),
+        (
+            "Grain",
+            ToneObj {
+                pitch: 0.9,
+                ..dots(ToneKind::Grain, 0.18, 0.18)
+            },
+        ),
     ]
 }
 
 impl ToneObj {
     /// The name of the ready effect it was made from, or of its kind.
     pub fn title(&self) -> &'static str {
-        let bare = |t: &ToneObj| ToneObj { seed: 0, center: [0.5; 2], area: vec![], ..t.clone() };
+        let bare = |t: &ToneObj| ToneObj {
+            seed: 0,
+            center: [0.5; 2],
+            area: vec![],
+            ..t.clone()
+        };
         let me = bare(self);
-        effects().into_iter().chain(tones()).find(|(_, t)| bare(t) == me).map(|x| x.0)
-            .or_else(|| ToneKind::ALL.iter().find(|k| k.0 == self.kind).map(|k| k.1)).unwrap_or("Screentone")
+        effects()
+            .into_iter()
+            .chain(tones())
+            .find(|(_, t)| bare(t) == me)
+            .map(|x| x.0)
+            .or_else(|| ToneKind::ALL.iter().find(|k| k.0 == self.kind).map(|k| k.1))
+            .unwrap_or("Screentone")
     }
     /// A printing grid: a tone that may give moiré with another one.
     pub fn is_screen(&self) -> bool {
-        matches!(self.kind, ToneKind::Dots | ToneKind::Lines | ToneKind::Cross)
+        matches!(
+            self.kind,
+            ToneKind::Dots | ToneKind::Lines | ToneKind::Cross
+        )
     }
     /// Density in lines per inch, as printers and Clip Studio give it.
     pub fn lpi(&self) -> f32 {
@@ -1805,15 +2431,30 @@ impl ToneObj {
     }
     /// Outline in page millimetres for a panel with the given rectangle.
     pub fn outline(&self, r: Rect) -> Vec<P> {
-        self.area.iter().map(|p| [r.x0 + p[0] * r.w(), r.y0 + p[1] * r.h()]).collect()
+        self.area
+            .iter()
+            .map(|p| [r.x0 + p[0] * r.w(), r.y0 + p[1] * r.h()])
+            .collect()
     }
     pub fn set_outline(&mut self, pts: &[P], r: Rect) {
-        self.area = pts.iter().map(|p| [(p[0] - r.x0) / r.w().max(0.01), (p[1] - r.y0) / r.h().max(0.01)]).collect();
+        self.area = pts
+            .iter()
+            .map(|p| {
+                [
+                    (p[0] - r.x0) / r.w().max(0.01),
+                    (p[1] - r.y0) / r.h().max(0.01),
+                ]
+            })
+            .collect();
     }
     pub fn new(kind: ToneKind) -> Self {
         ToneObj {
             kind,
-            pitch: if matches!(kind, ToneKind::Speed | ToneKind::Focus) { 2.0 } else { 1.2 },
+            pitch: if matches!(kind, ToneKind::Speed | ToneKind::Focus) {
+                2.0
+            } else {
+                1.2
+            },
             angle: if kind == ToneKind::Speed { 0.0 } else { 45.0 },
             from: 0.3,
             to: 0.3,
@@ -1866,8 +2507,12 @@ impl Project {
             p.panels.iter().filter_map(|k| k.fill).for_each(&mut add);
             for o in p.all_objects() {
                 match &o.kind {
-                    Kind::Character(c) => [c.top, c.bottom, c.hair_color].into_iter().for_each(&mut add),
-                    Kind::Bubble(b) => [b.fill, b.stroke, b.text.color].into_iter().for_each(&mut add),
+                    Kind::Character(c) => [c.top, c.bottom, c.hair_color]
+                        .into_iter()
+                        .for_each(&mut add),
+                    Kind::Bubble(b) => [b.fill, b.stroke, b.text.color]
+                        .into_iter()
+                        .for_each(&mut add),
                     Kind::Text(t) => {
                         [t.text.color, t.outline].into_iter().for_each(&mut add);
                         if t.deco.fill != Fill::Solid {
@@ -1888,22 +2533,38 @@ impl Project {
     /// Repairs a file damaged or edited by hand: impossible sizes and repeated numbers.
     /// The pages of the comic and then the patterns, which are pages too.
     pub fn every_page(&self) -> impl Iterator<Item = &Page> {
-        self.pages.iter().chain(self.patterns.iter().map(|p| &p.page))
+        self.pages
+            .iter()
+            .chain(self.patterns.iter().map(|p| &p.page))
     }
     pub fn every_page_mut(&mut self) -> impl Iterator<Item = &mut Page> {
-        self.pages.iter_mut().chain(self.patterns.iter_mut().map(|p| &mut p.page))
+        self.pages
+            .iter_mut()
+            .chain(self.patterns.iter_mut().map(|p| &mut p.page))
     }
     pub fn mend(&mut self) {
         // A page of the comic does not repeat like a tile.
         self.pages.iter_mut().for_each(|p| p.wrap = None);
         // A pattern has no panels; what lies in one comes out, so that it shows.
         for p in self.patterns.iter_mut().map(|p| &mut p.page) {
-            for l in std::mem::take(&mut p.panels).into_iter().flat_map(|k| k.layers) {
-                p.objects.extend(l.objects.into_iter().map(|o| Object { loose: l.name.clone(), ..o }));
+            for l in std::mem::take(&mut p.panels)
+                .into_iter()
+                .flat_map(|k| k.layers)
+            {
+                p.objects.extend(l.objects.into_iter().map(|o| Object {
+                    loose: l.name.clone(),
+                    ..o
+                }));
             }
         }
         let good = |v: f32| v.is_finite() && v.abs() < 1e5;
-        let within = |v: &mut f32, lo: f32, hi: f32, other: f32| *v = if v.is_finite() { v.clamp(lo, hi) } else { other };
+        let within = |v: &mut f32, lo: f32, hi: f32, other: f32| {
+            *v = if v.is_finite() {
+                v.clamp(lo, hi)
+            } else {
+                other
+            }
+        };
         let mut seen = std::collections::HashSet::new();
         reserve_ids(self.max_id());
         // Projects from before version 2 have Polish names of layers and objects.
@@ -1915,7 +2576,11 @@ impl Project {
                 seen.insert(*id);
             }
         };
-        for p in self.pages.iter_mut().chain(self.patterns.iter_mut().map(|p| &mut p.page)) {
+        for p in self
+            .pages
+            .iter_mut()
+            .chain(self.patterns.iter_mut().map(|p| &mut p.page))
+        {
             own(&mut p.id);
             within(&mut p.w, 10.0, 5000.0, 210.0);
             within(&mut p.h, 10.0, 60000.0, 297.0);
@@ -1925,11 +2590,16 @@ impl Project {
             within(&mut p.gutter_x, 0.0, 500.0, 4.0);
             within(&mut p.gutter_y, 0.0, 500.0, 4.0);
             p.fades.retain(|f| good(f.y) && good(f.len));
-            p.panels.retain(|k| k.poly.len() >= 3 && k.poly.iter().flatten().all(|v| good(*v)) && crate::geom::area(&k.poly).abs() > 0.01);
+            p.panels.retain(|k| {
+                k.poly.len() >= 3
+                    && k.poly.iter().flatten().all(|v| good(*v))
+                    && crate::geom::area(&k.poly).abs() > 0.01
+            });
             for k in p.panels.iter_mut().filter(|k| !k.arcs.is_empty()) {
                 let (mut from, n) = (0, k.poly.len());
                 k.arcs.retain(|a| {
-                    let ok = *a >= from && a.checked_add(crate::curve::STEPS).is_some_and(|b| b <= n);
+                    let ok =
+                        *a >= from && a.checked_add(crate::curve::STEPS).is_some_and(|b| b <= n);
                     from = if ok { a + crate::curve::STEPS } else { from };
                     ok
                 });
@@ -1939,14 +2609,25 @@ impl Project {
                 within(&mut k.border_w, 0.0, 100.0, 0.8);
                 within(&mut k.radius, 0.0, 1000.0, 0.0);
             }
-            let fix = |o: &Object| o.pos.iter().chain(&o.size).chain([&o.rot, &o.opacity]).all(|v| good(*v)) && o.size.iter().all(|v| *v > 0.0);
+            let fix = |o: &Object| {
+                o.pos
+                    .iter()
+                    .chain(&o.size)
+                    .chain([&o.rot, &o.opacity])
+                    .all(|v| good(*v))
+                    && o.size.iter().all(|v| *v > 0.0)
+            };
             p.objects.retain(fix);
-            p.panels.iter_mut().flat_map(|k| &mut k.layers).chain(p.spare.iter_mut().flatten()).for_each(|l| {
-                l.objects.retain(fix);
-                if old && let Some(n) = crate::i18n::english(&l.name) {
-                    l.name = n.into();
-                }
-            });
+            p.panels
+                .iter_mut()
+                .flat_map(|k| &mut k.layers)
+                .chain(p.spare.iter_mut().flatten())
+                .for_each(|l| {
+                    l.objects.retain(fix);
+                    if old && let Some(n) = crate::i18n::english(&l.name) {
+                        l.name = n.into();
+                    }
+                });
             for o in p.all_objects_mut() {
                 own(&mut o.id);
                 if old && let Some(n) = crate::i18n::english(&o.name) {
@@ -1964,12 +2645,16 @@ impl Project {
                 }
                 if let Kind::Stroke(s) = &mut o.kind {
                     s.pts.retain(|p| p.iter().all(|v| good(*v)));
-                    s.area.iter_mut().for_each(|v| v.retain(|p| p.iter().all(|v| good(*v))));
+                    s.area
+                        .iter_mut()
+                        .for_each(|v| v.retain(|p| p.iter().all(|v| good(*v))));
                     within(&mut s.width, 0.0, 200.0, 1.6);
                 }
                 if let Kind::Solid(s) = &mut o.kind {
                     s.dims.iter_mut().for_each(|v| within(v, 0.05, 20.0, 1.0));
-                    s.turn.iter_mut().for_each(|v| within(v, -360.0, 360.0, 0.0));
+                    s.turn
+                        .iter_mut()
+                        .for_each(|v| within(v, -360.0, 360.0, 0.0));
                     within(&mut s.depth, 0.0, 1.0, 0.3);
                     within(&mut s.line, 0.0, 20.0, 0.5);
                 }
@@ -1990,18 +2675,33 @@ impl Project {
         }
     }
     pub fn max_id(&self) -> u64 {
-        let all = self.every_page().flat_map(|p| [p.id].into_iter().chain(p.panels.iter().map(|k| k.id)).chain(p.all_objects().map(|o| o.id)));
+        let all = self.every_page().flat_map(|p| {
+            [p.id]
+                .into_iter()
+                .chain(p.panels.iter().map(|k| k.id))
+                .chain(p.all_objects().map(|o| o.id))
+        });
         all.filter(|id| *id < BIG_ID).max().unwrap_or(0)
     }
     pub fn used_assets(&self) -> std::collections::BTreeSet<String> {
         self.every_page()
-            .flat_map(|p| p.objects.iter().chain(p.panels.iter().flat_map(|k| k.objects())).chain(p.spare.iter().flatten().flat_map(|l| &l.objects)))
+            .flat_map(|p| {
+                p.objects
+                    .iter()
+                    .chain(p.panels.iter().flat_map(|k| k.objects()))
+                    .chain(p.spare.iter().flatten().flat_map(|l| &l.objects))
+            })
             .flat_map(|o| match &o.kind {
                 Kind::Image(i) => [Some(i.asset.clone()), i.origin.clone()],
                 _ => [None, None],
             })
             .flatten()
-            .chain(self.patterns.iter().map(|p| p.asset.clone()).filter(|a| !a.is_empty()))
+            .chain(
+                self.patterns
+                    .iter()
+                    .map(|p| p.asset.clone())
+                    .filter(|a| !a.is_empty()),
+            )
             .collect()
     }
 }
@@ -2013,10 +2713,25 @@ mod tests {
     #[test]
     fn one_setting_of_the_look_is_carried_alone() {
         let a = Some(Sketch::default());
-        let b = Some(Sketch { rough: 2.0, ..Sketch::default() });
-        let mut other = Some(Sketch { fill: Hatch::Solid, seed: 9, ..Sketch::default() });
+        let b = Some(Sketch {
+            rough: 2.0,
+            ..Sketch::default()
+        });
+        let mut other = Some(Sketch {
+            fill: Hatch::Solid,
+            seed: 9,
+            ..Sketch::default()
+        });
         Sketch::carry(&a, &b, &mut other);
-        assert_eq!(other, Some(Sketch { rough: 2.0, fill: Hatch::Solid, seed: 9, ..Sketch::default() }));
+        assert_eq!(
+            other,
+            Some(Sketch {
+                rough: 2.0,
+                fill: Hatch::Solid,
+                seed: 9,
+                ..Sketch::default()
+            })
+        );
         Sketch::carry(&a, &None, &mut other);
         assert!(other.is_none());
         Sketch::carry(&None, &b, &mut other);
@@ -2026,7 +2741,10 @@ mod tests {
     #[test]
     fn a_circle_follows_the_hand_into_a_new_pose() {
         use crate::assets::{CharSpec, Pose, parts};
-        let mut c = CharSpec { pose: Pose::Run, ..CharSpec::default() };
+        let mut c = CharSpec {
+            pose: Pose::Run,
+            ..CharSpec::default()
+        };
         let hand = |c: &CharSpec| parts(c).iter().find(|p| p.0 == "Right hand").unwrap().1;
         let mut o = Object::new("x", [50.0; 2], [40.0, 80.0], Kind::Character(c.clone()));
         o.spots = vec![hand(&c), [0.1, 0.2, 0.3]];
@@ -2038,8 +2756,16 @@ mod tests {
     #[test]
     fn turning_into_an_animal_keeps_the_feet_and_comes_back() {
         let person = crate::assets::cast()[1].1.clone();
-        let cat = crate::assets::CharSpec { pet: Some(crate::pets::cast()[0].1.clone()), ..person.clone() };
-        let mut o = Object::new("", [50.0, 60.0], [40.0, 80.0], Kind::Character(person.clone()));
+        let cat = crate::assets::CharSpec {
+            pet: Some(crate::pets::cast()[0].1.clone()),
+            ..person.clone()
+        };
+        let mut o = Object::new(
+            "",
+            [50.0, 60.0],
+            [40.0, 80.0],
+            Kind::Character(person.clone()),
+        );
         o.rot = 30.0;
         let feet = o.to_page([0.0, 40.0]);
         o.dress(cat);
@@ -2052,21 +2778,43 @@ mod tests {
 
     #[test]
     fn old_polish_projects_get_english_names() {
-        let mut p = Project { version: 1, ..Project::new("x") };
+        let mut p = Project {
+            version: 1,
+            ..Project::new("x")
+        };
         let k = &mut p.pages[0].panels[0];
         k.layers[0].name = "Tło".into();
-        let mut o = Object::new("Dymek", [1.0, 1.0], [30.0, 20.0], Kind::Character(crate::assets::cast()[0].1.clone()));
+        let mut o = Object::new(
+            "Dymek",
+            [1.0, 1.0],
+            [30.0, 20.0],
+            Kind::Character(crate::assets::cast()[0].1.clone()),
+        );
         o.id = new_id();
         k.layers[0].objects.push(o);
         p.mend();
         let k = &p.pages[0].panels[0];
-        assert_eq!((k.layers[0].name.as_str(), k.layers[0].objects[0].name.as_str()), ("Background", "Balloon"));
+        assert_eq!(
+            (
+                k.layers[0].name.as_str(),
+                k.layers[0].objects[0].name.as_str()
+            ),
+            ("Background", "Balloon")
+        );
     }
 
     #[test]
     fn a_stamp_does_not_vanish_when_its_edge_becomes_straight() {
-        let mut o = Object::new("stamp", [20.0, 4.0], [10.0, 8.0], Kind::Stroke(StrokeObj::default()));
-        o.follow_edge(Rect::new(10.0, 0.0, 30.0, 8.0), Rect::new(10.0, 0.0, 50.0, 0.0));
+        let mut o = Object::new(
+            "stamp",
+            [20.0, 4.0],
+            [10.0, 8.0],
+            Kind::Stroke(StrokeObj::default()),
+        );
+        o.follow_edge(
+            Rect::new(10.0, 0.0, 30.0, 8.0),
+            Rect::new(10.0, 0.0, 50.0, 0.0),
+        );
         assert_eq!((o.pos, o.size), ([30.0, 4.0], [20.0, 8.0]));
     }
 
@@ -2074,11 +2822,18 @@ mod tests {
     fn effects_keep_their_own_names() {
         let mut names = std::collections::HashSet::new();
         for (name, t) in effects().into_iter().chain(tones()) {
-            let moved = ToneObj { center: [0.2, 0.7], seed: 9, ..t };
+            let moved = ToneObj {
+                center: [0.2, 0.7],
+                seed: 9,
+                ..t
+            };
             assert_eq!(moved.title(), name);
             // An older comic, in which the effect has only the name of its kind.
             let kind = ToneKind::ALL.iter().find(|k| k.0 == moved.kind).unwrap().1;
-            assert_eq!(Object::new(kind, [0.0; 2], [1.0; 2], Kind::Tone(moved)).title(), name);
+            assert_eq!(
+                Object::new(kind, [0.0; 2], [1.0; 2], Kind::Tone(moved)).title(),
+                name
+            );
             assert!(names.insert(name), "{name}");
         }
     }

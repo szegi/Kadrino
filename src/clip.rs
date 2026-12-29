@@ -10,7 +10,9 @@ const BREAK: f64 = 0.05;
 
 /// How many times ring `v` goes around point `p`.
 pub fn winding(v: &[P], p: P) -> i32 {
-    (0..v.len()).map(|i| crossing(v[i], v[(i + 1) % v.len()], p)).sum()
+    (0..v.len())
+        .map(|i| crossing(v[i], v[(i + 1) % v.len()], p))
+        .sum()
 }
 
 /// The share of one edge in `winding`.
@@ -19,8 +21,13 @@ fn crossing(a: P, b: P, p: P) -> i32 {
         return 0;
     }
     let up = b[1] > a[1];
-    let side = (b[0] as f64 - a[0] as f64) * (p[1] as f64 - a[1] as f64) - (p[0] as f64 - a[0] as f64) * (b[1] as f64 - a[1] as f64);
-    if (side > 0.0) == up { if up { 1 } else { -1 } } else { 0 }
+    let side = (b[0] as f64 - a[0] as f64) * (p[1] as f64 - a[1] as f64)
+        - (p[0] as f64 - a[0] as f64) * (b[1] as f64 - a[1] as f64);
+    if (side > 0.0) == up {
+        if up { 1 } else { -1 }
+    } else {
+        0
+    }
 }
 
 /// An outline with its edges sorted by height, so that asking about many points is quick.
@@ -38,7 +45,13 @@ impl Ring {
         let high = |i: usize| v.iter().map(|p| p[i]).fold(f32::MIN, f32::max);
         let n = (v.len() / 4).clamp(1, 400);
         let (top, step) = (low(1), ((high(1) - low(1)) / n as f32).max(1e-6));
-        let mut r = Ring { top, step, rows: vec![vec![]; n], left: low(0), right: high(0) };
+        let mut r = Ring {
+            top,
+            step,
+            rows: vec![vec![]; n],
+            left: low(0),
+            right: high(0),
+        };
         for i in 0..v.len() {
             let e = [v[i], v[(i + 1) % v.len()]];
             let (a, b) = (r.row(e[0][1].min(e[1][1])), r.row(e[0][1].max(e[1][1])));
@@ -56,7 +69,10 @@ impl Ring {
         if p[0] < self.left || p[0] > self.right || self.rows.is_empty() {
             return 0;
         }
-        self.rows[self.row(p[1])].iter().map(|e| crossing(e[0], e[1], p)).sum()
+        self.rows[self.row(p[1])]
+            .iter()
+            .map(|e| crossing(e[0], e[1], p))
+            .sum()
     }
 }
 
@@ -97,7 +113,12 @@ pub fn trace(rings: &[Vec<P>], inside: impl Fn(&[Ring], P) -> bool) -> Vec<Vec<P
 /// The outlines and whether all of them closed.
 fn attempt(rings: &[Vec<P>], inside: impl Fn(P) -> bool) -> (Vec<Vec<P>>, bool) {
     // Points closer than this are one point, in millimetres: just above the precision of the numbers.
-    let grid = rings.iter().flatten().flatten().fold(0.0f64, |m, v| m.max(v.abs() as f64 * 5e-7)).max(1e-4);
+    let grid = rings
+        .iter()
+        .flatten()
+        .flatten()
+        .fold(0.0f64, |m, v| m.max(v.abs() as f64 * 5e-7))
+        .max(1e-4);
     let key = |p: D| ((p[0] / grid).round() as i64, (p[1] / grid).round() as i64);
     let snap = |p: D| [(p[0] / grid).round() * grid, (p[1] / grid).round() * grid];
     let mut lines: Vec<(D, D)> = vec![];
@@ -142,7 +163,10 @@ fn attempt(rings: &[Vec<P>], inside: impl Fn(P) -> bool) -> (Vec<Vec<P>>, bool) 
                 continue;
             }
             let w = [c[0] - a[0], c[1] - a[1]];
-            let (t, s) = ((w[0] * v[1] - w[1] * v[0]) / den, (w[0] * u[1] - w[1] * u[0]) / den);
+            let (t, s) = (
+                (w[0] * v[1] - w[1] * v[0]) / den,
+                (w[0] * u[1] - w[1] * u[0]) / den,
+            );
             if (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&s) {
                 let x = snap([a[0] + u[0] * t, a[1] + u[1] * t]);
                 cuts[i].push((t, x));
@@ -185,8 +209,14 @@ fn attempt(rings: &[Vec<P>], inside: impl Fn(P) -> bool) -> (Vec<Vec<P>>, bool) 
         loop {
             // Nearly equal lines may leave a tiny break; the way goes on from the nearest open end.
             if next.get(&key(at)).is_none_or(|w| w.is_empty()) {
-                let far = |k: &(i64, i64)| ((k.0 - key(at).0).pow(2) + (k.1 - key(at).1).pow(2)) as f64 * grid * grid;
-                let open = next.iter().filter(|w| !w.1.is_empty()).map(|w| *w.0).min_by(|a, b| far(a).total_cmp(&far(b)).then(a.cmp(b)));
+                let far = |k: &(i64, i64)| {
+                    ((k.0 - key(at).0).pow(2) + (k.1 - key(at).1).pow(2)) as f64 * grid * grid
+                };
+                let open = next
+                    .iter()
+                    .filter(|w| !w.1.is_empty())
+                    .map(|w| *w.0)
+                    .min_by(|a, b| far(a).total_cmp(&far(b)).then(a.cmp(b)));
                 let near = open.filter(|k| far(k) < BREAK * BREAK && far(k) < far(&key(start)));
                 match near {
                     Some(k) => at = [k.0 as f64 * grid, k.1 as f64 * grid],
@@ -197,13 +227,19 @@ fn attempt(rings: &[Vec<P>], inside: impl Fn(P) -> bool) -> (Vec<Vec<P>>, bool) 
                     break;
                 }
             }
-            let Some(ways) = next.get_mut(&key(at)) else { break };
+            let Some(ways) = next.get_mut(&key(at)) else {
+                break;
+            };
             // Where outlines touch, the sharpest turn inwards keeps them apart.
             let turn = |q: &D| {
                 let v = [q[0] - at[0], q[1] - at[1]];
-                dir.map_or(0.0, |d| (d[0] * v[1] - d[1] * v[0]).atan2(d[0] * v[0] + d[1] * v[1]))
+                dir.map_or(0.0, |d| {
+                    (d[0] * v[1] - d[1] * v[0]).atan2(d[0] * v[0] + d[1] * v[1])
+                })
             };
-            let i = (0..ways.len()).max_by(|x, y| turn(&ways[*x]).total_cmp(&turn(&ways[*y]))).unwrap_or(0);
+            let i = (0..ways.len())
+                .max_by(|x, y| turn(&ways[*x]).total_cmp(&turn(&ways[*y])))
+                .unwrap_or(0);
             let q = ways.swap_remove(i);
             ring.push([at[0] as f32, at[1] as f32]);
             dir = Some([q[0] - at[0], q[1] - at[1]]);
@@ -236,21 +272,33 @@ pub fn around(poly: &[P], by: impl Fn(P) -> f32) -> Vec<P> {
     let n = v.len();
     let normal = |i: usize| crate::geom::edge_normal(&v, i % n);
     let mut out = vec![];
-    for i in 0..n {
+    for (i, &at) in v.iter().enumerate() {
         let (a, b) = (normal(i + n - 1), normal(i));
         let (p, q) = (mul(a, by(a)), mul(b, by(b)));
         let (c, d) = (cross(a, b), dot(a, b));
         if c < -1e-4 {
             // An inner corner: through the corner itself, so the area is counted right.
-            out.extend([add(v[i], p), v[i], add(v[i], q)]);
+            out.extend([add(at, p), at, add(at, q)]);
         } else if d > -0.2 {
             // A mitre: the point at the right distance from both edges.
-            let x = if c.abs() < 1e-3 { q } else { [(by(a) * b[1] - by(b) * a[1]) / c, (by(b) * a[0] - by(a) * b[0]) / c] };
-            out.push(add(v[i], x));
+            let x = if c.abs() < 1e-3 {
+                q
+            } else {
+                [
+                    (by(a) * b[1] - by(b) * a[1]) / c,
+                    (by(b) * a[0] - by(a) * b[0]) / c,
+                ]
+            };
+            out.push(add(at, x));
         } else {
             let (from, turn) = (a[1].atan2(a[0]), c.atan2(d));
             let k = 24;
-            out.extend((0..=k).map(|j| from + turn * j as f32 / k as f32).map(|w| [w.cos(), w.sin()]).map(|m| add(v[i], mul(m, by(m)))));
+            out.extend(
+                (0..=k)
+                    .map(|j| from + turn * j as f32 / k as f32)
+                    .map(|w| [w.cos(), w.sin()])
+                    .map(|m| add(at, mul(m, by(m)))),
+            );
         }
     }
     out
@@ -264,9 +312,17 @@ mod tests {
 
     #[test]
     fn areas_are_joined_and_cut() {
-        let (a, b) = (Rect::new(0.0, 0.0, 10.0, 10.0).poly(), Rect::new(5.0, 0.0, 15.0, 10.0).poly());
+        let (a, b) = (
+            Rect::new(0.0, 0.0, 10.0, 10.0).poly(),
+            Rect::new(5.0, 0.0, 15.0, 10.0).poly(),
+        );
         let is = |v: &[P], p: P| winding(v, p) != 0;
-        let area = |f: &dyn Fn(P) -> bool| trace(&[a.clone(), b.clone()], |_, p| f(p)).iter().map(|v| geom::area(v)).sum::<f32>();
+        let area = |f: &dyn Fn(P) -> bool| {
+            trace(&[a.clone(), b.clone()], |_, p| f(p))
+                .iter()
+                .map(|v| geom::area(v))
+                .sum::<f32>()
+        };
         assert!((area(&|p| is(&a, p) || is(&b, p)) - 150.0).abs() < 0.1);
         assert!((area(&|p| is(&a, p) && !is(&b, p)) - 50.0).abs() < 0.1);
         assert!((area(&|p| is(&a, p) && is(&b, p)) - 50.0).abs() < 0.1);
@@ -277,7 +333,10 @@ mod tests {
         for s in geom::SHAPES {
             let v = geom::shape(s, Rect::new(20.0, 20.0, 90.0, 70.0));
             let r = around(&v, |_| 4.0);
-            for ring in trace(std::slice::from_ref(&r), |r, p| r[0].winding(p) > 0).iter().filter(|o| geom::area(o) > 0.0) {
+            for ring in trace(std::slice::from_ref(&r), |r, p| r[0].winding(p) > 0)
+                .iter()
+                .filter(|o| geom::area(o) > 0.0)
+            {
                 for p in ring {
                     let d = geom::dist_to_poly(&v, *p);
                     assert!(d > 3.9 && d < 7.5, "{s}: {d}");

@@ -10,7 +10,11 @@ pub fn sides(n: usize, rtl: bool) -> Vec<[Option<usize>; 2]> {
         .map(|s| {
             let (low, high) = (real(s), real(all - 1 - s));
             // On the front of a sheet the earlier page lies on the right, on the back on the left.
-            if s.is_multiple_of(2) != rtl { [high, low] } else { [low, high] }
+            if s.is_multiple_of(2) != rtl {
+                [high, low]
+            } else {
+                [low, high]
+            }
         })
         .collect()
 }
@@ -28,7 +32,15 @@ mod tests {
     fn folded_booklet_reads_in_order() {
         assert_eq!(sides(4, false), [[Some(3), Some(0)], [Some(1), Some(2)]]);
         assert_eq!(sides(4, true), [[Some(0), Some(3)], [Some(2), Some(1)]]);
-        assert_eq!(sides(6, false), [[None, Some(0)], [Some(1), None], [Some(5), Some(2)], [Some(3), Some(4)]]);
+        assert_eq!(
+            sides(6, false),
+            [
+                [None, Some(0)],
+                [Some(1), None],
+                [Some(5), Some(2)],
+                [Some(3), Some(4)]
+            ]
+        );
         for n in 1..40 {
             for rtl in [false, true] {
                 let s = sides(n, rtl);
@@ -39,8 +51,17 @@ mod tests {
                 assert_eq!(seen, (0..n).collect::<Vec<_>>());
                 // Two pages of the same sheet on the same side of the fold are neighbours in the booklet.
                 for p in s.chunks(2) {
-                    let pair = |a: Option<usize>, b: Option<usize>| if let (Some(a), Some(b)) = (a, b) { a.abs_diff(b) == 1 } else { true };
-                    assert!(pair(p[0][0], p[1][1]) && pair(p[0][1], p[1][0]), "{n} {rtl}");
+                    let pair = |a: Option<usize>, b: Option<usize>| {
+                        if let (Some(a), Some(b)) = (a, b) {
+                            a.abs_diff(b) == 1
+                        } else {
+                            true
+                        }
+                    };
+                    assert!(
+                        pair(p[0][0], p[1][1]) && pair(p[0][1], p[1][0]),
+                        "{n} {rtl}"
+                    );
                 }
             }
         }

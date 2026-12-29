@@ -20,7 +20,12 @@ pub struct Numbers {
 
 impl Default for Numbers {
     fn default() -> Self {
-        Numbers { place: Place::Outer, first: 1, skip_first: true, size_pt: 9.0 }
+        Numbers {
+            place: Place::Outer,
+            first: 1,
+            skip_first: true,
+            size_pt: 9.0,
+        }
     }
 }
 
@@ -48,7 +53,11 @@ pub fn shown(pr: &Project, i: usize) -> Page {
         t.outline_w = 0.5;
         // On a spread the left half has its number on the left and the right one on the right.
         let right_leaf = (k == 1) != pr.rtl;
-        let to_right = if p.spread { right_leaf } else { (number % 2 == 1) != pr.rtl };
+        let to_right = if p.spread {
+            right_leaf
+        } else {
+            (number % 2 == 1) != pr.rtl
+        };
         let x0 = if p.spread && right_leaf { w } else { 0.0 };
         let x = x0
             + match n.place {
@@ -56,7 +65,12 @@ pub fn shown(pr: &Project, i: usize) -> Page {
                 Place::Outer if to_right => w - gap - 5.0,
                 Place::Outer => gap + 5.0,
             };
-        let mut o = Object::new("Page number", [x, y], [16.0, n.size_pt * 0.3528 * 1.12], Kind::Text(t));
+        let mut o = Object::new(
+            "Page number",
+            [x, y],
+            [16.0, n.size_pt * 0.3528 * 1.12],
+            Kind::Text(t),
+        );
         // A fixed object number, so that the preview does not refresh forever.
         o.id = u64::MAX - k as u64;
         p.objects.push(o);
@@ -83,9 +97,26 @@ mod tests {
         pr.numbers = Some(Numbers::default());
         let got: Vec<Option<(String, bool)>> = all(&pr)
             .iter()
-            .map(|p| p.objects.last().map(|o| if let Kind::Text(t) = &o.kind { (t.text.text.clone(), o.pos[0] > 91.0) } else { unreachable!() }))
+            .map(|p| {
+                p.objects.last().map(|o| {
+                    if let Kind::Text(t) = &o.kind {
+                        (t.text.text.clone(), o.pos[0] > 91.0)
+                    } else {
+                        unreachable!()
+                    }
+                })
+            })
             .collect();
-        assert_eq!(got, [None, None, Some(("2".into(), false)), Some(("3".into(), true)), Some(("4".into(), false))]);
+        assert_eq!(
+            got,
+            [
+                None,
+                None,
+                Some(("2".into(), false)),
+                Some(("3".into(), true)),
+                Some(("4".into(), false))
+            ]
+        );
         pr.rtl = true;
         assert!(shown(&pr, 2).objects[0].pos[0] > 91.0);
     }
@@ -97,7 +128,19 @@ mod tests {
         pr.pages.push(crate::spread::blank(&one, "r"));
         pr.pages.push(one);
         pr.numbers = Some(Numbers::default());
-        let got = |pr: &Project, i: usize| -> Vec<(String, f32)> { shown(pr, i).objects.iter().map(|o| if let Kind::Text(t) = &o.kind { (t.text.text.clone(), o.pos[0]) } else { unreachable!() }).collect() };
+        let got = |pr: &Project, i: usize| -> Vec<(String, f32)> {
+            shown(pr, i)
+                .objects
+                .iter()
+                .map(|o| {
+                    if let Kind::Text(t) = &o.kind {
+                        (t.text.text.clone(), o.pos[0])
+                    } else {
+                        unreachable!()
+                    }
+                })
+                .collect()
+        };
         assert_eq!(got(&pr, 1), [("2".into(), 15.0), ("3".into(), 405.0)]);
         assert_eq!(got(&pr, 2)[0].0, "4");
         pr.rtl = true;

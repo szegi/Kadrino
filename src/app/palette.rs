@@ -18,59 +18,145 @@ const COMMANDS: &[(&str, &str, &str, Act)] = &[
     ("Save as…", "file copy", "", |a, _| {
         a.save(true);
     }),
-    ("Open the sample comic", "demo example", "", |a, _| a.leave(AfterSave::Start(2))),
-    ("Import images or fonts…", "file picture", "", |a, _| a.pick_files()),
-    ("Export…", "pdf jpg png print webtoon save picture", "Ctrl+E", |a, _| a.open_export()),
-    ("Copy the page as a picture", "clipboard send", "Ctrl+Shift+C", |a, c| a.copy_page(c)),
-    ("Paste", "clipboard insert", "Ctrl+V", |a, c| a.paste_from(c, super::paste::Place::Auto)),
-    ("Paste and replace", "clipboard swap", "Ctrl+Shift+R", |a, c| a.paste_from(c, super::paste::Place::Swap)),
+    ("Open the sample comic", "demo example", "", |a, _| {
+        a.leave(AfterSave::Start(2))
+    }),
+    ("Import images or fonts…", "file picture", "", |a, _| {
+        a.pick_files()
+    }),
+    (
+        "Export…",
+        "pdf jpg png print webtoon save picture",
+        "Ctrl+E",
+        |a, _| a.open_export(),
+    ),
+    (
+        "Copy the page as a picture",
+        "clipboard send",
+        "Ctrl+Shift+C",
+        |a, c| a.copy_page(c),
+    ),
+    ("Paste", "clipboard insert", "Ctrl+V", |a, c| {
+        a.paste_from(c, super::paste::Place::Auto)
+    }),
+    (
+        "Paste and replace",
+        "clipboard swap",
+        "Ctrl+Shift+R",
+        |a, c| a.paste_from(c, super::paste::Place::Swap),
+    ),
     ("New project", "start", "Ctrl+N", |a, _| a.start = true),
     ("Open…", "file", "Ctrl+O", |a, _| a.leave(AfterSave::Open)),
-    ("Check before publishing", "errors problems", "", |a, _| a.issues = Some(crate::export::check(&a.project, &a.store))),
-    ("Phone preview", "mobile webtoon scroll", "", |a, _| a.phone.open = true),
+    ("Check before publishing", "errors problems", "", |a, _| {
+        a.issues = Some(crate::export::check(&a.project, &a.store))
+    }),
+    ("Phone preview", "mobile webtoon scroll", "", |a, _| {
+        a.phone.open = true
+    }),
     ("Undo", "back", "Ctrl+Z", |a, _| a.step_history(true)),
     ("Redo", "forward", "Ctrl+Y", |a, _| a.step_history(false)),
-    ("Page settings", "format size colour margin numbers manga", "", |a, _| a.show_page()),
+    (
+        "Page settings",
+        "format size colour margin numbers manga",
+        "",
+        |a, _| a.show_page(),
+    ),
     ("Add page", "new", "", |a, _| a.add_page()),
-    ("Add page without panels", "empty cover", "", |a, _| a.add_bare_page()),
-    ("Add Webtoon strip", "new page scroll", "", |a, _| a.add_strip()),
+    ("Add page without panels", "empty cover", "", |a, _| {
+        a.add_bare_page()
+    }),
+    ("Add Webtoon strip", "new page scroll", "", |a, _| {
+        a.add_strip()
+    }),
     ("Move page earlier", "order", "", |a, _| a.shift_page(false)),
     ("Move page later", "order", "", |a, _| a.shift_page(true)),
     ("Delete page", "remove", "", |a, _| a.delete_page()),
     ("Add spread", "two pages wide", "", |a, _| a.add_spread()),
     ("Duplicate page", "copy", "", |a, _| a.duplicate_page()),
-    ("Duplicate as worksheet", "school empty balloons", "", |a, _| a.worksheet()),
-    ("Make a strip from these pages…", "webtoon scroll", "", |a, _| a.show_webtoon = true),
+    (
+        "Duplicate as worksheet",
+        "school empty balloons",
+        "",
+        |a, _| a.worksheet(),
+    ),
+    (
+        "Make a strip from these pages…",
+        "webtoon scroll",
+        "",
+        |a, _| a.show_webtoon = true,
+    ),
     ("Whole page", "fit zoom", "F", |a, _| a.view.fit = true),
     ("Hide panels", "more room full", "P", |a, _| {
         a.roomy = !a.roomy;
         a.view.fit |= a.view.fitted;
     }),
     ("Guides", "lines margin", "", |a, _| a.guides = !a.guides),
-    ("Snapping", "guides align edges", "", |a, _| a.snap = !a.snap),
-    ("Larger text and buttons", "size zoom interface", "", |_, c| c.set_zoom_factor(((c.zoom_factor() + 0.1) * 10.0).round() / 10.0)),
-    ("Smaller text and buttons", "size zoom interface", "", |_, c| c.set_zoom_factor(((c.zoom_factor() - 0.1) * 10.0).round() / 10.0)),
-    ("Language: English", "translation", "", |a, _| a.set_language(i18n::Lang::English)),
-    ("Language: Polish", "translation", "", |a, _| a.set_language(i18n::Lang::Polish)),
+    ("Snapping", "guides align edges", "", |a, _| {
+        a.snap = !a.snap
+    }),
+    (
+        "Larger text and buttons",
+        "size zoom interface",
+        "",
+        |_, c| c.set_zoom_factor(((c.zoom_factor() + 0.1) * 10.0).round() / 10.0),
+    ),
+    (
+        "Smaller text and buttons",
+        "size zoom interface",
+        "",
+        |_, c| c.set_zoom_factor(((c.zoom_factor() - 0.1) * 10.0).round() / 10.0),
+    ),
+    ("Language: English", "translation", "", |a, _| {
+        a.set_language(i18n::Lang::English)
+    }),
+    ("Language: Polish", "translation", "", |a, _| {
+        a.set_language(i18n::Lang::Polish)
+    }),
     ("Shades of grey", "colour black white", "G", |a, _| {
         a.grey = !a.grey;
         a.drawn = None;
     }),
-    ("Light window", "theme bright day", "", |a, c| a.set_look(c, Look::Light)),
-    ("Dark window", "theme night black", "", |a, c| a.set_look(c, Look::Dark)),
-    ("Window as the system", "theme light dark", "", |a, c| a.set_look(c, Look::System)),
+    ("Light window", "theme bright day", "", |a, c| {
+        a.set_look(c, Look::Light)
+    }),
+    ("Dark window", "theme night black", "", |a, c| {
+        a.set_look(c, Look::Dark)
+    }),
+    ("Window as the system", "theme light dark", "", |a, c| {
+        a.set_look(c, Look::System)
+    }),
     ("Clear outlines", "contrast frame", "", |a, c| {
         let on = !a.edges;
         a.set_edges(c, on);
     }),
-    ("3D figures", "mannequin pose solid cube box model", "", |a, _| {
-        a.open_tab(Tab::Elements);
-        a.search.clear();
-        a.cat = super::side::SOLIDS;
-    }),
-    ("New pattern without seams", "tile repeat wrap texture seamless", "", |a, _| a.new_pattern()),
-    ("Symmetry", "mirror reflection axis left right", "", |a, _| a.turn_on(crate::draw::Mirror::Sides)),
-    ("Snowflake symmetry", "mirror around star axis mandala", "", |a, _| a.turn_on(crate::draw::Mirror::Snow)),
+    (
+        "3D figures",
+        "mannequin pose solid cube box model",
+        "",
+        |a, _| {
+            a.open_tab(Tab::Elements);
+            a.search.clear();
+            a.cat = super::side::SOLIDS;
+        },
+    ),
+    (
+        "New pattern without seams",
+        "tile repeat wrap texture seamless",
+        "",
+        |a, _| a.new_pattern(),
+    ),
+    (
+        "Symmetry",
+        "mirror reflection axis left right",
+        "",
+        |a, _| a.turn_on(crate::draw::Mirror::Sides),
+    ),
+    (
+        "Snowflake symmetry",
+        "mirror around star axis mandala",
+        "",
+        |a, _| a.turn_on(crate::draw::Mirror::Snow),
+    ),
     ("Eraser", "rub out remove line", "E", |a, _| {
         a.open_tab(Tab::Draw);
         a.brush.tool = Tool::Eraser;
@@ -87,10 +173,15 @@ const COMMANDS: &[(&str, &str, &str, Act)] = &[
         a.open_tab(Tab::Panels);
         a.tool = PanelTool::Points;
     }),
-    ("Stamps", "edge border shape press cloud drip torn", "", |a, _| {
-        a.open_tab(Tab::Panels);
-        a.tool = PanelTool::Stamp;
-    }),
+    (
+        "Stamps",
+        "edge border shape press cloud drip torn",
+        "",
+        |a, _| {
+            a.open_tab(Tab::Panels);
+            a.tool = PanelTool::Stamp;
+        },
+    ),
     ("New panel", "add frame draw", "", |a, _| {
         a.open_tab(Tab::Panels);
         a.tool = PanelTool::Add;
@@ -103,28 +194,53 @@ const COMMANDS: &[(&str, &str, &str, Act)] = &[
         a.open_tab(Tab::Text);
         a.accept_drop(Drop::Text, None);
     }),
-    ("Text along a drawn line", "path curve write", "", |a, _| a.take_line_pen(LinePen::NewText)),
-    ("Meme text, top and bottom", "letters", "", |a, _| a.add_meme_text()),
+    ("Text along a drawn line", "path curve write", "", |a, _| {
+        a.take_line_pen(LinePen::NewText)
+    }),
+    ("Meme text, top and bottom", "letters", "", |a, _| {
+        a.add_meme_text()
+    }),
     ("Draw your own balloon", "speech outline", "", |a, _| {
         a.open_tab(Tab::Bubbles);
         a.bubble_pen = true;
     }),
-    ("Aim the tails at characters", "balloon mouth", "", |a, _| a.aim_all()),
-    ("Search online", "internet pictures download", "W", |a, _| {
-        a.open_tab(Tab::Online);
-        a.online.shown = OnlineView::Search;
+    (
+        "Aim the tails at characters",
+        "balloon mouth",
+        "",
+        |a, _| a.aim_all(),
+    ),
+    (
+        "Search online",
+        "internet pictures download",
+        "W",
+        |a, _| {
+            a.open_tab(Tab::Online);
+            a.online.shown = OnlineView::Search;
+        },
+    ),
+    (
+        "Sources of pictures",
+        "internet turn off licence",
+        "",
+        |a, _| {
+            a.open_tab(Tab::Online);
+            a.online.shown = OnlineView::Sources;
+        },
+    ),
+    ("Save the licence list…", "credits authors", "", |a, _| {
+        a.save_licenses()
     }),
-    ("Sources of pictures", "internet turn off licence", "", |a, _| {
-        a.open_tab(Tab::Online);
-        a.online.shown = OnlineView::Sources;
+    ("Quit", "close exit end", "", |_, c| {
+        c.send_viewport_cmd(egui::ViewportCommand::Close)
     }),
-    ("Save the licence list…", "credits authors", "", |a, _| a.save_licenses()),
-    ("Quit", "close exit end", "", |_, c| c.send_viewport_cmd(egui::ViewportCommand::Close)),
     ("Help", "keys shortcuts", "", |a, _| a.show_help = true),
 ];
 
 fn kind(a: &App, f: fn(&Kind) -> bool) -> bool {
-    a.object.and_then(|id| a.page().object(id)).is_some_and(|o| f(&o.kind))
+    a.object
+        .and_then(|id| a.page().object(id))
+        .is_some_and(|o| f(&o.kind))
 }
 fn any(a: &App) -> bool {
     a.object.is_some()
@@ -138,122 +254,295 @@ type When = fn(&App) -> bool;
 
 /// What can be done with the selected thing; only commands that fit it are on the list.
 const PICKED: &[(&str, &str, &str, When, Act)] = &[
-    ("Edit text", "write words balloon", "Enter", |a| kind(a, |k| matches!(k, Kind::Bubble(_) | Kind::Text(_))), |a, _| a.editing = a.object),
-    ("Face and pose", "look emotion character", "Enter", |a| kind(a, |k| matches!(k, Kind::Character(_))), |a, _| a.look_for = a.object),
-    ("Replace…", "swap change", "", |a| kind(a, |k| matches!(k, Kind::Character(_))), |a, _| replace(a, Tab::People)),
-    ("Replace…", "swap change", "", |a| kind(a, |k| matches!(k, Kind::Image(_))), |a, _| replace(a, Tab::Elements)),
-    ("Change the look…", "balloon style swap replace", "", |a| kind(a, |k| matches!(k, Kind::Bubble(_))), |a, _| replace(a, Tab::Bubbles)),
-    ("Correct with points", "line stroke node shape thickness vector", "", |a| kind(a, |k| matches!(k, Kind::Stroke(s) if s.area.is_empty() && s.pts.len() > 1)), |a, _| {
-        if let Some(id) = a.object {
-            a.toggle_nodes(id);
-        }
+    (
+        "Edit text",
+        "write words balloon",
+        "Enter",
+        |a| kind(a, |k| matches!(k, Kind::Bubble(_) | Kind::Text(_))),
+        |a, _| a.editing = a.object,
+    ),
+    (
+        "Face and pose",
+        "look emotion character",
+        "Enter",
+        |a| kind(a, |k| matches!(k, Kind::Character(_))),
+        |a, _| a.look_for = a.object,
+    ),
+    (
+        "Replace…",
+        "swap change",
+        "",
+        |a| kind(a, |k| matches!(k, Kind::Character(_))),
+        |a, _| replace(a, Tab::People),
+    ),
+    (
+        "Replace…",
+        "swap change",
+        "",
+        |a| kind(a, |k| matches!(k, Kind::Image(_))),
+        |a, _| replace(a, Tab::Elements),
+    ),
+    (
+        "Change the look…",
+        "balloon style swap replace",
+        "",
+        |a| kind(a, |k| matches!(k, Kind::Bubble(_))),
+        |a, _| replace(a, Tab::Bubbles),
+    ),
+    (
+        "Correct with points",
+        "line stroke node shape thickness vector",
+        "",
+        |a| {
+            kind(
+                a,
+                |k| matches!(k, Kind::Stroke(s) if s.area.is_empty() && s.pts.len() > 1),
+            )
+        },
+        |a, _| {
+            if let Some(id) = a.object {
+                a.toggle_nodes(id);
+            }
+        },
+    ),
+    (
+        "Along a drawn line",
+        "path curve text picture repeat",
+        "",
+        |a| kind(a, |k| matches!(k, Kind::Text(_) | Kind::Image(_))),
+        |a, _| {
+            if let Some(id) = a.object {
+                a.take_line_pen(LinePen::For(id));
+            }
+        },
+    ),
+    (
+        "Change the look…",
+        "text letters style swap replace",
+        "",
+        |a| kind(a, |k| matches!(k, Kind::Text(_))),
+        |a, _| {
+            a.text_part = 1;
+            replace(a, Tab::Text);
+        },
+    ),
+    (
+        "Press against the panel’s border",
+        "balloon edge flat stick",
+        "",
+        |a| kind(a, |k| matches!(k, Kind::Bubble(_))),
+        |a, _| a.press_balloon(),
+    ),
+    (
+        "Speaker outside the panel",
+        "balloon tail off",
+        "",
+        |a| kind(a, |k| matches!(k, Kind::Bubble(b) if b.shape.has_tail())),
+        |a, _| a.speaker_away(),
+    ),
+    ("Duplicate", "copy", "Ctrl+D", any, |a, _| {
+        a.duplicate_all(&a.picked_objects(), 5.0)
     }),
-    ("Along a drawn line", "path curve text picture repeat", "", |a| kind(a, |k| matches!(k, Kind::Text(_) | Kind::Image(_))), |a, _| {
-        if let Some(id) = a.object {
-            a.take_line_pen(LinePen::For(id));
-        }
+    (
+        "Mirror",
+        "flip turn",
+        "",
+        |a| kind(a, |k| !matches!(k, Kind::Bubble(_) | Kind::Text(_))),
+        |a, _| a.mirror(),
+    ),
+    ("Delete", "remove", "Delete", any, |a, _| {
+        a.delete_selection()
     }),
-    ("Change the look…", "text letters style swap replace", "", |a| kind(a, |k| matches!(k, Kind::Text(_))), |a, _| {
-        a.text_part = 1;
-        replace(a, Tab::Text);
+    ("Bring to front", "above order", "]", any, |a, _| {
+        a.raise(&a.picked(), true)
     }),
-    ("Press against the panel’s border", "balloon edge flat stick", "", |a| kind(a, |k| matches!(k, Kind::Bubble(_))), |a, _| a.press_balloon()),
-    ("Speaker outside the panel", "balloon tail off", "", |a| kind(a, |k| matches!(k, Kind::Bubble(b) if b.shape.has_tail())), |a, _| a.speaker_away()),
-    ("Duplicate", "copy", "Ctrl+D", any, |a, _| a.duplicate_all(&a.picked_objects(), 5.0)),
-    ("Mirror", "flip turn", "", |a| kind(a, |k| !matches!(k, Kind::Bubble(_) | Kind::Text(_))), |a, _| a.mirror()),
-    ("Delete", "remove", "Delete", any, |a, _| a.delete_selection()),
-    ("Bring to front", "above order", "]", any, |a, _| a.raise(&a.picked(), true)),
-    ("Send to back", "below order", "[", any, |a, _| a.raise(&a.picked(), false)),
-    ("New panel after this one", "add beside", "", |a| !any(a) && a.panels.len() == 1, |a, _| a.insert_panel(a.panels[0], true)),
-    ("New panel before this one", "add beside", "", |a| !any(a) && a.panels.len() == 1, |a, _| a.insert_panel(a.panels[0], false)),
-    ("Delete panel", "remove", "Delete", |a| !any(a) && !a.panels.is_empty(), |a, _| {
-        a.open_tab(Tab::Panels);
-        a.delete_selection();
+    ("Send to back", "below order", "[", any, |a, _| {
+        a.raise(&a.picked(), false)
     }),
+    (
+        "New panel after this one",
+        "add beside",
+        "",
+        |a| !any(a) && a.panels.len() == 1,
+        |a, _| a.insert_panel(a.panels[0], true),
+    ),
+    (
+        "New panel before this one",
+        "add beside",
+        "",
+        |a| !any(a) && a.panels.len() == 1,
+        |a, _| a.insert_panel(a.panels[0], false),
+    ),
+    (
+        "Delete panel",
+        "remove",
+        "Delete",
+        |a| !any(a) && !a.panels.is_empty(),
+        |a, _| {
+            a.open_tab(Tab::Panels);
+            a.delete_selection();
+        },
+    ),
 ];
 
 impl App {
     pub fn palette_window(&mut self, ctx: &Context) {
-        let Some(mut pal) = self.palette.take() else { return };
+        let Some(mut pal) = self.palette.take() else {
+            return;
+        };
         // Tabs and pages first, then the commands, each with words to find it by.
         let mut list: Vec<(String, String, String, usize)> = vec![];
-        let keys = |k: &str| k.replace("Ctrl", if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" });
+        let keys = |k: &str| {
+            k.replace(
+                "Ctrl",
+                if cfg!(target_os = "macos") {
+                    "Cmd"
+                } else {
+                    "Ctrl"
+                },
+            )
+        };
         for (i, (name, words, key, when, _)) in PICKED.iter().enumerate() {
             if when(self) {
-                list.push((tr(name).into(), format!("{name} {words} {}", tr(words)), keys(key), 3000 + i));
+                list.push((
+                    tr(name).into(),
+                    format!("{name} {words} {}", tr(words)),
+                    keys(key),
+                    3000 + i,
+                ));
             }
         }
         for (i, (name, words, key, _)) in COMMANDS.iter().enumerate() {
-            list.push((tr(name).into(), format!("{name} {words} {}", tr(words)), keys(key), i));
+            list.push((
+                tr(name).into(),
+                format!("{name} {words} {}", tr(words)),
+                keys(key),
+                i,
+            ));
         }
         for (i, (t, name)) in Tab::ALL.iter().enumerate() {
-            list.push((tf("Tab: {}", &[&tr(name)]), format!("tab {name}"), t.key().name().into(), 1000 + i));
+            list.push((
+                tf("Tab: {}", &[&tr(name)]),
+                format!("tab {name}"),
+                t.key().name().into(),
+                1000 + i,
+            ));
         }
-        for (i, p) in self.project.pages.iter().enumerate().filter(|(i, _)| *i != self.page) {
-            list.push((tf("Go to page {}: {}", &[&(i + 1), &p.name]), "page".into(), String::new(), 2000 + i));
+        for (i, p) in self
+            .project
+            .pages
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != self.page)
+        {
+            list.push((
+                tf("Go to page {}: {}", &[&(i + 1), &p.name]),
+                "page".into(),
+                String::new(),
+                2000 + i,
+            ));
         }
         let mut pick = None;
         let id = egui::Id::unique("palette");
-        let modal = egui::Modal::new(id).area(egui::Modal::default_area(id).anchor(Align2::CENTER_TOP, vec2(0.0, 80.0))).show(ctx, |ui| {
-            ui.set_width(480.0);
-            let (up, down, enter) = ui.input_mut(|i| (i.consume_key(egui::Modifiers::NONE, Key::ArrowUp), i.consume_key(egui::Modifiers::NONE, Key::ArrowDown), i.key_pressed(Key::Enter)));
-            let e = ui.add(egui::TextEdit::singleline(&mut pal.find).id(id.with("find")).hint_text(tr("What do you want to do?")).font(FontId::proportional(16.0)).desired_width(f32::INFINITY));
-            e.request_focus();
-            if e.changed() {
-                pal.at = 0;
-            }
-            let q = i18n::plain(pal.find.trim());
-            let words: Vec<&str> = q.split_whitespace().collect();
-            list.retain(|l| words.iter().all(|w| i18n::plain(&l.0).contains(w) || i18n::plain(&l.1).contains(w)));
-            // The name itself matters more than the other words.
-            list.sort_by_key(|l| (!i18n::plain(&l.0).starts_with(&q), !i18n::plain(&l.0).contains(&q)));
-            // Before anything is typed: the selected thing, the commands used lately, then all of them.
-            let mut heads: Vec<(usize, &str)> = vec![];
-            if q.is_empty() {
-                let (mut mine, mut rest): (Vec<_>, Vec<_>) = list.drain(..).partition(|l| l.3 >= 3000);
-                mine.truncate(5);
-                let mut used = vec![];
-                for name in &self.lately {
-                    if let Some(i) = rest.iter().position(|l| COMMANDS.get(l.3).is_some_and(|c| c.0 == *name)) {
-                        used.push(rest.remove(i));
+        let modal = egui::Modal::new(id)
+            .area(egui::Modal::default_area(id).anchor(Align2::CENTER_TOP, vec2(0.0, 80.0)))
+            .show(ctx, |ui| {
+                ui.set_width(480.0);
+                let (up, down, enter) = ui.input_mut(|i| {
+                    (
+                        i.consume_key(egui::Modifiers::NONE, Key::ArrowUp),
+                        i.consume_key(egui::Modifiers::NONE, Key::ArrowDown),
+                        i.key_pressed(Key::Enter),
+                    )
+                });
+                let e = ui.add(
+                    egui::TextEdit::singleline(&mut pal.find)
+                        .id(id.with("find"))
+                        .hint_text(tr("What do you want to do?"))
+                        .font(FontId::proportional(16.0))
+                        .desired_width(f32::INFINITY),
+                );
+                e.request_focus();
+                if e.changed() {
+                    pal.at = 0;
+                }
+                let q = i18n::plain(pal.find.trim());
+                let words: Vec<&str> = q.split_whitespace().collect();
+                list.retain(|l| {
+                    words
+                        .iter()
+                        .all(|w| i18n::plain(&l.0).contains(w) || i18n::plain(&l.1).contains(w))
+                });
+                // The name itself matters more than the other words.
+                list.sort_by_key(|l| {
+                    (
+                        !i18n::plain(&l.0).starts_with(&q),
+                        !i18n::plain(&l.0).contains(&q),
+                    )
+                });
+                // Before anything is typed: the selected thing, the commands used lately, then all of them.
+                let mut heads: Vec<(usize, &str)> = vec![];
+                if q.is_empty() {
+                    let (mut mine, mut rest): (Vec<_>, Vec<_>) =
+                        list.drain(..).partition(|l| l.3 >= 3000);
+                    mine.truncate(5);
+                    let mut used = vec![];
+                    for name in &self.lately {
+                        if let Some(i) = rest
+                            .iter()
+                            .position(|l| COMMANDS.get(l.3).is_some_and(|c| c.0 == *name))
+                        {
+                            used.push(rest.remove(i));
+                        }
+                    }
+                    for (name, part) in [
+                        ("For the selected thing", mine),
+                        ("Used lately", used),
+                        ("All commands", rest),
+                    ] {
+                        if !part.is_empty() {
+                            heads.push((list.len(), name));
+                            list.extend(part);
+                        }
+                    }
+                    if heads.len() == 1 {
+                        heads.clear();
                     }
                 }
-                for (name, part) in [("For the selected thing", mine), ("Used lately", used), ("All commands", rest)] {
-                    if !part.is_empty() {
-                        heads.push((list.len(), name));
-                        list.extend(part);
-                    }
+                let n = list.len();
+                if n == 0 {
+                    ui.label(tr("Nothing like that. Try another word."));
+                    return;
                 }
-                if heads.len() == 1 {
-                    heads.clear();
-                }
-            }
-            let n = list.len();
-            if n == 0 {
-                ui.label(tr("Nothing like that. Try another word."));
-                return;
-            }
-            pal.at = (pal.at.min(n - 1) + n + down as usize - (up as usize)) % n;
-            egui::ScrollArea::vertical().max_height(360.0).min_scrolled_height((n as f32 * 34.0).min(360.0)).auto_shrink([false, true]).show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                for (i, (name, _, key, what)) in list.iter().enumerate() {
-                    if let Some(h) = heads.iter().find(|h| h.0 == i) {
-                        ui.add_space(6.0);
-                        ui.horizontal(|ui| {
-                            ui.add_space(10.0);
-                            ui.label(egui::RichText::new(tr(h.1)).size(12.0).color(theme::muted()));
-                        });
-                    }
-                    let r = row(ui, name, key, i == pal.at);
-                    if i == pal.at && (up || down) {
-                        r.scroll_to_me(None);
-                    }
-                    if r.clicked() || (enter && i == pal.at) {
-                        pick = Some(*what);
-                    }
-                }
+                pal.at = (pal.at.min(n - 1) + n + down as usize - (up as usize)) % n;
+                egui::ScrollArea::vertical()
+                    .max_height(360.0)
+                    .min_scrolled_height((n as f32 * 34.0).min(360.0))
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        for (i, (name, _, key, what)) in list.iter().enumerate() {
+                            if let Some(h) = heads.iter().find(|h| h.0 == i) {
+                                ui.add_space(6.0);
+                                ui.horizontal(|ui| {
+                                    ui.add_space(10.0);
+                                    ui.label(
+                                        egui::RichText::new(tr(h.1))
+                                            .size(12.0)
+                                            .color(theme::muted()),
+                                    );
+                                });
+                            }
+                            let r = row(ui, name, key, i == pal.at);
+                            if i == pal.at && (up || down) {
+                                r.scroll_to_me(None);
+                            }
+                            if r.clicked() || (enter && i == pal.at) {
+                                pick = Some(*what);
+                            }
+                        }
+                    });
             });
-        });
         if pick.is_some() {
             // The command works on the page, so nothing may cover it.
             self.close_windows();
@@ -282,11 +571,35 @@ fn row(ui: &mut Ui, name: &str, key: &str, on: bool) -> egui::Response {
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, name));
     if on || resp.hovered() {
-        ui.painter().rect_filled(r, 6, if on { theme::accent_soft() } else { theme::card() });
+        ui.painter().rect_filled(
+            r,
+            6,
+            if on {
+                theme::accent_soft()
+            } else {
+                theme::card()
+            },
+        );
     }
     let p = ui.painter();
-    p.text(pos2(r.min.x + 10.0, r.center().y), Align2::LEFT_CENTER, name, FontId::proportional(14.0), if on { theme::accent_text() } else { theme::ink() });
-    p.text(pos2(r.max.x - 10.0, r.center().y), Align2::RIGHT_CENTER, key, FontId::proportional(12.0), theme::muted());
+    p.text(
+        pos2(r.min.x + 10.0, r.center().y),
+        Align2::LEFT_CENTER,
+        name,
+        FontId::proportional(14.0),
+        if on {
+            theme::accent_text()
+        } else {
+            theme::ink()
+        },
+    );
+    p.text(
+        pos2(r.max.x - 10.0, r.center().y),
+        Align2::RIGHT_CENTER,
+        key,
+        FontId::proportional(12.0),
+        theme::muted(),
+    );
     resp
 }
 
@@ -295,7 +608,11 @@ mod tests {
     /// Every command has its name in Polish too, unless it reads the same.
     #[test]
     fn names_are_translated() {
-        for name in super::COMMANDS.iter().map(|c| c.0).chain(super::PICKED.iter().map(|c| c.0)) {
+        for name in super::COMMANDS
+            .iter()
+            .map(|c| c.0)
+            .chain(super::PICKED.iter().map(|c| c.0))
+        {
             assert!(crate::i18n::polish(name).is_some(), "{name}");
         }
     }

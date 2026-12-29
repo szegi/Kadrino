@@ -1,5 +1,18 @@
 Kadrino is a native comic editor for Windows, macOS and Linux, in English and Polish.
 
+New in 0.6.0:
+
+- Balloons: 7 kinds of tails, balloons pressed flat against the border of a panel, room around the text, spikes to adjust, shadow, glow and gradient, looks of your own
+- Text: sounds grouped by what happens, 10 looks of decorative letters and looks of your own, 3D blocks, print dots, bends, ready inscriptions
+- Text and pictures along a drawn line, an arch, a wave, a circle or a spiral
+- Drawing: ready brushes, even shapes, a bucket, an eraser for a part of a line or up to a crossing, lines that keep to the perspective grid
+- Symmetry on two or four sides, around a point or like a snowflake, with an axis at any angle
+- Points on a drawn line that change its shape and its thickness
+- Patterns without seams, drawn on a repeating tile and ready to fill a panel
+- Three-dimensional figures to turn and scale: a mannequin with 12 poses and 7 solids, also as a guide to draw over
+- Long rows of detailed stamps follow the pointer much faster
+- Projects with damaged numbers open instead of stopping the program
+
 New in 0.5.1:
 
 - The same program as 0.5.0, now with the file for macOS that was missing there

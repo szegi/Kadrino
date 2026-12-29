@@ -6,7 +6,16 @@ fn main() {
     for (look, name) in PhotoLook::ALL {
         let t = std::time::Instant::now();
         let cut = look == PhotoLook::Plain || look == PhotoLook::Dots;
-        kadrino::photo::apply(&img, Photo { look, cut, ..Photo::default() }).save(format!("out/photo_{name}.png")).unwrap();
+        kadrino::photo::apply(
+            &img,
+            Photo {
+                look,
+                cut,
+                ..Photo::default()
+            },
+        )
+        .save(format!("out/photo_{name}.png"))
+        .unwrap();
         println!("{name}: {} ms", t.elapsed().as_millis());
     }
 }

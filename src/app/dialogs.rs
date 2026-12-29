@@ -1,11 +1,15 @@
 //! Top and bottom bars and the windows: export, phone, check, help.
+use super::widgets::Glyph;
 use super::*;
 use crate::export;
-use super::widgets::Glyph;
 use egui::{Align2, FontId, RichText, Sense, Ui, pos2, vec2};
 
 /// Phone name, screen width and height in mm.
-const PHONES: [(&str, f32, f32); 3] = [("6.1-inch phone", 65.0, 141.0), ("Small 5.4-inch phone", 58.0, 125.0), ("Large 6.7-inch phone", 71.0, 154.0)];
+const PHONES: [(&str, f32, f32); 3] = [
+    ("6.1-inch phone", 65.0, 141.0),
+    ("Small 5.4-inch phone", 58.0, 125.0),
+    ("Large 6.7-inch phone", 71.0, 154.0),
+];
 
 impl App {
     pub fn top_bar(&mut self, ui: &mut Ui) {
@@ -159,73 +163,121 @@ impl App {
     }
 
     pub fn bottom_bar(&mut self, ui: &mut Ui) {
-        egui::Panel::bottom("bottom").exact_size(36.0).show(ui, |ui| {
-            ui.horizontal_centered(|ui| {
-                let n = self.project.pages.len();
-                if ui.add_enabled(self.page > 0, egui::Button::new("‹")).on_hover_text(tr("Previous page")).clicked() {
-                    self.go_to(self.page - 1);
-                }
-                let mut to = self.page;
-                theme::combo("pages").width(74.0).selected_text(format!("{}/{n}", self.page + 1)).show_ui(ui, |ui| {
-                    for (i, p) in self.project.pages.iter().enumerate() {
-                        ui.selectable_value(&mut to, i, format!("{}. {}", i + 1, p.name));
-                    }
-                });
-                if to != self.page {
-                    self.go_to(to);
-                }
-                if ui.add_enabled(self.page + 1 < n, egui::Button::new("›")).on_hover_text(tr("Next page")).clicked() {
-                    self.go_to(self.page + 1);
-                }
-                if ui.button(tr("+ Page")).clicked() {
-                    self.add_page();
-                }
-                if n > 1 && super::widgets::chip(ui, self.strip.open, tr("Thumbnails")).clicked() {
-                    self.strip.open = !self.strip.open;
-                    self.view.fit = true;
-                }
-                if super::widgets::chip(ui, self.roomy, tr("Hide panels")).on_hover_text(tr("Key P. More room for the page; click a tab to bring the panels back")).clicked() {
-                    self.roomy = !self.roomy;
-                    self.view.fit = true;
-                }
-                ui.separator();
-                if self.grey && super::widgets::chip(ui, true, tr("Shades of grey")).on_hover_text(tr("Key G")).clicked() {
-                    self.grey = false;
-                    self.drawn = None;
-                }
-                if self.tab == Tab::Draw {
-                    let what = if self.brush.tool == Tool::Eraser { tr("Eraser").to_string() } else if self.brush.tool == Tool::Bucket { tr("Bucket").to_string() } else if self.brush.tool == Tool::Points { tr("Points").to_string() } else { tf("Drawing: {} mm", &[&super::widgets::number(self.brush.width as f64, 0..=1)]) };
-                    if super::widgets::chip(ui, true, what).on_hover_text(tr("Esc ends drawing")).clicked() {
-                        self.tab = self.back_tab;
-                    }
-                }
-                let (s, left, bad) = &self.status;
-                if *left > 0.0 {
-                    let t = RichText::new(s).color(if *bad { theme::accent() } else { theme::ink() });
-                    if let Some(p) = self.export.saved.clone().filter(|_| !*bad && s.starts_with(tr("Saved")))
-                        && ui.button(tr("Show in folder")).clicked()
+        egui::Panel::bottom("bottom")
+            .exact_size(36.0)
+            .show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    let n = self.project.pages.len();
+                    if ui
+                        .add_enabled(self.page > 0, egui::Button::new("‹"))
+                        .on_hover_text(tr("Previous page"))
+                        .clicked()
                     {
-                        reveal(&p);
+                        self.go_to(self.page - 1);
                     }
-                    // A long message leaves room for the zoom buttons.
-                    let w = (ui.available_width() - 220.0).max(60.0);
-                    ui.allocate_ui(vec2(w, 24.0), |ui| ui.add(egui::Label::new(t).truncate())).inner.on_hover_text(s);
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button(tr("Fit")).on_hover_text(tr("Key F")).clicked() {
+                    let mut to = self.page;
+                    theme::combo("pages")
+                        .width(74.0)
+                        .selected_text(format!("{}/{n}", self.page + 1))
+                        .show_ui(ui, |ui| {
+                            for (i, p) in self.project.pages.iter().enumerate() {
+                                ui.selectable_value(&mut to, i, format!("{}. {}", i + 1, p.name));
+                            }
+                        });
+                    if to != self.page {
+                        self.go_to(to);
+                    }
+                    if ui
+                        .add_enabled(self.page + 1 < n, egui::Button::new("›"))
+                        .on_hover_text(tr("Next page"))
+                        .clicked()
+                    {
+                        self.go_to(self.page + 1);
+                    }
+                    if ui.button(tr("+ Page")).clicked() {
+                        self.add_page();
+                    }
+                    if n > 1
+                        && super::widgets::chip(ui, self.strip.open, tr("Thumbnails")).clicked()
+                    {
+                        self.strip.open = !self.strip.open;
                         self.view.fit = true;
                     }
-                    if ui.button("+").clicked() {
-                        self.zoom_by(1.25);
+                    if super::widgets::chip(ui, self.roomy, tr("Hide panels"))
+                        .on_hover_text(tr(
+                            "Key P. More room for the page; click a tab to bring the panels back",
+                        ))
+                        .clicked()
+                    {
+                        self.roomy = !self.roomy;
+                        self.view.fit = true;
                     }
-                    // 100% means the page size at 96 points per inch.
-                    ui.label(format!("{:.0}%", self.view.zoom * 25.4 / 96.0 * 100.0));
-                    if ui.button("-").clicked() {
-                        self.zoom_by(0.8);
+                    ui.separator();
+                    if self.grey
+                        && super::widgets::chip(ui, true, tr("Shades of grey"))
+                            .on_hover_text(tr("Key G"))
+                            .clicked()
+                    {
+                        self.grey = false;
+                        self.drawn = None;
                     }
+                    if self.tab == Tab::Draw {
+                        let what = if self.brush.tool == Tool::Eraser {
+                            tr("Eraser").to_string()
+                        } else if self.brush.tool == Tool::Bucket {
+                            tr("Bucket").to_string()
+                        } else if self.brush.tool == Tool::Points {
+                            tr("Points").to_string()
+                        } else {
+                            tf(
+                                "Drawing: {} mm",
+                                &[&super::widgets::number(self.brush.width as f64, 0..=1)],
+                            )
+                        };
+                        if super::widgets::chip(ui, true, what)
+                            .on_hover_text(tr("Esc ends drawing"))
+                            .clicked()
+                        {
+                            self.tab = self.back_tab;
+                        }
+                    }
+                    let (s, left, bad) = &self.status;
+                    if *left > 0.0 {
+                        let t = RichText::new(s).color(if *bad {
+                            theme::accent()
+                        } else {
+                            theme::ink()
+                        });
+                        if let Some(p) = self
+                            .export
+                            .saved
+                            .clone()
+                            .filter(|_| !*bad && s.starts_with(tr("Saved")))
+                            && ui.button(tr("Show in folder")).clicked()
+                        {
+                            reveal(&p);
+                        }
+                        // A long message leaves room for the zoom buttons.
+                        let w = (ui.available_width() - 220.0).max(60.0);
+                        ui.allocate_ui(vec2(w, 24.0), |ui| ui.add(egui::Label::new(t).truncate()))
+                            .inner
+                            .on_hover_text(s);
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button(tr("Fit")).on_hover_text(tr("Key F")).clicked() {
+                            self.view.fit = true;
+                        }
+                        if ui.button("+").clicked() {
+                            self.zoom_by(1.25);
+                        }
+                        // 100% means the page size at 96 points per inch.
+                        ui.label(format!("{:.0}%", self.view.zoom * 25.4 / 96.0 * 100.0));
+                        if ui.button("-").clicked() {
+                            self.zoom_by(0.8);
+                        }
+                    });
                 });
             });
-        });
     }
 
     /// Opens the settings of the page in the right panel.
@@ -254,7 +306,10 @@ impl App {
         if web != (self.export.format == 2) {
             self.export.format = if web { 2 } else { 3 };
         }
-        self.export.notes = export::check(&self.project, &self.store).iter().filter(|i| !i.minor).count();
+        self.export.notes = export::check(&self.project, &self.store)
+            .iter()
+            .filter(|i| !i.minor)
+            .count();
         self.refresh_pattern();
         self.export.open = true;
     }
@@ -280,7 +335,15 @@ impl App {
             });
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                for (i, n) in [tr("Empty A4 page"), tr("Empty Webtoon strip"), tr("Sample comic"), tr("Open a file…")].into_iter().enumerate() {
+                for (i, n) in [
+                    tr("Empty A4 page"),
+                    tr("Empty Webtoon strip"),
+                    tr("Sample comic"),
+                    tr("Open a file…"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
                     if ui.button(n).clicked() {
                         pick = Some(i);
                     }
@@ -288,25 +351,46 @@ impl App {
             });
             ui.horizontal(|ui| {
                 ui.label(tr("Empty post:"));
-                for (i, n) in ["1080×1080", "1080×1350", "1080×1920"].into_iter().enumerate() {
+                for (i, n) in ["1080×1080", "1080×1350", "1080×1920"]
+                    .into_iter()
+                    .enumerate()
+                {
                     if ui.button(n).clicked() {
                         pick = Some(4 + i);
                     }
                 }
             });
-            let recent = self.recent.get_or_insert_with(|| storage::read_recent().into_iter().filter(|p| p.is_file()).take(5).collect()).clone();
+            let recent = self
+                .recent
+                .get_or_insert_with(|| {
+                    storage::read_recent()
+                        .into_iter()
+                        .filter(|p| p.is_file())
+                        .take(5)
+                        .collect()
+                })
+                .clone();
             if !recent.is_empty() {
                 super::widgets::section(ui, "Recent projects");
                 ui.horizontal(|ui| {
                     for f in &recent {
                         let t = self.recent_thumb(ui.ctx(), f);
-                        let name = f.file_stem().map_or(String::new(), |n| n.to_string_lossy().into_owned());
-                        let r = super::widgets::card(ui, vec2(150.0, 150.0), t.as_ref(), &name, false).on_hover_text(f.display().to_string()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                        let name = f
+                            .file_stem()
+                            .map_or(String::new(), |n| n.to_string_lossy().into_owned());
+                        let r =
+                            super::widgets::card(ui, vec2(150.0, 150.0), t.as_ref(), &name, false)
+                                .on_hover_text(f.display().to_string())
+                                .on_hover_cursor(egui::CursorIcon::PointingHand);
                         if r.clicked() {
                             open = Some(f.clone());
                         }
                         r.context_menu(|ui| {
-                            if ui.button(tr("Take off this list")).on_hover_text(tr("The file stays where it is")).clicked() {
+                            if ui
+                                .button(tr("Take off this list"))
+                                .on_hover_text(tr("The file stays where it is"))
+                                .clicked()
+                            {
                                 gone = Some(f.clone());
                                 ui.close();
                             }
@@ -317,21 +401,51 @@ impl App {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.label(tr("Or take a ready page:"));
-                super::widgets::switch(ui, &[(Sort::Comic, "Comics"), (Sort::Meme, "Memes and posts")], &mut self.ready);
+                super::widgets::switch(
+                    ui,
+                    &[(Sort::Comic, "Comics"), (Sort::Meme, "Memes and posts")],
+                    &mut self.ready,
+                );
             });
-            let tall = (ctx.content_rect().height() - if recent.is_empty() { 260.0 } else { 460.0 }).clamp(160.0, 620.0);
-            egui::ScrollArea::vertical().min_scrolled_height(tall).max_height(tall).show(ui, |ui| egui::Grid::new("starters").spacing(vec2(10.0, 10.0)).show(ui, |ui| {
-                let sort = self.ready;
-                for (n, (i, s)) in STARTERS.iter().enumerate().filter(|(_, s)| s.sort() == sort).enumerate() {
-                    let t = self.page_thumb(ui.ctx(), &format!("starter{i}"), |store| s.project(store).pages.remove(0));
-                    if super::widgets::card(ui, vec2(190.0, 200.0), t.as_ref(), s.name, false).on_hover_text(tr(s.about)).clicked() {
-                        pick = Some(10 + i);
-                    }
-                    if n % 4 == 3 {
-                        ui.end_row();
-                    }
-                }
-            }));
+            let tall = (ctx.content_rect().height()
+                - if recent.is_empty() { 260.0 } else { 460.0 })
+            .clamp(160.0, 620.0);
+            egui::ScrollArea::vertical()
+                .min_scrolled_height(tall)
+                .max_height(tall)
+                .show(ui, |ui| {
+                    egui::Grid::new("starters")
+                        .spacing(vec2(10.0, 10.0))
+                        .show(ui, |ui| {
+                            let sort = self.ready;
+                            for (n, (i, s)) in STARTERS
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, s)| s.sort() == sort)
+                                .enumerate()
+                            {
+                                let t =
+                                    self.page_thumb(ui.ctx(), &format!("starter{i}"), |store| {
+                                        s.project(store).pages.remove(0)
+                                    });
+                                if super::widgets::card(
+                                    ui,
+                                    vec2(190.0, 200.0),
+                                    t.as_ref(),
+                                    s.name,
+                                    false,
+                                )
+                                .on_hover_text(tr(s.about))
+                                .clicked()
+                                {
+                                    pick = Some(10 + i);
+                                }
+                                if n % 4 == 3 {
+                                    ui.end_row();
+                                }
+                            }
+                        })
+                });
         });
         if let Some(f) = gone {
             let _ = storage::forget_recent(&f);
@@ -375,7 +489,11 @@ impl App {
         if n >= 10 && crate::starters::STARTERS[n - 10].name.starts_with("Meme") {
             // A meme starts with its words.
             self.open_tab(super::Tab::Text);
-            let first = self.page().all_objects().find(|o| matches!(&o.kind, Kind::Text(t) if t.fit.is_some())).map(|o| o.id);
+            let first = self
+                .page()
+                .all_objects()
+                .find(|o| matches!(&o.kind, Kind::Text(t) if t.fit.is_some()))
+                .map(|o| o.id);
             self.select_object(first);
         }
     }
@@ -402,9 +520,26 @@ impl App {
                 k.objects_mut().for_each(|o| crate::convert::remap(o, a, b));
             }
             p.objects.iter_mut().for_each(|o| o.pos[1] = to(o.pos[1]));
-            let mut t = crate::model::TextObj::plain(tr("Name: ______________________________   Class: ________"));
-            t.text = crate::model::TextStyle { caps: false, align: crate::model::Align::Left, font: "Comic Neue".into(), size_pt: (s.w() * 0.062).clamp(6.0, 12.0), ..t.text };
-            p.insert(None, L_TEXT, Object::new("Student’s name", [s.center()[0], s.y0 + 4.0], [s.w(), 7.0], Kind::Text(t)));
+            let mut t = crate::model::TextObj::plain(tr(
+                "Name: ______________________________   Class: ________",
+            ));
+            t.text = crate::model::TextStyle {
+                caps: false,
+                align: crate::model::Align::Left,
+                font: "Comic Neue".into(),
+                size_pt: (s.w() * 0.062).clamp(6.0, 12.0),
+                ..t.text
+            };
+            p.insert(
+                None,
+                L_TEXT,
+                Object::new(
+                    "Student’s name",
+                    [s.center()[0], s.y0 + 4.0],
+                    [s.w(), 7.0],
+                    Kind::Text(t),
+                ),
+            );
         }
         self.say("The worksheet is ready. The balloons are empty, the pictures stay");
     }
@@ -414,9 +549,14 @@ impl App {
         let cur = self.page().clone();
         let n = self.project.pages.len() + 1;
         let w = if cur.spread { cur.w / 2.0 } else { cur.w };
-        let mut p = if cur.kind == PageKind::Print { Page::print(&tf("Page {n}", &[&n]), w, cur.h) } else { Page::print(&tf("Page {n}", &[&n]), 210.0, 297.0) };
+        let mut p = if cur.kind == PageKind::Print {
+            Page::print(&tf("Page {n}", &[&n]), w, cur.h)
+        } else {
+            Page::print(&tf("Page {n}", &[&n]), 210.0, 297.0)
+        };
         if cur.kind == PageKind::Print {
-            (p.bleed, p.margin, p.gutter_x, p.gutter_y, p.bg) = (cur.bleed, cur.margin, cur.gutter_x, cur.gutter_y, cur.bg);
+            (p.bleed, p.margin, p.gutter_x, p.gutter_y, p.bg) =
+                (cur.bleed, cur.margin, cur.gutter_x, cur.gutter_y, cur.bg);
             p.panels = vec![Panel::new(p.safe().poly())];
         }
         self.project.pages.insert(self.page + 1, p);
@@ -425,8 +565,13 @@ impl App {
 
     pub(super) fn add_spread(&mut self) {
         self.leave_pattern();
-        let like = Some(self.page()).filter(|p| p.kind == PageKind::Print).cloned().unwrap_or_else(|| Page::print("", 210.0, 297.0));
-        self.project.pages.insert(self.page + 1, crate::spread::blank(&like, tr("Spread")));
+        let like = Some(self.page())
+            .filter(|p| p.kind == PageKind::Print)
+            .cloned()
+            .unwrap_or_else(|| Page::print("", 210.0, 297.0));
+        self.project
+            .pages
+            .insert(self.page + 1, crate::spread::blank(&like, tr("Spread")));
         self.go_to(self.page + 1);
         self.view.fit = true;
         // Two-page layouts are visible right away.
@@ -443,7 +588,11 @@ impl App {
     pub fn join_next(&mut self) {
         self.leave_pattern();
         let i = self.page;
-        let new = crate::spread::join(&self.project.pages[i], &self.project.pages[i + 1], self.project.rtl);
+        let new = crate::spread::join(
+            &self.project.pages[i],
+            &self.project.pages[i + 1],
+            self.project.rtl,
+        );
         self.project.pages.splice(i..i + 2, [new]);
         self.go_to(i);
         self.view.fit = true;
@@ -489,15 +638,28 @@ impl App {
             include_str!("../../assets/fonts/TitanOne-OFL.txt"),
             include_str!("../../THIRD-PARTY.md"),
         ];
-        let Some(p) = ask(|| rfd::FileDialog::new().set_file_name("Kadrino-licences.txt").save_file()) else { return };
-        match std::fs::write(&p, TEXTS.join("\n\n----------------------------------------\n\n")) {
+        let Some(p) = ask(|| {
+            rfd::FileDialog::new()
+                .set_file_name("Kadrino-licences.txt")
+                .save_file()
+        }) else {
+            return;
+        };
+        match std::fs::write(
+            &p,
+            TEXTS.join("\n\n----------------------------------------\n\n"),
+        ) {
             Ok(()) => self.say(tf("Saved {}", &[&p.display()])),
             Err(e) => self.fail(format!("{e}")),
         }
     }
 
     pub(super) fn save_licenses(&mut self) {
-        if let Some(p) = ask(|| rfd::FileDialog::new().set_file_name(tr("licences.txt")).save_file()) {
+        if let Some(p) = ask(|| {
+            rfd::FileDialog::new()
+                .set_file_name(tr("licences.txt"))
+                .save_file()
+        }) {
             match std::fs::write(&p, export::license_report(&self.project, &self.store)) {
                 Ok(()) => self.say(tf("Saved {}", &[&p.display()])),
                 Err(e) => self.fail(format!("{e}")),
@@ -547,17 +709,23 @@ impl App {
             let m = egui::Modal::new(egui::Id::unique("ask-save")).show(ctx, |ui| {
                 ui.set_width(380.0);
                 ui.heading(tr("Save changes?"));
-                ui.label(tf("The project “{}” has unsaved changes.", &[&self.project.name]));
+                ui.label(tf(
+                    "The project “{}” has unsaved changes.",
+                    &[&self.project.name],
+                ));
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if ui.add(super::widgets::main_button("Save")).clicked() && self.save(false)
-                        && let Some(t) = self.ask_save.take() {
-                            self.finish_leave(t);
-                        }
+                    if ui.add(super::widgets::main_button("Save")).clicked()
+                        && self.save(false)
+                        && let Some(t) = self.ask_save.take()
+                    {
+                        self.finish_leave(t);
+                    }
                     if ui.button(tr("Don’t save")).clicked()
-                        && let Some(t) = self.ask_save.take() {
-                            self.finish_leave(t);
-                        }
+                        && let Some(t) = self.ask_save.take()
+                    {
+                        self.finish_leave(t);
+                    }
                     if ui.button(tr("Cancel")).clicked() {
                         self.ask_save = None;
                     }
@@ -583,7 +751,15 @@ impl App {
                     // A confirmation with a button stays longer than an ordinary message.
                     self.status.1 = 30.0;
                 }
-                Err(_) if self.export.track.stop.load(std::sync::atomic::Ordering::Relaxed) => self.say("Export stopped"),
+                Err(_)
+                    if self
+                        .export
+                        .track
+                        .stop
+                        .load(std::sync::atomic::Ordering::Relaxed) =>
+                {
+                    self.say("Export stopped")
+                }
                 Err(e) => self.fail(tf("Export failed: {e}", &[&e])),
             }
         }
@@ -787,7 +963,11 @@ impl App {
     /// A small picture of the page that is going to be saved, in the chosen shades.
     fn export_picture(&mut self, ctx: &Context) -> Option<egui::TextureHandle> {
         let e = &self.export;
-        let i = if e.all { e.look.min(self.project.pages.len() - 1) } else { self.page };
+        let i = if e.all {
+            e.look.min(self.project.pages.len() - 1)
+        } else {
+            self.page
+        };
         let ink = match e.format {
             1 => e.ink,
             0 if e.gray && !e.cmyk => export::Ink::Gray,
@@ -795,24 +975,39 @@ impl App {
         };
         let page = crate::numbers::shown(&self.project, i);
         if let Some((p, k, t)) = &e.picture
-            && *k == ink && *p == page
+            && *k == ink
+            && *p == page
         {
             return Some(t.clone());
         }
         let r = page.trim();
         // A long strip keeps a readable width and scrolls.
         let most = 8000.0_f32.min(ctx.input(|i| i.max_texture_side) as f32 - 2.0);
-        let k = if r.h() > r.w() * 2.0 { (532.0 / r.w()).min(most / r.h()) } else { 760.0 / r.w().max(r.h()) };
+        let k = if r.h() > r.w() * 2.0 {
+            (532.0 / r.w()).min(most / r.h())
+        } else {
+            760.0 / r.w().max(r.h())
+        };
         let pm = self.store.render(&page, r, k, true).ok()?;
         let mut data = pm.data().to_vec();
         if ink != export::Ink::Color {
             for c in data.as_chunks_mut::<4>().0 {
-                let g = ((c[0] as u32 * 299 + c[1] as u32 * 587 + c[2] as u32 * 114 + 500) / 1000) as u8;
-                let g = if ink == export::Ink::Gray { g } else if g >= 128 { 255 } else { 0 };
+                let g = ((c[0] as u32 * 299 + c[1] as u32 * 587 + c[2] as u32 * 114 + 500) / 1000)
+                    as u8;
+                let g = if ink == export::Ink::Gray {
+                    g
+                } else if g >= 128 {
+                    255
+                } else {
+                    0
+                };
                 *c = [g, g, g, 255];
             }
         }
-        let img = egui::ColorImage::from_rgba_premultiplied([pm.width() as usize, pm.height() as usize], &data);
+        let img = egui::ColorImage::from_rgba_premultiplied(
+            [pm.width() as usize, pm.height() as usize],
+            &data,
+        );
         let t = ctx.load_texture("export", img, Default::default());
         self.export.picture = Some((page, ink, t.clone()));
         Some(t)
@@ -821,7 +1016,11 @@ impl App {
     /// The left side of the window: the page, its size and arrows to the other pages.
     fn export_look(&mut self, ui: &mut Ui, t: Option<&egui::TextureHandle>) {
         let n = self.project.pages.len();
-        let i = if self.export.all { self.export.look.min(n - 1) } else { self.page };
+        let i = if self.export.all {
+            self.export.look.min(n - 1)
+        } else {
+            self.page
+        };
         let (r, _) = ui.allocate_exact_size(vec2(290.0, 390.0), Sense::hover());
         ui.painter().rect_filled(r, 8, theme::desk());
         if let Some(t) = t {
@@ -829,35 +1028,67 @@ impl App {
             if s.y > s.x * 2.0 {
                 let w = r.width() - 24.0;
                 ui.scope_builder(egui::UiBuilder::new().max_rect(r.shrink(12.0)), |ui| {
-                    egui::ScrollArea::vertical().id_salt(("export-strip", i)).max_height(r.height() - 24.0).show(ui, |ui| ui.image((t.id(), vec2(w, w * s.y / s.x))));
+                    egui::ScrollArea::vertical()
+                        .id_salt(("export-strip", i))
+                        .max_height(r.height() - 24.0)
+                        .show(ui, |ui| ui.image((t.id(), vec2(w, w * s.y / s.x))));
                 });
             } else {
-            let k = ((r.width() - 24.0) / s.x).min((r.height() - 24.0) / s.y);
-            let at = egui::Rect::from_center_size(r.center(), s * k);
-            ui.painter().rect_filled(at.expand(1.0), 1, Color32::from_black_alpha(60));
-            ui.painter().image(t.id(), at, egui::Rect::from_min_max(egui::Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
+                let k = ((r.width() - 24.0) / s.x).min((r.height() - 24.0) / s.y);
+                let at = egui::Rect::from_center_size(r.center(), s * k);
+                ui.painter()
+                    .rect_filled(at.expand(1.0), 1, Color32::from_black_alpha(60));
+                ui.painter().image(
+                    t.id(),
+                    at,
+                    egui::Rect::from_min_max(egui::Pos2::ZERO, pos2(1.0, 1.0)),
+                    Color32::WHITE,
+                );
             }
         }
         let p = &self.project.pages[i];
         // The file is larger than the page by its bleed.
         let full = export::area(p, self.export.bleed);
         let size = match self.export.format {
-            0 => format!("{} × {} mm", super::widgets::number(full.w() as f64, 0..=1), super::widgets::number(full.h() as f64, 0..=1)),
-            1 => { let k = self.export.dpi / 25.4; format!("{:.0} × {:.0} px", full.w() * k, full.h() * k) }
-            2 => { let w = export::PLATFORMS[self.export.platform].1 as f32; format!("{w:.0} × {:.0} px", w * p.h / p.w) }
-            _ => { let k = export::share_scale(p); format!("{:.0} × {:.0} px", p.w * k, p.h * k) }
+            0 => format!(
+                "{} × {} mm",
+                super::widgets::number(full.w() as f64, 0..=1),
+                super::widgets::number(full.h() as f64, 0..=1)
+            ),
+            1 => {
+                let k = self.export.dpi / 25.4;
+                format!("{:.0} × {:.0} px", full.w() * k, full.h() * k)
+            }
+            2 => {
+                let w = export::PLATFORMS[self.export.platform].1 as f32;
+                format!("{w:.0} × {:.0} px", w * p.h / p.w)
+            }
+            _ => {
+                let k = export::share_scale(p);
+                format!("{:.0} × {:.0} px", p.w * k, p.h * k)
+            }
         };
         ui.horizontal(|ui| {
             if self.export.all && n > 1 {
-                if ui.add_enabled(i > 0, egui::Button::new("‹")).on_hover_text(tr("Previous page")).clicked() {
+                if ui
+                    .add_enabled(i > 0, egui::Button::new("‹"))
+                    .on_hover_text(tr("Previous page"))
+                    .clicked()
+                {
                     self.export.look = i - 1;
                 }
                 ui.label(format!("{}/{n}", i + 1));
-                if ui.add_enabled(i + 1 < n, egui::Button::new("›")).on_hover_text(tr("Next page")).clicked() {
+                if ui
+                    .add_enabled(i + 1 < n, egui::Button::new("›"))
+                    .on_hover_text(tr("Next page"))
+                    .clicked()
+                {
                     self.export.look = i + 1;
                 }
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(size).size(12.0).color(theme::muted())));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(RichText::new(size).size(12.0).color(theme::muted()))
+            });
         });
     }
 
@@ -873,19 +1104,41 @@ impl App {
         self.refresh_pattern();
         let numbered = crate::numbers::all(&self.project);
         let whole = numbered.len();
-        let want = if self.export.format == 2 { PageKind::Webtoon } else { PageKind::Print };
+        let want = if self.export.format == 2 {
+            PageKind::Webtoon
+        } else {
+            PageKind::Print
+        };
         // An image to send works for every kind of page.
-        let strips = !numbered.iter().enumerate().any(|(i, p)| p.kind == PageKind::Print && (self.export.all || i == self.page));
+        let strips = !numbered
+            .iter()
+            .enumerate()
+            .any(|(i, p)| p.kind == PageKind::Print && (self.export.all || i == self.page));
         // A strip alone becomes one long PNG.
         let any = self.export.format == 3 || (self.export.format == 1 && strips);
         let booklet = self.export.format == 0 && self.export.booklet;
-        let mut pages: Vec<Page> = if self.export.all || booklet { numbered.into_iter().filter(|p| any || p.kind == want).collect() } else { vec![numbered[self.page].clone()] };
+        let mut pages: Vec<Page> = if self.export.all || booklet {
+            numbered
+                .into_iter()
+                .filter(|p| any || p.kind == want)
+                .collect()
+        } else {
+            vec![numbered[self.page].clone()]
+        };
         if want == PageKind::Webtoon {
             // Without a ready strip one is made on the fly from the printed pages.
             if self.export.all && pages.is_empty() {
-                pages = vec![crate::convert::to_webtoon(&self.project.pages, self.pacing, self.project.rtl)];
+                pages = vec![crate::convert::to_webtoon(
+                    &self.project.pages,
+                    self.pacing,
+                    self.project.rtl,
+                )];
             } else if !self.export.all && pages[0].kind == PageKind::Print {
-                pages = vec![crate::convert::to_webtoon(&pages, self.pacing, self.project.rtl)];
+                pages = vec![crate::convert::to_webtoon(
+                    &pages,
+                    self.pacing,
+                    self.project.rtl,
+                )];
             }
         }
         // A project with strips alone still makes a PDF, just as the current page does.
@@ -893,8 +1146,30 @@ impl App {
             pages = crate::numbers::all(&self.project);
         }
         // Saving should say what is missing from the files.
-        let left = if self.export.all && self.export.format != 3 && pages.len() < whole && numbered_has(&self.project, want) { whole - pages.len() } else { 0 };
-        self.export.left = if left == 0 { String::new() } else { tf(". Skipped {}: {left}", &[&(if want == PageKind::Print { tr("Webtoon strips") } else { tr("ordinary pages") }), &left]) };
+        let left = if self.export.all
+            && self.export.format != 3
+            && pages.len() < whole
+            && numbered_has(&self.project, want)
+        {
+            whole - pages.len()
+        } else {
+            0
+        };
+        self.export.left = if left == 0 {
+            String::new()
+        } else {
+            tf(
+                ". Skipped {}: {left}",
+                &[
+                    &(if want == PageKind::Print {
+                        tr("Webtoon strips")
+                    } else {
+                        tr("ordinary pages")
+                    }),
+                    &left,
+                ],
+            )
+        };
         if (self.export.split || booklet) && self.export.format < 2 {
             pages = crate::spread::sheets(pages, self.project.rtl);
         }
@@ -904,15 +1179,27 @@ impl App {
         let name = self.project.name.clone();
         let safe = file_name(&name);
         let dialog = rfd::FileDialog::new();
-        let target = self.export.last.clone().filter(|_| again).or_else(|| ask(|| match self.export.format {
-            0 => dialog.add_filter("PDF", &["pdf"]).set_file_name(format!("{safe}.pdf")).save_file(),
-            3 if pages.len() == 1 => dialog.add_filter("JPG", &["jpg"]).set_file_name(format!("{safe}.jpg")).save_file(),
-            1 if pages.len() == 1 => dialog.add_filter("PNG", &["png"]).set_file_name(format!("{safe}.png")).save_file(),
-            _ => dialog.set_title(tr("Folder for the files")).pick_folder(),
-        }));
+        let target = self.export.last.clone().filter(|_| again).or_else(|| {
+            ask(|| match self.export.format {
+                0 => dialog
+                    .add_filter("PDF", &["pdf"])
+                    .set_file_name(format!("{safe}.pdf"))
+                    .save_file(),
+                3 if pages.len() == 1 => dialog
+                    .add_filter("JPG", &["jpg"])
+                    .set_file_name(format!("{safe}.jpg"))
+                    .save_file(),
+                1 if pages.len() == 1 => dialog
+                    .add_filter("PNG", &["png"])
+                    .set_file_name(format!("{safe}.png"))
+                    .save_file(),
+                _ => dialog.set_title(tr("Folder for the files")).pick_folder(),
+            })
+        });
         let Some(target) = target else { return };
         // A folder kept from before does not suit one file, and the other way round.
-        let one = self.export.format == 0 || (matches!(self.export.format, 1 | 3) && pages.len() == 1);
+        let one =
+            self.export.format == 0 || (matches!(self.export.format, 1 | 3) && pages.len() == 1);
         if again && one == target.is_dir() {
             return self.open_export();
         }
@@ -920,60 +1207,137 @@ impl App {
         self.export.last_format = self.export.format;
         let _ = storage::write_export(&self.export);
         let (store, c) = (self.store.clone(), ctx.clone());
-        let (format, dpi, bleed, jpeg, plat) = (self.export.format, self.export.dpi, self.export.bleed, self.export.jpeg, export::PLATFORMS[self.export.platform]);
+        let (format, dpi, bleed, jpeg, plat) = (
+            self.export.format,
+            self.export.dpi,
+            self.export.bleed,
+            self.export.jpeg,
+            export::PLATFORMS[self.export.platform],
+        );
         let e = &self.export;
-        let (ink, opts) = (e.ink, export::PdfOpts { bleed, rtl: self.project.rtl, booklet, gray: e.gray && !e.cmyk });
-        let press = e.profiles.as_ref().and_then(|p| p.get(e.profile)).filter(|_| e.cmyk).map(|p| p.1.clone());
+        let (ink, opts) = (
+            e.ink,
+            export::PdfOpts {
+                bleed,
+                rtl: self.project.rtl,
+                booklet,
+                gray: e.gray && !e.cmyk,
+            },
+        );
+        let press = e
+            .profiles
+            .as_ref()
+            .and_then(|p| p.get(e.profile))
+            .filter(|_| e.cmyk)
+            .map(|p| p.1.clone());
         let track = Arc::new(export::Track::default());
         // A strip splits into an unknown number of files, so only pages are counted.
-        track.total.store(if format == 2 { 0 } else { pages.len() }, std::sync::atomic::Ordering::Relaxed);
+        track.total.store(
+            if format == 2 { 0 } else { pages.len() },
+            std::sync::atomic::Ordering::Relaxed,
+        );
         self.export.track = track.clone();
-        self.export.job = Some(online::spawn(move || c.request_repaint(), move || {
-            export::follow(track);
-            match format {
-            0 => {
-                let r: Vec<&Page> = pages.iter().collect();
-                match press {
-                    Some(icc) => export::pdf_cmyk(&target, &name, &r, &store, opts, &icc)?,
-                    None => export::pdf(&target, &name, &r, &store, opts)?,
+        self.export.job = Some(online::spawn(
+            move || c.request_repaint(),
+            move || {
+                export::follow(track);
+                match format {
+                    0 => {
+                        let r: Vec<&Page> = pages.iter().collect();
+                        match press {
+                            Some(icc) => export::pdf_cmyk(&target, &name, &r, &store, opts, &icc)?,
+                            None => export::pdf(&target, &name, &r, &store, opts)?,
+                        }
+                        Ok((tf("Saved {}", &[&target.display()]), target))
+                    }
+                    3 if pages.len() == 1 => {
+                        export::share(&target, &pages[0], &store)?;
+                        Ok((tf("Saved {}", &[&target.display()]), target))
+                    }
+                    3 => {
+                        let target = export::fresh_dir(&target, &safe)?;
+                        for (i, p) in pages.iter().enumerate() {
+                            export::tick()?;
+                            export::share(
+                                &target.join(format!("{safe}_{:03}.jpg", i + 1)),
+                                p,
+                                &store,
+                            )?;
+                        }
+                        Ok((
+                            tf("Images saved: {} in {}", &[&pages.len(), &target.display()]),
+                            target,
+                        ))
+                    }
+                    1 if pages.len() == 1 => {
+                        let p = &pages[0];
+                        export::png_ink(
+                            &target,
+                            p,
+                            &store,
+                            dpi.min(60_000.0 / p.h * 25.4),
+                            bleed,
+                            ink,
+                        )?;
+                        Ok((tf("Saved {}", &[&target.display()]), target))
+                    }
+                    1 => {
+                        let target = export::fresh_dir(&target, &safe)?;
+                        for (i, p) in pages.iter().enumerate() {
+                            export::tick()?;
+                            export::png_ink(
+                                &target.join(format!("{safe}_{:03}.png", i + 1)),
+                                p,
+                                &store,
+                                dpi,
+                                bleed,
+                                ink,
+                            )?;
+                        }
+                        Ok((
+                            tf(
+                                "PNG files saved: {} in {}",
+                                &[&pages.len(), &target.display()],
+                            ),
+                            target,
+                        ))
+                    }
+                    _ => {
+                        let target = export::fresh_dir(&target, &safe)?;
+                        let mut files = vec![];
+                        for (i, p) in pages.iter().enumerate() {
+                            let stem = if pages.len() > 1 {
+                                format!("{safe}_{}", i + 1)
+                            } else {
+                                safe.clone()
+                            };
+                            files.push(export::webtoon(
+                                &target,
+                                &stem,
+                                p,
+                                &store,
+                                export::Slices {
+                                    width: plat.1,
+                                    max_height: plat.2,
+                                    max_bytes: plat.3,
+                                    jpeg,
+                                },
+                            )?);
+                        }
+                        Ok((
+                            tf(
+                                "{} in {}",
+                                &[
+                                    &export::all_episodes(&files, plat.0.starts_with("WEBTOON")),
+                                    &target.display(),
+                                ],
+                            ),
+                            target,
+                        ))
+                    }
                 }
-                Ok((tf("Saved {}", &[&target.display()]), target))
-            }
-            3 if pages.len() == 1 => {
-                export::share(&target, &pages[0], &store)?;
-                Ok((tf("Saved {}", &[&target.display()]), target))
-            }
-            3 => {
-                let target = export::fresh_dir(&target, &safe)?;
-                for (i, p) in pages.iter().enumerate() {
-                    export::tick()?;
-                    export::share(&target.join(format!("{safe}_{:03}.jpg", i + 1)), p, &store)?;
-                }
-                Ok((tf("Images saved: {} in {}", &[&pages.len(), &target.display()]), target))
-            }
-            1 if pages.len() == 1 => {
-                let p = &pages[0];
-                export::png_ink(&target, p, &store, dpi.min(60_000.0 / p.h * 25.4), bleed, ink)?;
-                Ok((tf("Saved {}", &[&target.display()]), target))
-            }
-            1 => {
-                let target = export::fresh_dir(&target, &safe)?;
-                for (i, p) in pages.iter().enumerate() {
-                    export::tick()?;
-                    export::png_ink(&target.join(format!("{safe}_{:03}.png", i + 1)), p, &store, dpi, bleed, ink)?;
-                }
-                Ok((tf("PNG files saved: {} in {}", &[&pages.len(), &target.display()]), target))
-            }
-            _ => {
-                let target = export::fresh_dir(&target, &safe)?;
-                let mut files = vec![];
-                for (i, p) in pages.iter().enumerate() {
-                    let stem = if pages.len() > 1 { format!("{safe}_{}", i + 1) } else { safe.clone() };
-                    files.push(export::webtoon(&target, &stem, p, &store, export::Slices { width: plat.1, max_height: plat.2, max_bytes: plat.3, jpeg })?);
-                }
-                Ok((tf("{} in {}", &[&export::all_episodes(&files, plat.0.starts_with("WEBTOON")), &target.display()]), target))
-            }
-        }}));
+            },
+        ));
     }
 
     fn webtoon_window(&mut self, ctx: &Context) {
@@ -984,12 +1348,32 @@ impl App {
         self.show_webtoon = dialog(ctx, "Pages to a Webtoon strip", 380.0, |ui| {
             ui.label(tr("The panels line up one below another in reading order. A longer gap slows the pace."));
             super::widgets::slider(ui, "in a row", &mut self.pacing.inside, 2.0..=60.0, " mm");
-            super::widgets::slider(ui, "between rows", &mut self.pacing.between, 2.0..=120.0, " mm");
-            super::widgets::slider(ui, "before a big panel", &mut self.pacing.dramatic, 2.0..=200.0, " mm");
+            super::widgets::slider(
+                ui,
+                "between rows",
+                &mut self.pacing.between,
+                2.0..=120.0,
+                " mm",
+            );
+            super::widgets::slider(
+                ui,
+                "before a big panel",
+                &mut self.pacing.dramatic,
+                2.0..=200.0,
+                " mm",
+            );
             ui.horizontal(|ui| {
-                for (n, p) in [(tr("Fast"), [5.0, 12.0, 25.0]), (tr("Steady"), [10.0, 26.0, 55.0]), (tr("Slow"), [20.0, 50.0, 110.0])] {
+                for (n, p) in [
+                    (tr("Fast"), [5.0, 12.0, 25.0]),
+                    (tr("Steady"), [10.0, 26.0, 55.0]),
+                    (tr("Slow"), [20.0, 50.0, 110.0]),
+                ] {
                     if ui.button(n).clicked() {
-                        self.pacing = crate::convert::Pacing { inside: p[0], between: p[1], dramatic: p[2] };
+                        self.pacing = crate::convert::Pacing {
+                            inside: p[0],
+                            between: p[1],
+                            dramatic: p[2],
+                        };
                     }
                 }
             });
@@ -1002,11 +1386,21 @@ impl App {
                     go = Some(false);
                 }
             });
-            ui.label(RichText::new(tr("The strip becomes a new page. The originals stay unchanged.")).size(12.0).color(theme::muted()));
+            ui.label(
+                RichText::new(tr(
+                    "The strip becomes a new page. The originals stay unchanged.",
+                ))
+                .size(12.0)
+                .color(theme::muted()),
+            );
         });
         if let Some(all) = go {
             self.leave_pattern();
-            let src = if all { self.project.pages.clone() } else { vec![self.page().clone()] };
+            let src = if all {
+                self.project.pages.clone()
+            } else {
+                vec![self.page().clone()]
+            };
             let w = crate::convert::to_webtoon(&src, self.pacing, self.project.rtl);
             self.project.pages.push(w);
             self.go_to(self.project.pages.len() - 1);
@@ -1023,75 +1417,144 @@ impl App {
             self.phone.ppi = 96.0 * ppp;
         }
         let mut open = true;
-        egui::Window::new(tr("Phone preview")).order(egui::Order::Foreground).open(&mut open).collapsible(false).resizable(false).pivot(Align2::RIGHT_TOP).default_pos(pos2(ctx.content_rect().right() - 4.0, 50.0)).show(ctx, |ui| {
-            let dev = PHONES[self.phone.device];
-            ui.horizontal(|ui| {
-                theme::combo("phone").width(160.0).selected_text(tr(dev.0)).show_ui(ui, |ui| {
-                    for (i, p) in PHONES.iter().enumerate() {
-                        ui.selectable_value(&mut self.phone.device, i, tr(p.0));
-                    }
+        egui::Window::new(tr("Phone preview"))
+            .order(egui::Order::Foreground)
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .pivot(Align2::RIGHT_TOP)
+            .default_pos(pos2(ctx.content_rect().right() - 4.0, 50.0))
+            .show(ctx, |ui| {
+                let dev = PHONES[self.phone.device];
+                ui.horizontal(|ui| {
+                    theme::combo("phone")
+                        .width(160.0)
+                        .selected_text(tr(dev.0))
+                        .show_ui(ui, |ui| {
+                            for (i, p) in PHONES.iter().enumerate() {
+                                ui.selectable_value(&mut self.phone.device, i, tr(p.0));
+                            }
+                        });
+                    super::widgets::tick(ui, &mut self.phone.real_size, tr("Real size"));
                 });
-                super::widgets::tick(ui, &mut self.phone.real_size, tr("Real size"));
-            });
-            // Screen points per millimetre of the phone.
-            let real = self.phone.ppi / 25.4 / ppp;
-            let room = ctx.content_rect().height() - 210.0;
-            let k = if self.phone.real_size { real } else { (room / dev.2).min(4.2) };
-            if self.phone.real_size {
-                super::widgets::tick(ui, &mut self.phone.calibrate, tr("Calibrate the monitor"));
-                if self.phone.calibrate {
-                    ui.label(RichText::new(tr("Hold a bank card to the screen and match the width of the bar.")).size(12.0));
-                    ui.add(egui::Slider::new(&mut self.phone.ppi, 60.0..=400.0).show_value(false));
-                    let (r, _) = ui.allocate_exact_size(vec2(85.6 * real, 16.0), Sense::hover());
-                    ui.painter().rect_filled(r, 3, GUIDE);
+                // Screen points per millimetre of the phone.
+                let real = self.phone.ppi / 25.4 / ppp;
+                let room = ctx.content_rect().height() - 210.0;
+                let k = if self.phone.real_size {
+                    real
+                } else {
+                    (room / dev.2).min(4.2)
+                };
+                if self.phone.real_size {
+                    super::widgets::tick(
+                        ui,
+                        &mut self.phone.calibrate,
+                        tr("Calibrate the monitor"),
+                    );
+                    if self.phone.calibrate {
+                        ui.label(
+                            RichText::new(tr(
+                                "Hold a bank card to the screen and match the width of the bar.",
+                            ))
+                            .size(12.0),
+                        );
+                        ui.add(
+                            egui::Slider::new(&mut self.phone.ppi, 60.0..=400.0).show_value(false),
+                        );
+                        let (r, _) =
+                            ui.allocate_exact_size(vec2(85.6 * real, 16.0), Sense::hover());
+                        ui.painter().rect_filled(r, 3, GUIDE);
+                    }
                 }
-            }
-            let screen = vec2(dev.1 * k, dev.2 * k);
-            let (r, resp) = ui.allocate_exact_size(screen + vec2(16.0, 24.0), Sense::click_and_drag());
-            ui.painter().rect_filled(r, 20, Color32::from_rgb(24, 24, 28));
-            let s = egui::Rect::from_center_size(r.center(), screen);
-            let page = &self.project.pages[self.page];
-            let zoom = screen.x / page.w;
-            let seen = screen.y / zoom;
-            let max = (page.h - seen).max(0.0);
-            let mut dy = resp.drag_delta().y;
-            if resp.contains_pointer() {
-                dy += ctx.input(|i| i.smooth_scroll_delta().y) * 1.5;
-            }
-            self.phone.scroll = (self.phone.scroll - dy / zoom).clamp(0.0, max);
-            let top = self.phone.scroll;
-            let p = ui.painter_at(s);
-            p.rect_filled(s, 0, Color32::from_rgb(page.bg[0], page.bg[1], page.bg[2]));
-            let want = crate::model::Rect::new(0.0, (top - 20.0).max(0.0), page.w, (top + seen + 20.0).min(page.h));
-            let scale = zoom * ppp;
-            let ph = &mut self.phone;
-            let key = (self.serial, [(want.y0 * scale) as i32, (want.y1 * scale) as i32, (scale * 1000.0) as i32, page.id as i32]);
-            if ph.asked != Some(key) {
-                ph.asked = Some(key);
-                ph.worker.request(Request { page: page.clone(), rect: want, scale, serial: self.serial });
-            }
-            if let Some(f) = ph.worker.take() {
-                let img = egui::ColorImage::from_rgba_premultiplied([f.pixmap.width() as usize, f.pixmap.height() as usize], f.pixmap.data());
-                ph.tex = Some((ctx.load_texture("phone", img, egui::TextureOptions::LINEAR), f.rect, f.page));
-            }
-            if let Some((t, q, id)) = &ph.tex
-                && *id == page.id {
+                let screen = vec2(dev.1 * k, dev.2 * k);
+                let (r, resp) =
+                    ui.allocate_exact_size(screen + vec2(16.0, 24.0), Sense::click_and_drag());
+                ui.painter()
+                    .rect_filled(r, 20, Color32::from_rgb(24, 24, 28));
+                let s = egui::Rect::from_center_size(r.center(), screen);
+                let page = &self.project.pages[self.page];
+                let zoom = screen.x / page.w;
+                let seen = screen.y / zoom;
+                let max = (page.h - seen).max(0.0);
+                let mut dy = resp.drag_delta().y;
+                if resp.contains_pointer() {
+                    dy += ctx.input(|i| i.smooth_scroll_delta().y) * 1.5;
+                }
+                self.phone.scroll = (self.phone.scroll - dy / zoom).clamp(0.0, max);
+                let top = self.phone.scroll;
+                let p = ui.painter_at(s);
+                p.rect_filled(s, 0, Color32::from_rgb(page.bg[0], page.bg[1], page.bg[2]));
+                let want = crate::model::Rect::new(
+                    0.0,
+                    (top - 20.0).max(0.0),
+                    page.w,
+                    (top + seen + 20.0).min(page.h),
+                );
+                let scale = zoom * ppp;
+                let ph = &mut self.phone;
+                let key = (
+                    self.serial,
+                    [
+                        (want.y0 * scale) as i32,
+                        (want.y1 * scale) as i32,
+                        (scale * 1000.0) as i32,
+                        page.id as i32,
+                    ],
+                );
+                if ph.asked != Some(key) {
+                    ph.asked = Some(key);
+                    ph.worker.request(Request {
+                        page: page.clone(),
+                        rect: want,
+                        scale,
+                        serial: self.serial,
+                    });
+                }
+                if let Some(f) = ph.worker.take() {
+                    let img = egui::ColorImage::from_rgba_premultiplied(
+                        [f.pixmap.width() as usize, f.pixmap.height() as usize],
+                        f.pixmap.data(),
+                    );
+                    ph.tex = Some((
+                        ctx.load_texture("phone", img, egui::TextureOptions::LINEAR),
+                        f.rect,
+                        f.page,
+                    ));
+                }
+                if let Some((t, q, id)) = &ph.tex
+                    && *id == page.id
+                {
                     let a = pos2(s.min.x, s.min.y + (q.y0 - top) * zoom);
                     let to = egui::Rect::from_min_size(a, vec2(screen.x, q.h() * zoom));
-                    p.image(t.id(), to, egui::Rect::from_min_max(egui::Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
+                    p.image(
+                        t.id(),
+                        to,
+                        egui::Rect::from_min_max(egui::Pos2::ZERO, pos2(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
                 }
-            if max > 0.0 {
-                let h = (seen / page.h * screen.y).max(24.0);
-                let y = s.min.y + (screen.y - h) * top / max;
-                p.rect_filled(egui::Rect::from_min_size(pos2(s.max.x - 5.0, y), vec2(3.0, h)), 2, Color32::from_black_alpha(110));
-                ui.label(RichText::new(tr("Scroll with the wheel or drag with the cursor.")).size(12.0).color(theme::muted()));
-            }
-        });
+                if max > 0.0 {
+                    let h = (seen / page.h * screen.y).max(24.0);
+                    let y = s.min.y + (screen.y - h) * top / max;
+                    p.rect_filled(
+                        egui::Rect::from_min_size(pos2(s.max.x - 5.0, y), vec2(3.0, h)),
+                        2,
+                        Color32::from_black_alpha(110),
+                    );
+                    ui.label(
+                        RichText::new(tr("Scroll with the wheel or drag with the cursor."))
+                            .size(12.0)
+                            .color(theme::muted()),
+                    );
+                }
+            });
         self.phone.open = open;
     }
 
     fn issues_window(&mut self, ctx: &Context) {
-        let Some(list) = self.issues.clone() else { return };
+        let Some(list) = self.issues.clone() else {
+            return;
+        };
         let mut open = true;
         let mut jump = None;
         egui::Window::new(tr("Check before publishing")).order(egui::Order::Foreground).open(&mut open).collapsible(false).default_pos(ctx.content_rect().center() - vec2(200.0, 160.0)).default_width(400.0).default_height(320.0).show(ctx, |ui| {
@@ -1153,9 +1616,13 @@ impl App {
 
     /// "Page 1, panel 2" for a note from the check.
     fn place(&self, i: &export::Issue) -> String {
-        let Some(p) = self.project.pages.get(i.page) else { return "?".into() };
+        let Some(p) = self.project.pages.get(i.page) else {
+            return "?".into();
+        };
         let owner = p.owner(i.object).unwrap_or(i.object);
-        let nr = crate::convert::reading_order(&p.panels, self.project.rtl).iter().position(|&k| p.panels[k].id == owner);
+        let nr = crate::convert::reading_order(&p.panels, self.project.rtl)
+            .iter()
+            .position(|&k| p.panels[k].id == owner);
         nr.map_or(p.name.clone(), |n| tf("{}, panel {}", &[&p.name, &(n + 1)]))
     }
 
@@ -1163,7 +1630,11 @@ impl App {
     fn look_window(&mut self, ctx: &Context) {
         // The window belongs to the selected character: it follows the selection and closes with it.
         if self.look_for.is_some() && self.object != self.look_for {
-            self.look_for = self.object.filter(|id| self.page().object(*id).is_some_and(|o| matches!(o.kind, Kind::Character(_))));
+            self.look_for = self.object.filter(|id| {
+                self.page()
+                    .object(*id)
+                    .is_some_and(|o| matches!(o.kind, Kind::Character(_)))
+            });
         }
         let fresh = !std::mem::replace(&mut self.look_open, self.look_for.is_some());
         let Some(id) = self.look_for else { return };
@@ -1172,7 +1643,11 @@ impl App {
             return;
         };
         let (mut open, mut new) = (true, c.clone());
-        let mut w = egui::Window::new(tr("Face and pose")).order(egui::Order::Foreground).open(&mut open).collapsible(false).resizable(false);
+        let mut w = egui::Window::new(tr("Face and pose"))
+            .order(egui::Order::Foreground)
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false);
         if fresh && let Some(o) = self.page().object(id) {
             // It opens beside the character, on the side with more room.
             let (v, b) = (&self.view, crate::geom::bbox(&o.corners()));
@@ -1180,15 +1655,31 @@ impl App {
             let y = v.rect.center().y + (b.y0 - v.center[1]) * v.zoom;
             let (l, r) = (x(b.x0) - 440.0, x(b.x1) + 14.0);
             let left = r + 430.0 > v.rect.max.x && x(b.x0) - v.rect.min.x > v.rect.max.x - x(b.x1);
-            w = w.current_pos(pos2(if left { l } else { r }.clamp(v.rect.min.x - 200.0, v.rect.max.x + 100.0), y.clamp(v.rect.min.y + 6.0, (v.rect.max.y - 560.0).max(v.rect.min.y + 6.0))));
+            w = w.current_pos(pos2(
+                if left { l } else { r }.clamp(v.rect.min.x - 200.0, v.rect.max.x + 100.0),
+                y.clamp(
+                    v.rect.min.y + 6.0,
+                    (v.rect.max.y - 560.0).max(v.rect.min.y + 6.0),
+                ),
+            ));
         }
         w.show(ctx, |ui| {
-            ui.label(RichText::new(tr("Arrows change the face, with Shift the pose. Enter closes.")).size(12.0).color(theme::muted()));
+            ui.label(
+                RichText::new(tr(
+                    "Arrows change the face, with Shift the pose. Enter closes.",
+                ))
+                .size(12.0)
+                .color(theme::muted()),
+            );
             let key = egui::Id::unique("look-tab");
             let mut face = ui.data(|d| d.get_temp(key)).unwrap_or(true);
             super::widgets::switch(ui, &[(true, tr("Face")), (false, tr("Pose"))], &mut face);
             ui.data_mut(|d| d.insert_temp(key, face));
-            egui::ScrollArea::vertical().id_salt(face).min_scrolled_height(320.0).max_height(520.0).show(ui, |ui| self.look_cards(ui, &mut new, face));
+            egui::ScrollArea::vertical()
+                .id_salt(face)
+                .min_scrolled_height(320.0)
+                .max_height(520.0)
+                .show(ui, |ui| self.look_cards(ui, &mut new, face));
         });
         if new != c {
             self.change_looks(&c, &new);
@@ -1218,61 +1709,117 @@ impl App {
                 ui.label(format!("{}. {s}", i + 1));
             }
             super::widgets::section(ui, "Shortcuts and gestures");
-            egui::Grid::new("shortcuts").num_columns(2).spacing([18.0, 5.0]).show(ui, |ui| {
-                for (k, v) in [
-                    (tr("Wheel, Ctrl + wheel"), tr("scroll and zoom")),
-                    (tr("Space or middle button"), tr("move the view")),
-                    (tr("Shift + click or a rectangle"), tr("select several objects")),
-                    ("Ctrl+A, Ctrl+G", tr("select all, group or ungroup")),
-                    ("F", tr("whole page in the window")),
-                    ("Ctrl + K", tr("find any command")),
-                    ("P", tr("hide and show the side panels")),
-                    (tr("Ctrl + plus, minus, 0"), tr("zoom the page, whole page")),
-                    ("Ctrl + N, Ctrl + F", tr("new project, search")),
-                    ("Ctrl + Shift + E", tr("export again to the same file")),
-                    ("Alt + A, D, W, S, H, V", tr("align selected objects")),
-                    (tr("Alt + click on a card"), tr("replace what is selected")),
-                    (tr("Esc while dragging"), tr("the thing goes back to its place")),
-                    ("N", tr("knife for cutting panels")),
-                    (tr("Panels, Points"), tr("bend an edge; the plus splits it in half")),
-                    (tr("Double-click an edge"), tr("add a corner; right-click removes it")),
-                    (tr("Shift while dragging an edge"), tr("the neighbours stay in place")),
-                    (tr("Alt on a blue dot"), tr("bends only one side of the point")),
-                    ("Tab, Shift + Tab", tr("next or previous object, while writing the next text")),
-                    ("Enter", tr("write in a balloon, choose the face of a character")),
-                    ("Ctrl + Enter", tr("end writing")),
-                    ("Shift + B", tr("another balloon like the last one")),
-                    ("1, 2, 3", tr("character close-up, waist up, whole")),
-                    ("H", tr("mirror")),
-                    ("Ctrl + ], Ctrl + [", tr("to the front, to the back")),
-                    ("G", tr("shades of grey")),
-                    ("K, B, T, C, I", tr("panels, balloons, text, characters, pictures")),
-                    ("X, W, R, S, L", tr("effects, Internet, drawing, script, layers")),
-                    ("[, ], E, Esc", tr("while drawing: thickness, eraser, the end")),
-                    ("Ctrl + Tab", tr("walk over the buttons")),
-                    (tr("Double-click a balloon"), tr("edit the text")),
-                    (tr("Double-click a character"), tr("choose the face and pose")),
-                    (tr("Arrows, Shift + arrows"), tr("move by 0.5 or 5 mm")),
-                    (tr("Shift on a corner"), tr("change proportions; in a balloon the letters stay the same")),
-                    (tr("Ctrl + drag"), tr("a copy in a new place")),
-                    (tr("Right button on the page"), tr("menu with actions")),
-                    (tr("Ctrl + B in a text field"), tr("emphasise a word")),
-                    (tr("Alt while dragging"), tr("no snapping")),
-                    ("Ctrl + S, O, E", tr("save, open, export")),
-                    (tr("Panel dropped on a panel"), tr("swap contents; with Alt no swap")),
-                    ("Ctrl + D, C, X, V", tr("duplicate and clipboard")),
-                    ("Ctrl + Shift + R", tr("paste in place of the selected object")),
-                    ("Delete", tr("delete the selection")),
-                    ("Ctrl + Z, Ctrl + Y", tr("undo and redo")),
-                    ("Page Up, Page Down", tr("change page")),
-                ] {
-                    ui.label(RichText::new(k).strong());
-                    ui.label(v);
-                    ui.end_row();
-                }
-            });
+            egui::Grid::new("shortcuts")
+                .num_columns(2)
+                .spacing([18.0, 5.0])
+                .show(ui, |ui| {
+                    for (k, v) in [
+                        (tr("Wheel, Ctrl + wheel"), tr("scroll and zoom")),
+                        (tr("Space or middle button"), tr("move the view")),
+                        (
+                            tr("Shift + click or a rectangle"),
+                            tr("select several objects"),
+                        ),
+                        ("Ctrl+A, Ctrl+G", tr("select all, group or ungroup")),
+                        ("F", tr("whole page in the window")),
+                        ("Ctrl + K", tr("find any command")),
+                        ("P", tr("hide and show the side panels")),
+                        (tr("Ctrl + plus, minus, 0"), tr("zoom the page, whole page")),
+                        ("Ctrl + N, Ctrl + F", tr("new project, search")),
+                        ("Ctrl + Shift + E", tr("export again to the same file")),
+                        ("Alt + A, D, W, S, H, V", tr("align selected objects")),
+                        (tr("Alt + click on a card"), tr("replace what is selected")),
+                        (
+                            tr("Esc while dragging"),
+                            tr("the thing goes back to its place"),
+                        ),
+                        ("N", tr("knife for cutting panels")),
+                        (
+                            tr("Panels, Points"),
+                            tr("bend an edge; the plus splits it in half"),
+                        ),
+                        (
+                            tr("Double-click an edge"),
+                            tr("add a corner; right-click removes it"),
+                        ),
+                        (
+                            tr("Shift while dragging an edge"),
+                            tr("the neighbours stay in place"),
+                        ),
+                        (
+                            tr("Alt on a blue dot"),
+                            tr("bends only one side of the point"),
+                        ),
+                        (
+                            "Tab, Shift + Tab",
+                            tr("next or previous object, while writing the next text"),
+                        ),
+                        (
+                            "Enter",
+                            tr("write in a balloon, choose the face of a character"),
+                        ),
+                        ("Ctrl + Enter", tr("end writing")),
+                        ("Shift + B", tr("another balloon like the last one")),
+                        ("1, 2, 3", tr("character close-up, waist up, whole")),
+                        ("H", tr("mirror")),
+                        ("Ctrl + ], Ctrl + [", tr("to the front, to the back")),
+                        ("G", tr("shades of grey")),
+                        (
+                            "K, B, T, C, I",
+                            tr("panels, balloons, text, characters, pictures"),
+                        ),
+                        (
+                            "X, W, R, S, L",
+                            tr("effects, Internet, drawing, script, layers"),
+                        ),
+                        (
+                            "[, ], E, Esc",
+                            tr("while drawing: thickness, eraser, the end"),
+                        ),
+                        ("Ctrl + Tab", tr("walk over the buttons")),
+                        (tr("Double-click a balloon"), tr("edit the text")),
+                        (
+                            tr("Double-click a character"),
+                            tr("choose the face and pose"),
+                        ),
+                        (tr("Arrows, Shift + arrows"), tr("move by 0.5 or 5 mm")),
+                        (
+                            tr("Shift on a corner"),
+                            tr("change proportions; in a balloon the letters stay the same"),
+                        ),
+                        (tr("Ctrl + drag"), tr("a copy in a new place")),
+                        (tr("Right button on the page"), tr("menu with actions")),
+                        (tr("Ctrl + B in a text field"), tr("emphasise a word")),
+                        (tr("Alt while dragging"), tr("no snapping")),
+                        ("Ctrl + S, O, E", tr("save, open, export")),
+                        (
+                            tr("Panel dropped on a panel"),
+                            tr("swap contents; with Alt no swap"),
+                        ),
+                        ("Ctrl + D, C, X, V", tr("duplicate and clipboard")),
+                        (
+                            "Ctrl + Shift + R",
+                            tr("paste in place of the selected object"),
+                        ),
+                        ("Delete", tr("delete the selection")),
+                        ("Ctrl + Z, Ctrl + Y", tr("undo and redo")),
+                        ("Page Up, Page Down", tr("change page")),
+                    ] {
+                        ui.label(RichText::new(k).strong());
+                        ui.label(v);
+                        ui.end_row();
+                    }
+                });
             ui.add_space(6.0);
-            ui.label(RichText::new(format!("Kadrino {}, © 2026 szegi. {}", env!("CARGO_PKG_VERSION"), tr("Code: Apache License 2.0"))).font(FontId::proportional(12.0)).color(theme::muted()));
+            ui.label(
+                RichText::new(format!(
+                    "Kadrino {}, © 2026 szegi. {}",
+                    env!("CARGO_PKG_VERSION"),
+                    tr("Code: Apache License 2.0")
+                ))
+                .font(FontId::proportional(12.0))
+                .color(theme::muted()),
+            );
             ui.label(RichText::new(tr("Built-in pictures: all rights reserved. You may publish and sell the comics you make with them.")).size(12.0).color(theme::muted()));
             ui.label(RichText::new(tr("Window letters: Inter, SIL Open Font License 1.1. The fonts for comics and the one-colour emoji are under the same licence.")).size(12.0).color(theme::muted()));
             if ui.button(tr("Save the full licence texts…")).clicked() {
@@ -1294,7 +1841,10 @@ fn dialog(ctx: &Context, title: &'static str, width: f32, add: impl FnOnce(&mut 
                 shut = super::widgets::glyph_button(ui, Glyph::Close, tr("Close")).clicked();
             });
         });
-        egui::ScrollArea::vertical().max_height(tall).min_scrolled_height(tall).show(ui, add);
+        egui::ScrollArea::vertical()
+            .max_height(tall)
+            .min_scrolled_height(tall)
+            .show(ui, add);
     });
     !(shut || modal.should_close())
 }
@@ -1303,14 +1853,54 @@ fn dialog(ctx: &Context, title: &'static str, width: f32, add: impl FnOnce(&mut 
 fn purpose(ui: &mut Ui, name: &str, about: &str, on: bool) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(vec2(196.0, 52.0), Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, format!("{name}, {about}")));
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, true, on, format!("{name}, {about}"))
+    });
     let p = ui.painter();
-    p.rect_filled(r, 8, if on { theme::accent_soft() } else if resp.hovered() { theme::hover() } else { theme::card() });
+    p.rect_filled(
+        r,
+        8,
+        if on {
+            theme::accent_soft()
+        } else if resp.hovered() {
+            theme::hover()
+        } else {
+            theme::card()
+        },
+    );
     if on || resp.has_focus() {
-        p.rect_stroke(r, 8, egui::Stroke::new(2.0, if resp.has_focus() { theme::focus() } else { theme::accent() }), egui::StrokeKind::Inside);
+        p.rect_stroke(
+            r,
+            8,
+            egui::Stroke::new(
+                2.0,
+                if resp.has_focus() {
+                    theme::focus()
+                } else {
+                    theme::accent()
+                },
+            ),
+            egui::StrokeKind::Inside,
+        );
     }
-    p.text(pos2(r.min.x + 14.0, r.min.y + 18.0), Align2::LEFT_CENTER, name, FontId::proportional(14.0), if on { theme::accent_text() } else { theme::ink() });
-    p.text(pos2(r.min.x + 14.0, r.min.y + 36.0), Align2::LEFT_CENTER, about, FontId::proportional(12.0), theme::muted());
+    p.text(
+        pos2(r.min.x + 14.0, r.min.y + 18.0),
+        Align2::LEFT_CENTER,
+        name,
+        FontId::proportional(14.0),
+        if on {
+            theme::accent_text()
+        } else {
+            theme::ink()
+        },
+    );
+    p.text(
+        pos2(r.min.x + 14.0, r.min.y + 36.0),
+        Align2::LEFT_CENTER,
+        about,
+        FontId::proportional(12.0),
+        theme::muted(),
+    );
     resp
 }
 
@@ -1325,19 +1915,35 @@ fn press_choice(ui: &mut egui::Ui, e: &mut ExportState, problem: &mut Option<Str
     if list.is_empty() {
         ui.label(tr("No CMYK profile found on this computer. Get one from your print shop and choose the .icc file."));
     } else {
-        theme::combo("profile").width(300.0).selected_text(&list[e.profile].0).show_ui(ui, |ui| {
-            for (i, p) in list.iter().enumerate() {
-                ui.selectable_value(&mut e.profile, i, &p.0);
-            }
-        });
+        theme::combo("profile")
+            .width(300.0)
+            .selected_text(&list[e.profile].0)
+            .show_ui(ui, |ui| {
+                for (i, p) in list.iter().enumerate() {
+                    ui.selectable_value(&mut e.profile, i, &p.0);
+                }
+            });
     }
     if ui.button(tr("Choose the print shop’s profile…")).clicked()
-        && let Some(p) = super::ask(|| rfd::FileDialog::new().add_filter(tr("ICC profile"), &["icc", "icm"]).pick_file())
+        && let Some(p) = super::ask(|| {
+            rfd::FileDialog::new()
+                .add_filter(tr("ICC profile"), &["icc", "icm"])
+                .pick_file()
+        })
     {
         match crate::cmyk::Press::open(&p) {
             Ok(_) => {
                 list.retain(|x| x.1 != p);
-                list.insert(0, (p.file_stem().unwrap_or_default().to_string_lossy().into_owned(), p));
+                list.insert(
+                    0,
+                    (
+                        p.file_stem()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into_owned(),
+                        p,
+                    ),
+                );
                 e.profile = 0;
             }
             Err(x) => *problem = Some(format!("{x:#}")),
@@ -1350,7 +1956,17 @@ fn reveal(p: &std::path::Path) {
     if cfg!(test) {
         return;
     }
-    let dir = if p.is_dir() { p } else { p.parent().unwrap_or(p) };
-    let tool = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    let dir = if p.is_dir() {
+        p
+    } else {
+        p.parent().unwrap_or(p)
+    };
+    let tool = if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
     let _ = std::process::Command::new(tool).arg(dir).spawn();
 }
