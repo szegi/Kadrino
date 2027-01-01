@@ -443,6 +443,7 @@ impl Object {
                 w
             };
         }
+        self.fit_row();
     }
 }
 

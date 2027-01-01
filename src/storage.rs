@@ -18,6 +18,7 @@ pub fn used_fonts<'a>(pages: impl Iterator<Item = &'a Page>) -> BTreeSet<String>
         p.objects
             .iter()
             .chain(p.panels.iter().flat_map(|k| k.objects()))
+            .flat_map(|o| std::iter::once(o).chain(o.own_parts()))
     }) {
         match &o.kind {
             Kind::Bubble(b) => f.extend(b.text.fonts()),

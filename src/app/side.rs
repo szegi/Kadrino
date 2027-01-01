@@ -911,11 +911,22 @@ impl App {
             section(ui, "My characters");
             let mut gone = None;
             self.cards(ui, 84.0, 140.0, mine.len(), |s, ui, i, size| {
-                let (name, spec) = &mine[i];
+                let (name, spec) = (&mine[i].name, &mine[i].look);
                 let t = s.thumb(ui.ctx(), &format!("mine {spec:?}"), || person_picture(spec));
                 let r = card(ui, size, t.as_ref(), name, s.person == *spec)
-                    .on_hover_text(tr("Right mouse button: delete"));
+                    .on_hover_text(tr("Right mouse button: outfits, hero card, delete"));
                 r.context_menu(|ui| {
+                    if ui.button(tr("Hero card…")).clicked() {
+                        s.open_card(Some(i), spec, "");
+                        ui.close();
+                    }
+                    for (n, c) in &mine[i].outfits {
+                        if ui.button(tf("Place in: {n}", &[n])).clicked() {
+                            s.add_person(c.clone(), None);
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
                     if ui.button(tr("Delete character")).clicked() {
                         gone = Some(i);
                         ui.close();
@@ -961,6 +972,15 @@ impl App {
         }
         let spec = self.person.clone();
         self.save_person(ui, &spec, false);
+        if ui
+            .button(tr("Hero card…"))
+            .on_hover_text(tr("Name, story, powers and outfits of this character"))
+            .clicked()
+        {
+            let saved = self.library.hero_in(&spec).map(|s| s.0);
+            let name = self.person_name.clone();
+            self.open_card(saved, &spec, &name);
+        }
         ui.add_space(12.0);
     }
 
@@ -979,14 +999,14 @@ impl App {
                     .desired_width(128.0),
             );
             let mut name = text.trim().to_string();
-            let taken = |n: &str| self.library.people.iter().any(|p| p.0 == n);
+            let taken = |n: &str| self.library.people.iter().any(|p| p.name == n);
             // Another character under this name is not lost without asking.
             let mut go = false;
             if self
                 .library
                 .people
                 .iter()
-                .any(|p| p.0 == name && p.1 != *spec)
+                .any(|p| p.name == name && p.look != *spec)
             {
                 go = ui.button(tr("Replace the saved one")).clicked();
                 if ui.button(tr("Save as another")).clicked() {
@@ -1120,13 +1140,20 @@ impl App {
                         (crate::pets::Stance::ALL[i].1, was == p.stance)
                     } else {
                         one.pose = assets::Pose::ALL[i].0;
-                        (assets::Pose::ALL[i].1, c.pose == one.pose)
+                        one.free = None;
+                        (
+                            assets::Pose::ALL[i].1,
+                            c.pose == one.pose && c.free.is_none(),
+                        )
                     };
                     let t = self.thumb(ui.ctx(), &format!("look{face}{one:?}"), || {
                         if !face {
                             return person_picture(&one);
                         }
-                        let mut o = person_object(&one);
+                        let mut o = person_object(&CharSpec {
+                            free: None,
+                            ..one.clone()
+                        });
                         if own {
                             let m = one.pet.as_ref().map_or([0.0; 2], |p| p.mouth());
                             o.size = [110.0 * crate::pets::FRAME.0 / crate::pets::FRAME.1, 110.0];
@@ -2318,7 +2345,7 @@ pub(super) fn toggle(ui: &mut Ui, eye: bool, v: &mut bool, on: &str, off: &str) 
 }
 
 /// The figure on a small page of its own proportions, for a picture on a card.
-fn person_picture(c: &CharSpec) -> (Vec<Object>, P) {
+pub(super) fn person_picture(c: &CharSpec) -> (Vec<Object>, P) {
     if c.pet.as_ref().is_some_and(|p| !p.human) {
         let (w, h) = crate::pets::FRAME;
         return (
@@ -2390,7 +2417,15 @@ fn as_human(p: &crate::pets::Pet, i: usize) -> CharSpec {
 }
 
 fn person_object(c: &CharSpec) -> Object {
-    Object::new("", [30.0, 54.0], [50.0, 100.0], Kind::Character(c.clone()))
+    // A wide pose is smaller on its card, so that it fits whole.
+    let (w, h) = assets::frame(c);
+    let k = (100.0 / h).min(58.0 / w).min(0.25);
+    let size = if c.free.is_some() {
+        [w * k, h * k]
+    } else {
+        [50.0, 100.0]
+    };
+    Object::new("", [30.0, 54.0], size, Kind::Character(c.clone()))
 }
 
 pub fn person_editor(ui: &mut Ui, c: &mut CharSpec, id: &str) -> bool {
@@ -2406,7 +2441,13 @@ pub fn person_editor(ui: &mut Ui, c: &mut CharSpec, id: &str) -> bool {
                 crate::pets::Stance::ALL,
                 &mut p.stance,
             ),
-            None => pick(ui, &key("pose"), tr("Pose"), assets::Pose::ALL, &mut c.pose),
+            None => {
+                let new = pick(ui, &key("pose"), tr("Pose"), assets::Pose::ALL, &mut c.pose);
+                if new {
+                    c.free = None;
+                }
+                new
+            }
         };
         pick(ui, &key("face"), tr("Face"), assets::Face::ALL, &mut c.face);
     }

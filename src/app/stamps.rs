@@ -53,12 +53,12 @@ impl Default for Icons {
 
 /// Stamps in a row along the edge the panel had at the start; `at` is the place of the last one.
 pub struct Row {
-    id: u64,
-    edge: Vec<P>,
-    at: f32,
-    base: Vec<Panel>,
-    spots: Vec<(Spot, Way)>,
-    follow: bool,
+    pub(super) id: u64,
+    pub(super) edge: Vec<P>,
+    pub(super) at: f32,
+    pub(super) base: Vec<Panel>,
+    pub(super) spots: Vec<(Spot, Way)>,
+    pub(super) follow: bool,
 }
 
 impl App {
@@ -353,8 +353,9 @@ impl App {
             .map(|x| (x.0, x.1.0))
     }
 
-    /// Presses the stamps on the panel. The things inside stay where they are.
-    fn press_on(&mut self, id: u64, marks: &[Vec<P>], follow: bool) -> bool {
+    /// Presses the stamps on the panel. The things inside stay where they are. As long as a row
+    /// grows (not `done`), its outline keeps all the points: looking for curves takes long.
+    fn press_on(&mut self, id: u64, marks: &[Vec<P>], follow: bool, done: bool) -> bool {
         let orig = self.page().panels.clone();
         let Some(k) = orig.iter().find(|k| k.id == id) else {
             return false;
@@ -378,7 +379,8 @@ impl App {
             }
         }
         // Straight walls stay straight: curves come in only where they take the place of many points.
-        let nodes = Some(fit::few_points(v.clone()))
+        let nodes = done
+            .then(|| fit::few_points(v.clone()))
             .filter(|n| n.len() * 2 < v.len())
             .unwrap_or_else(|| crate::curve::plain(&v));
         let grows = !self.stamp_way.inward;
@@ -453,7 +455,7 @@ impl App {
     fn one_stamp(&mut self, id: u64, edge: &[P], s: f32, shift: bool) {
         let (at, way) = (spot(edge, s, self.stamp_way.size * 0.2), self.stamp_way);
         let marks = self.stamp.lay(at, way);
-        if self.press_on(id, &marks, self.follow && !shift) {
+        if self.press_on(id, &marks, self.follow && !shift, true) {
             self.draw_stamps(id, &[(at, way)], 0);
         } else {
             self.say("The stamp is too big for this panel. Make it smaller");
@@ -566,20 +568,22 @@ impl App {
         }
     }
 
-    fn marks(&self, at: &[(Spot, Way)]) -> Vec<Vec<P>> {
+    pub(super) fn marks(&self, at: &[(Spot, Way)]) -> Vec<Vec<P>> {
         at.iter()
             .flat_map(|(s, w)| self.stamp.lay(*s, *w))
             .collect()
     }
 
     /// The whole row pressed on the panels from before the drag.
-    fn lay_row(&mut self, row: &Row, follow: bool) -> bool {
+    /// At the end, `done`, with room made by the neighbours.
+    pub(super) fn lay_row(&mut self, row: &Row, done: bool) -> bool {
         self.page_mut().panels = row.base.clone();
-        let done = !row.spots.is_empty() && self.press_on(row.id, &self.marks(&row.spots), follow);
-        if done {
+        let marks = self.marks(&row.spots);
+        let laid = !marks.is_empty() && self.press_on(row.id, &marks, done && row.follow, done);
+        if laid {
             self.draw_stamps(row.id, &row.spots, 0);
         }
-        done
+        laid
     }
 
     /// The next stamps of the row, one beside another.
@@ -606,11 +610,9 @@ impl App {
         }
     }
 
-    /// The neighbours make room once, for the whole row.
+    /// The outline gets its curves and the neighbours make room once, for the whole row.
     pub(super) fn finish_stamps(&mut self, row: &Row) {
-        if row.follow {
-            self.lay_row(row, true);
-        }
+        self.lay_row(row, true);
     }
 
     /// Stamps along the whole edge of the given panels.
@@ -638,7 +640,7 @@ impl App {
                 })
                 .collect();
             let marks = self.marks(&at);
-            if !marks.is_empty() && self.press_on(*id, &marks, self.follow) {
+            if !marks.is_empty() && self.press_on(*id, &marks, self.follow, true) {
                 self.draw_stamps(*id, &at, crate::model::new_id());
             } else {
                 self.say("The stamp is too big for this panel. Make it smaller");

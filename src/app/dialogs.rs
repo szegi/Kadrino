@@ -228,6 +228,8 @@ impl App {
                             tr("Bucket").to_string()
                         } else if self.brush.tool == Tool::Points {
                             tr("Points").to_string()
+                        } else if let Some((row, _)) = self.thing() {
+                            tr(row.name()).to_string()
                         } else {
                             tf(
                                 "Drawing: {} mm",
@@ -676,6 +678,7 @@ impl App {
         self.issues_window(ctx);
         self.help_window(ctx);
         self.look_window(ctx);
+        self.card_window(ctx);
         if let Some(p) = self.recovery.clone() {
             egui::Modal::new(egui::Id::unique("recovery")).show(ctx, |ui| {
                 ui.set_width(380.0);
@@ -1675,6 +1678,15 @@ impl App {
             let mut face = ui.data(|d| d.get_temp(key)).unwrap_or(true);
             super::widgets::switch(ui, &[(true, tr("Face")), (false, tr("Pose"))], &mut face);
             ui.data_mut(|d| d.insert_temp(key, face));
+            if !face
+                && c.pet.as_ref().is_none_or(|p| p.human)
+                && ui
+                    .button(tr("Pose by hand"))
+                    .on_hover_text(tr("Shows dots on the arms, legs and head to drag"))
+                    .clicked()
+            {
+                self.toggle_posing(id);
+            }
             egui::ScrollArea::vertical()
                 .id_salt(face)
                 .min_scrolled_height(320.0)
@@ -1830,7 +1842,12 @@ impl App {
 }
 
 /// A window in the middle over the dimmed program. Says whether it stays open.
-fn dialog(ctx: &Context, title: &'static str, width: f32, add: impl FnOnce(&mut Ui)) -> bool {
+pub(super) fn dialog(
+    ctx: &Context,
+    title: &'static str,
+    width: f32,
+    add: impl FnOnce(&mut Ui),
+) -> bool {
     let mut shut = false;
     let tall = ctx.content_rect().height() - 140.0;
     let modal = egui::Modal::new(egui::Id::unique(title)).show(ctx, |ui| {

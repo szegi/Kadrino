@@ -687,6 +687,55 @@ pub struct Object {
 }
 
 impl Object {
+    /// Repairs numbers from a damaged file that no drawing survives.
+    pub(crate) fn mend(&mut self) {
+        let o = self;
+        let good = |v: f32| v.is_finite() && v.abs() < 1e5;
+        let within = |v: &mut f32, lo: f32, hi: f32, other: f32| {
+            *v = if v.is_finite() {
+                v.clamp(lo, hi)
+            } else {
+                other
+            }
+        };
+        if let Kind::Image(i) = &mut o.kind {
+            within(&mut i.turn, -360.0, 360.0, 0.0);
+        }
+        if let Some(t) = &mut o.track {
+            t.pts.retain(|p| p.iter().all(|v| good(*v)));
+            within(&mut t.item, 0.3, 1000.0, 10.0);
+            within(&mut t.gap, -1000.0, 1000.0, 1.5);
+            within(&mut t.away, -1000.0, 1000.0, 0.0);
+            t.home.iter_mut().for_each(|v| within(v, 0.1, 1e4, 10.0));
+        }
+        if let Kind::Stroke(s) = &mut o.kind {
+            s.pts.retain(|p| p.iter().all(|v| good(*v)));
+            s.area
+                .iter_mut()
+                .for_each(|v| v.retain(|p| p.iter().all(|v| good(*v))));
+            within(&mut s.width, 0.0, 200.0, 1.6);
+            if let Some(r) = &mut s.row {
+                r.mend();
+            }
+        }
+        if let Kind::Character(c) = &mut o.kind
+            && let Some(f) = &mut c.free
+        {
+            f.mend();
+        }
+        if let Kind::Solid(s) = &mut o.kind {
+            s.dims.iter_mut().for_each(|v| within(v, 0.05, 20.0, 1.0));
+            s.turn
+                .iter_mut()
+                .for_each(|v| within(v, -360.0, 360.0, 0.0));
+            within(&mut s.depth, 0.0, 1.0, 0.3);
+            within(&mut s.line, 0.0, 20.0, 0.5);
+            if let Some(j) = &mut s.joints {
+                j.mend();
+            }
+        }
+    }
+
     /// Stretches the drawing of a stamp like the outline around it, from `a` to `b`.
     pub fn follow_edge(&mut self, a: Rect, b: Rect) {
         // A part of the outline that is or becomes straight has no height, and the drawing must not vanish with it.
@@ -770,8 +819,19 @@ impl Object {
                 *s = at.1;
             }
         }
+        let small = |c: &crate::assets::CharSpec| c.pet.as_ref().is_some_and(|p| !p.human);
+        let swap = small(c) != small(&new);
         *c = new;
-        if a != b {
+        if a != b && !swap {
+            // A wider pose takes more room around the same middle.
+            let k = [b.0 / a.0, b.1 / a.1];
+            self.size = [self.size[0] * k[0], self.size[1] * k[1]];
+            for s in &mut self.spots {
+                if !now.iter().any(|p| p.1 == *s) {
+                    *s = [s[0] / k[0], s[1] / k[1], s[2] / k[1]];
+                }
+            }
+        } else if a != b {
             // An animal is about half as tall as a human.
             let k = if b.1 < a.1 { 0.55 } else { 1.0 / 0.55 };
             let (old, h) = (self.size[1], self.size[1] * k);
@@ -886,6 +946,7 @@ impl Object {
                     + (x.wild + x.rough) * t.letter(self.size) * 0.3
                     + if t.burst { self.size[0] * 0.3 } else { 0.0 }
             }
+            Kind::Stroke(s) if s.row.is_some() => 1.0,
             Kind::Stroke(s) => 1.0 + s.width * 0.8 * s.wide.iter().fold(1.0, |a: f32, b| a.max(*b)),
             _ => 3.0,
         };
@@ -906,7 +967,7 @@ impl Object {
     pub fn scale(&mut self, k: f32) {
         self.size = self.size.map(|v| v * k);
         if let Some(t) = &mut self.track {
-            t.home = t.home.map(|v| v * k);
+            t.home = t.home.map(|v| (v * k).clamp(0.1, 1e4));
             for v in [&mut t.item, &mut t.gap, &mut t.away] {
                 *v *= k;
             }
@@ -932,7 +993,13 @@ impl Object {
                     (f.most_pt, f.height) = (f.most_pt * k, f.height * k);
                 }
             }
-            Kind::Stroke(s) => s.width *= k,
+            Kind::Stroke(s) => {
+                s.width *= k;
+                if let Some(r) = &mut s.row {
+                    r.focus = r.focus.map(|v| v * k);
+                    r.gaps.iter_mut().flatten().for_each(|v| *v *= k);
+                }
+            }
             Kind::Solid(s) => s.line *= k.sqrt(),
             _ => {}
         }
@@ -1979,6 +2046,9 @@ pub struct StrokeObj {
     /// `pts` are the few points of a corrected line.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub knots: bool,
+    /// Things that stand along the line instead of ink: a wall, a forest, a crowd.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub row: Option<Box<crate::things::Row>>,
 }
 
 impl StrokeObj {
@@ -2016,6 +2086,7 @@ impl Default for StrokeObj {
             area: vec![],
             wide: vec![],
             knots: false,
+            row: None,
         }
     }
 }
@@ -2633,31 +2704,7 @@ impl Project {
                 if old && let Some(n) = crate::i18n::english(&o.name) {
                     o.name = n.into();
                 }
-                if let Kind::Image(i) = &mut o.kind {
-                    within(&mut i.turn, -360.0, 360.0, 0.0);
-                }
-                if let Some(t) = &mut o.track {
-                    t.pts.retain(|p| p.iter().all(|v| good(*v)));
-                    within(&mut t.item, 0.3, 1000.0, 10.0);
-                    within(&mut t.gap, -1000.0, 1000.0, 1.5);
-                    within(&mut t.away, -1000.0, 1000.0, 0.0);
-                    t.home.iter_mut().for_each(|v| within(v, 0.1, 1e4, 10.0));
-                }
-                if let Kind::Stroke(s) = &mut o.kind {
-                    s.pts.retain(|p| p.iter().all(|v| good(*v)));
-                    s.area
-                        .iter_mut()
-                        .for_each(|v| v.retain(|p| p.iter().all(|v| good(*v))));
-                    within(&mut s.width, 0.0, 200.0, 1.6);
-                }
-                if let Kind::Solid(s) = &mut o.kind {
-                    s.dims.iter_mut().for_each(|v| within(v, 0.05, 20.0, 1.0));
-                    s.turn
-                        .iter_mut()
-                        .for_each(|v| within(v, -360.0, 360.0, 0.0));
-                    within(&mut s.depth, 0.0, 1.0, 0.3);
-                    within(&mut s.line, 0.0, 20.0, 0.5);
-                }
+                o.mend();
             }
         }
     }
@@ -2691,6 +2738,7 @@ impl Project {
                     .chain(p.panels.iter().flat_map(|k| k.objects()))
                     .chain(p.spare.iter().flatten().flat_map(|l| &l.objects))
             })
+            .flat_map(|o| std::iter::once(o).chain(o.own_parts()))
             .flat_map(|o| match &o.kind {
                 Kind::Image(i) => [Some(i.asset.clone()), i.origin.clone()],
                 _ => [None, None],

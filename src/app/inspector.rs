@@ -88,6 +88,9 @@ impl App {
                 Kind::Bubble(_) => tr("Balloon"),
                 Kind::Text(_) => tr("Text"),
                 Kind::Stroke(s) if !s.area.is_empty() => tr("Poured colour"),
+                Kind::Stroke(s) if s.row.is_some() => {
+                    tr(s.row.as_ref().map_or("Stroke", |r| r.name()))
+                }
                 Kind::Stroke(_) => tr("Stroke"),
                 Kind::Solid(_) => tr("3D figure"),
                 Kind::Tone(t) if matches!(t.kind, ToneKind::Focus | ToneKind::Speed) => {
@@ -107,6 +110,9 @@ impl App {
         let mut save: Option<(String, BubbleObj)> = None;
         let mut line = None;
         let mut under = false;
+        let mut thing = None;
+        // Between the flat drawing and three dimensions.
+        let mut flat = false;
         let mut save_text: Option<(String, Letters)> = None;
         let mut restyle = None;
         let mut shot = None;
@@ -708,16 +714,30 @@ impl App {
                     }
                 });
                 self.quick_looks(ui, c);
+                self.posing_part(ui, orig.id, c);
+                if c.pet.as_ref().is_none_or(|p| p.human)
+                    && ui
+                        .button(tr("3D version"))
+                        .on_hover_text(tr("The same character as a figure that can be turned"))
+                        .clicked()
+                {
+                    flat = true;
+                }
                 side::person_editor(ui, c, "p");
                 super::widgets::tick(ui, &mut self.alike, tr("Change matching characters too"))
                     .on_hover_text(tr(
                         "Clothes, hair and colours change in the whole comic. Faces and poses stay",
                     ));
+                self.hero_part(ui, &mut spec);
                 self.save_person(ui, &spec, true);
                 o.dress(spec);
             }
             Kind::Stroke(s) if !s.area.is_empty() => {
                 color(ui, "Colour", &mut s.color);
+            }
+            Kind::Stroke(s) if s.row.is_some() => {
+                thing = super::things::row_inspector(ui, s);
+                o.fit_row();
             }
             Kind::Stroke(s) => {
                 pick(ui, "nib", tr("Brush"), &Nib::ALL, &mut s.nib);
@@ -726,9 +746,54 @@ impl App {
                 if s.nib == Nib::Pen {
                     super::widgets::tick(ui, &mut s.taper, tr("Tapered ends"));
                 }
+                if s.pts.len() > 1
+                    && ui
+                        .button(tr("Make it a row of things"))
+                        .on_hover_text(tr(
+                            "A wall, a forest, a crowd or a chain goes along this line",
+                        ))
+                        .clicked()
+                {
+                    thing = Some(super::things::Act::Dress);
+                }
             }
             Kind::Solid(s) => {
                 let mut new = s.clone();
+                if let Some(who) = &s.who {
+                    use crate::solid::Style;
+                    section(ui, "Kind of drawing");
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
+                        for (style, name) in Style::ALL {
+                            if super::widgets::chip(ui, new.style == *style, tr(name)).clicked() {
+                                new.style = *style;
+                            }
+                        }
+                    });
+                    let mut c = (**who).clone();
+                    c.outline = new.style == Style::Contour;
+                    let was = c.clone();
+                    if new.style == Style::Contour {
+                        super::widgets::tick(ui, &mut c.ink, tr("Dark hair and clothes black"));
+                    }
+                    self.quick_looks(ui, &mut c);
+                    self.posing_space(ui, orig.id, &mut new);
+                    side::person_editor(ui, &mut c, "p");
+                    if c != was {
+                        new.dress(c);
+                    } else if let Some(w) = &mut new.who {
+                        w.outline = c.outline;
+                    }
+                    if ui
+                        .button(tr("Flat character"))
+                        .on_hover_text(tr("Back to the flat drawing, in its own pose"))
+                        .clicked()
+                    {
+                        flat = true;
+                    }
+                } else if s.has_joints() {
+                    self.posing_space(ui, orig.id, &mut new);
+                }
                 solid_props(ui, &mut new);
                 if ui.button(tr("Draw over it")).on_hover_text(tr("The figure goes to the Sketch layer, half see-through, and is not exported. You draw on the Ink layer")).clicked() {
                     under = true;
@@ -888,6 +953,9 @@ impl App {
                 gone = ui.button(tr("Delete")).clicked();
             });
         });
+        if flat {
+            o.change_space();
+        }
         if let Some((s, home)) = shot {
             aim::frame(&mut o, s, home);
         }
@@ -905,6 +973,7 @@ impl App {
                 view: a.view,
                 blush: a.blush,
                 sweat: a.sweat,
+                free: None,
                 pet: c.pet.clone().map(|p| crate::pets::Pet {
                     stance: crate::pets::Stance::Sit,
                     ..p
@@ -955,6 +1024,9 @@ impl App {
         }
         if under {
             self.draw_over(orig.id);
+        }
+        if let Some(act) = thing {
+            self.thing_act(orig.id, act);
         }
         if let Some(top) = order
             && let Some((v, i)) = self.page_mut().siblings_mut(orig.id)
@@ -2102,18 +2174,23 @@ enum LineAct {
 /// Settings of a three-dimensional figure.
 fn solid_props(ui: &mut Ui, s: &mut crate::solid::Solid) {
     use crate::solid::{Build, Figure, POSES};
-    let was = s.figure;
-    pick(ui, "figure", tr("Figure"), &Figure::ALL, &mut s.figure);
-    if s.figure != was {
-        s.color = crate::solid::Solid::new(s.figure).color;
-    }
-    if s.figure == Figure::Person {
-        let all: Vec<(usize, &str)> = POSES.iter().map(|p| p.name).enumerate().collect();
-        pick(ui, "solid-pose", tr("Pose"), &all, &mut s.pose);
-        pick(ui, "build", tr("Build"), &Build::ALL, &mut s.build);
-    } else {
-        for (i, n) in ["width", "height", "depth"].into_iter().enumerate() {
-            slider(ui, n, &mut s.dims[i], 0.1..=5.0, "");
+    let who = s.who.is_some();
+    if !who {
+        let was = s.figure;
+        pick(ui, "figure", tr("Figure"), &Figure::ALL, &mut s.figure);
+        if s.figure != was {
+            s.color = crate::solid::Solid::new(s.figure).color;
+        }
+        if s.figure == Figure::Person {
+            let all: Vec<(usize, &str)> = POSES.iter().map(|p| p.name).enumerate().collect();
+            if pick(ui, "solid-pose", tr("Pose"), &all, &mut s.pose) {
+                s.joints = None;
+            }
+            pick(ui, "build", tr("Build"), &Build::ALL, &mut s.build);
+        } else {
+            for (i, n) in ["width", "height", "depth"].into_iter().enumerate() {
+                slider(ui, n, &mut s.dims[i], 0.1..=5.0, "");
+            }
         }
     }
     section(ui, "Turn");
@@ -2137,6 +2214,12 @@ fn solid_props(ui: &mut Ui, s: &mut crate::solid::Solid) {
     let mut pc = s.depth * 100.0;
     if slider(ui, "perspective", &mut pc, 0.0..=100.0, " %") {
         s.depth = pc / 100.0;
+    }
+    if who {
+        if s.style != crate::solid::Style::Contour {
+            super::widgets::tick(ui, &mut s.shade, tr("Shadow"));
+        }
+        return;
     }
     section(ui, "Look");
     color(ui, "Colour", &mut s.color);

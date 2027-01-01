@@ -1,6 +1,6 @@
 [package]
 name = "kadrino"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 rust-version = "1.92"
 description = "Native editor for putting comics together from ready elements"
@@ -27,6 +27,8 @@ pdf-writer = "0.12"
 rustybuzz = "0.20"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
 png = "0.18"
+# The one that png uses: a big picture is packed on all cores
+flate2 = "1"
 rfd = "0.18"
 arboard = { version = "3.7", default-features = false, features = ["image-data", "wayland-data-control"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }

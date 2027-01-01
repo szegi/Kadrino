@@ -112,6 +112,16 @@ Ten looks of decorative letters. Lay them on an arch, a wave, a circle or a line
 
 ![Letters along a line](docs/gif/17-letters.gif)
 
+### A brush of things
+
+One stroke draws a wall, a street of houses, a road, a river, a forest, a fire, a crowd, a chain or fairy lights, every time a little different. There are 48 kinds, also a dark grey crowd without faces, as in manga. Walls bend without gaps, trees and people stand one behind another. The row can be bent, rubbed out or split into single people afterwards.
+
+![A brush of things](docs/gif/22-things.gif)
+
+Draw around a place, and it fills up. Make a brush of your own characters, pictures or drawings. People step aside for a hero standing among them, look at a point you drag, or run from it. Screentone turns it all into black dots, as in printed manga.
+
+![Crowds that make room for a hero](docs/gif/23-crowds.gif)
+
 ### Drawing with symmetry
 
 A stroke repeats on two or four sides, around a point or like a snowflake, with an axis at any angle. The bucket pours colour under the ink and closes small breaks.
@@ -129,6 +139,24 @@ Every drawn line can show a few points. Drag them to change the shape, and chang
 Draw one tile and it repeats in all directions. Then fill a panel with it; when the pattern changes, the panel follows.
 
 ![Patterns without seams](docs/gif/20-patterns.gif)
+
+### Poses set by hand
+
+Select a character and choose *Pose by hand*. Drag the dots to move the arms, legs, body and head.
+
+![Poses set by hand](docs/gif/24-poses.gif)
+
+### Hero cards
+
+A saved character can have a story, powers and several outfits. The card can be put into the comic as a page or saved as a picture, and the character goes into any comic with one click.
+
+![Hero cards](docs/gif/25-hero.gif)
+
+### Characters in 3D
+
+The *3D* button changes a character on two legs into a figure with the same face, hair and clothes. Turn it any way, pose it by hand, and then show it as a colour drawing or as a black outline.
+
+![Characters in 3D](docs/gif/26-space.gif)
 
 ### Figures to turn and draw over
 
@@ -152,8 +180,8 @@ The program opens with a window that offers an empty page, a sample comic and se
 | Objects | panel mask, stepping out of the frame as a whole or with a chosen part (a fist, a head), smart cropping and rotation of photos inside a panel, separate layers in every panel with pictures and rows to drag, selecting many objects, aligning and groups |
 | Work | one field that finds every command (Ctrl+K), a light and a dark window, settings of the selected thing on the right, or of the page when nothing is selected (they can be closed), recent commands and those for the selected thing first in that field, buttons in an empty panel for a background, a character and a balloon, a bar with the most used actions beside the selected object, "Deleted" with an Undo button, scaling and lining up many objects, one key for every tab, Tab and Enter walk over objects and texts, repeating the last export with Ctrl+Shift+E, searching with or without Polish marks, clear outlines for stronger contrast; all keys are in Help |
 | Text | emphasis on single words (Ctrl+B or `*word*`), several fonts and sizes in one balloon (`{Bangers 150%: boom}`), text on an arc, letter spacing, 20 balloon shapes with spikes to adjust, 18 ready looks, looks of your own and a hand-drawn balloon, tails attached to characters and with bends, 7 kinds of tails (lightning, circles, a line, a speaker outside the panel, inward as in manga and more), balloons pressed flat against the border of a panel, room around the text, shadow, glow and gradient, 5 kinds of lines, joined balloons (also all of one character with one click), line breaking and fitting, more than 60 sound effects grouped by what happens, 10 looks of decorative letters and looks of your own, 3D blocks, shadow, glow, gradient, print dots, bends, uneven, frayed and see-through letters, text along a drawn line, copies of a picture along a line (footprints, a row of flowers), ready inscriptions (title, authors, place and time, to be continued, the end), one-colour emoji in every font, meme text that chooses its own size, labels for people and things, a script turned into balloons, all texts in one list with find and replace, translating a whole comic through a CSV sheet |
-| Drawing | 10 ready brushes with a preview (fineliner, ink, brush, calligraphy, pencil, chalk, marker, hatching, dotted and dashed lines), lines, rectangles, ovals and triangles, a wobbly shape that becomes even when you hold the pointer still, a bucket that closes breaks in the lines and pours colour under the ink, an eraser for a part of a line, up to a crossing or for whole lines, symmetry on two or four sides, around a point or like a snowflake, with an axis at any angle, lines that keep to the perspective grid, points on a drawn line that change its shape and its thickness, patterns without seams drawn on a repeating tile and ready to fill a panel |
-| Pictures | a builder for your own characters (from the front, turned aside, in profile or from behind, 21 poses and 18 faces, a white rim for dark scenes, big manga eyes, blush, sweat, line thickness; close-up, waist up or whole with one click), pasting pictures, copied files, SVG code and text from other programs (also at the cursor or in place of the selected thing), copying objects and whole panels between pages and windows, 15 animals with faces, 8 poses and their own fur, markings, ears, tails and collars, animal heads on human bodies with clothes, all of them also as black outlines to colour in, a hand-drawn look (trembling lines, marker strokes) for any object or panel, faces and poses chosen from pictures and shown on the page before the click, three-dimensional figures to turn and scale (a mannequin with 12 poses and 4 builds, a cuboid, sphere, cylinder, cone, pyramid, stairs and a house), also as a guide to draw over, 149 line drawings whose lines and filling take any colour, backgrounds (tall panels get upright ones), colours taken from the page, effects, props, 14 special effects (focus lines, glow, explosion, whirl, rain…), vector screentones on a whole panel or an outlined part, photos turned into comic style (colours, dots, greys, ink) and removing a plain background |
+| Drawing | 10 ready brushes with a preview (fineliner, ink, brush, calligraphy, pencil, chalk, marker, hatching, dotted and dashed lines), a brush of 48 things (walls, a fence, houses, cars, a road, a railway, forests, palms, cacti, mushrooms, rocks, grass, a river, fire, clouds, birds, seven crowds, a chain, a rope, barbed wire, ivy, bunting, fairy lights, footprints, graves, and things known from manga: a dark grey crowd without faces, shadows with staring eyes, heads from behind, an army, reaching hands, eyes in the dark, a dark aura, cherry petals, sparkles, dust, lightning, cracked ground and power lines) in colour, as black and white outlines, as silhouettes, in dark greys or in printed screentone, brushes of your own made from characters, pictures and drawings, filling of an outlined place, room left for the characters, a crowd that looks at a point or runs from it, with its own size, density, depth and variety, also getting smaller in the distance, lines, rectangles, ovals and triangles, a wobbly shape that becomes even when you hold the pointer still, a bucket that closes breaks in the lines and pours colour under the ink, an eraser for a part of a line, up to a crossing or for whole lines, symmetry on two or four sides, around a point or like a snowflake, with an axis at any angle, lines that keep to the perspective grid, points on a drawn line that change its shape and its thickness, patterns without seams drawn on a repeating tile and ready to fill a panel |
+| Pictures | a builder for your own characters (from the front, turned aside, in profile or from behind, 21 poses, poses set by hand and 18 faces, hero cards with powers and outfits, a 3D version to turn and pose that can become a drawing or an outline, a white rim for dark scenes, big manga eyes, blush, sweat, line thickness; close-up, waist up or whole with one click), pasting pictures, copied files, SVG code and text from other programs (also at the cursor or in place of the selected thing), copying objects and whole panels between pages and windows, 15 animals with faces, 8 poses and their own fur, markings, ears, tails and collars, animal heads on human bodies with clothes, all of them also as black outlines to colour in, a hand-drawn look (trembling lines, marker strokes) for any object or panel, faces and poses chosen from pictures and shown on the page before the click, three-dimensional figures to turn and scale (a mannequin with 12 poses and 4 builds, a cuboid, sphere, cylinder, cone, pyramid, stairs and a house), also as a guide to draw over, 149 line drawings whose lines and filling take any colour, backgrounds (tall panels get upright ones), colours taken from the page, effects, props, 14 special effects (focus lines, glow, explosion, whirl, rain…), vector screentones on a whole panel or an outlined part, photos turned into comic style (colours, dots, greys, ink) and removing a plain background |
 | Online assets | Wikimedia Commons (CC0), Cleveland Museum of Art (CC0), Openclipart (CC0), PublicDomainVectors (CC0), SVG Repo (only CC0, public domain and MIT files), Open Doodles and Humaaans (CC0), Tabler and Phosphor (MIT), Lucide (ISC), Noto Emoji (Apache 2.0), OpenMoji and Mulberry Symbols (CC BY-SA 4.0), Fontsource (OFL); a list of sources with their licences, each with its own switch |
 | Webtoon | A4 pages to a strip and back, a new panel with one click, adjustable gaps, visible cut places, phone preview, episode summary, splitting a long strip into episodes |
 | Export | a preview of the page in the export window and four goals to choose from: to send, to print, pictures, Webtoon; vector PDF with bleed, a booklet to fold and staple (two pages on an A4 sheet), greyscale, JPG to send, PNG up to 1200 DPI (colour, grey, black and white), the page copied to the clipboard as a picture, post and story formats in pixels, a preview in shades of grey, JPG/PNG for Webtoon, page numbers, manga reading direction in PDF, a check before publishing (covered faces, text under the buttons of a phone app, tails far from the speaker and more), a list of licences, progress and stopping; a worksheet with empty balloons and room for a student's name |

@@ -1,0 +1,28 @@
+# The hints under the names of the tabs were closed before.
+wait 40
+key ctrl N
+wait 60
+click 556 284
+wait 30
+click 365 300
+wait 60
+click 736 560
+wait 40
+film target/film/26-space
+wait 15
+click 1069 505
+wait 25
+drag 768 552 738 550
+wait 20
+click 1077 509
+wait 20
+drag 847 420 890 560
+wait 20
+click 1131 155
+wait 35
+click 1235 155
+wait 35
+wait 45
+cut
+wait 30
+quit

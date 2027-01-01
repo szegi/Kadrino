@@ -157,6 +157,87 @@ const COMMANDS: &[(&str, &str, &str, Act)] = &[
         "",
         |a, _| a.turn_on(crate::draw::Mirror::Snow),
     ),
+    (
+        "Draw a wall",
+        "brick stone castle things brush",
+        "",
+        |a, _| a.take_thing(crate::things::What::Brick),
+    ),
+    (
+        "Draw a forest",
+        "trees wood nature things brush",
+        "",
+        |a, _| a.take_thing(crate::things::What::Leafy),
+    ),
+    (
+        "Draw a crowd",
+        "people audience mob things brush",
+        "",
+        |a, _| a.take_thing(crate::things::What::Crowd),
+    ),
+    ("Draw a chain", "links rope things brush", "", |a, _| {
+        a.take_thing(crate::things::What::Chain)
+    }),
+    (
+        "Draw a street",
+        "houses town city buildings things brush",
+        "",
+        |a, _| a.take_thing(crate::things::What::Town),
+    ),
+    (
+        "Draw a road",
+        "street asphalt highway things brush",
+        "",
+        |a, _| a.take_thing(crate::things::What::Road),
+    ),
+    (
+        "Draw a railway",
+        "train tracks rails things brush",
+        "",
+        |a, _| a.take_thing(crate::things::What::Rails),
+    ),
+    ("Draw a river", "water stream things brush", "", |a, _| {
+        a.take_thing(crate::things::What::River)
+    }),
+    ("Draw a fire", "flames burn things brush", "", |a, _| {
+        a.take_thing(crate::things::What::Flames)
+    }),
+    (
+        "Draw a grey crowd",
+        "manga faceless people shadow dark mob things brush",
+        "",
+        |a, _| a.take_thing(crate::things::What::Gray),
+    ),
+    (
+        "Draw an army",
+        "soldiers knights war spears things brush",
+        "",
+        |a, _| a.take_thing(crate::things::What::Army),
+    ),
+    (
+        "Draw lightning",
+        "bolt electricity storm things brush",
+        "",
+        |a, _| a.take_thing(crate::things::What::Bolt),
+    ),
+    (
+        "Draw cherry petals",
+        "sakura flowers manga things brush",
+        "",
+        |a, _| a.take_thing(crate::things::What::Petals),
+    ),
+    (
+        "Make a brush of selected things",
+        "own custom characters drawings crowd things brush",
+        "",
+        |a, _| a.brush_of_picked(),
+    ),
+    (
+        "Draw a crowd of my characters",
+        "own people heroes cast things brush",
+        "",
+        |a, _| a.brush_of_cast(),
+    ),
     ("Eraser", "rub out remove line", "E", |a, _| {
         a.open_tab(Tab::Draw);
         a.brush.tool = Tool::Eraser;
@@ -267,6 +348,43 @@ const PICKED: &[(&str, &str, &str, When, Act)] = &[
         "Enter",
         |a| kind(a, |k| matches!(k, Kind::Character(_))),
         |a, _| a.look_for = a.object,
+    ),
+    (
+        "Pose by hand",
+        "arms legs head joints move bend free",
+        "",
+        |a| {
+            a.object
+                .and_then(|id| a.page().object(id))
+                .is_some_and(|o| o.has_joints())
+        },
+        |a, _| {
+            if let Some(id) = a.object {
+                a.toggle_posing(id);
+            }
+        },
+    ),
+    (
+        "3D version",
+        "space turn solid three dimensions character",
+        "",
+        |a| kind(a, |k| matches!(k, Kind::Character(_))),
+        |a, _| {
+            if let Some(id) = a.object {
+                a.change_space(id);
+            }
+        },
+    ),
+    (
+        "Flat character",
+        "back drawing 3D",
+        "",
+        |a| kind(a, |k| matches!(k, Kind::Solid(s) if s.who.is_some())),
+        |a, _| {
+            if let Some(id) = a.object {
+                a.change_space(id);
+            }
+        },
     ),
     (
         "Replace…",

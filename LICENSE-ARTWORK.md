@@ -6,7 +6,7 @@ Copyright 2026 szegi. All rights reserved, except for what is allowed below.
 
 The artwork made for Kadrino is not under the Apache License 2.0. It means:
 
-- the characters, animals, backgrounds, props, effects, sound effects and other pictures drawn by the program, including the shape and colour data that make them in `src/assets.rs`, `src/pets.rs` and `assets/stamps.txt`
+- the characters, animals, backgrounds, props, effects, sound effects and other pictures drawn by the program, including the shape and colour data that make them in `src/assets.rs`, `src/pets.rs`, `src/puppet.rs`, `src/scenery.rs`, `src/sights.rs`, `src/manga.rs`, `src/masonry.rs`, `src/trails.rs` and `assets/stamps.txt`
 - the ready pages and the sample comic (`src/starters.rs`, `src/demo.rs`) as pictures and texts
 - the Kadrino icon (`assets/icon.svg`, `package/icon.ico`, `package/icon.png`)
 - the recordings in `docs/gif`

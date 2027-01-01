@@ -24,6 +24,8 @@ pub struct Store {
     plain: Mutex<HashMap<String, bool>>,
     /// Where images and characters are transparent, on a `GRID`×`GRID` grid.
     masks: Mutex<HashMap<String, Arc<Vec<bool>>>>,
+    /// Photos in greys or dots, for the brush of one's own things.
+    moods: Mutex<HashMap<String, Arc<Vec<u8>>>>,
 }
 
 const GRID: u32 = 48;
@@ -202,7 +204,14 @@ impl Store {
     }
 
     fn resolve(&self, href: &str, full: bool) -> Option<ImageKind> {
+        if let Some(name) = href.strip_prefix("part:") {
+            return crate::parts::find(name).map(ImageKind::SVG);
+        }
         let rest = href.strip_prefix("asset:")?;
+        // "id?colours~hand-drawn look^look of a row", see `things::note_pictures`.
+        if let Some((rest, note)) = rest.split_once('^') {
+            return self.in_mood(rest, note, full);
+        }
         // "id?colours~hand-drawn look", see `scene::Svg::href`.
         let (plain, hand) = rest.split_once('~').unwrap_or((rest, ""));
         let (id, recolor) = plain.split_once('?').unwrap_or((plain, ""));
@@ -246,6 +255,70 @@ impl Store {
         })
     }
 
+    /// A picture in the look of the row of things in which it stands.
+    fn in_mood(&self, rest: &str, note: &str, full: bool) -> Option<ImageKind> {
+        use crate::things::{Look, mood};
+        let plain = self.resolve(&format!("asset:{rest}"), full)?;
+        let mut v = note.split('.');
+        let look = Look::ALL.get(v.next()?.parse::<usize>().ok()?)?.0;
+        let ink = u32::from_str_radix(v.next()?, 16).ok()?;
+        let ink = [(ink >> 16) as u8, (ink >> 8) as u8, ink as u8];
+        let pale = v.next()?.parse::<f32>().ok()? / 100.0;
+        let pitch = v.next()?.parse::<f32>().ok()? / 1e5;
+        let change = mood(look, ink, pale, false, false);
+        let key = format!("{rest}^{note}{full}");
+        let data = match plain {
+            ImageKind::SVG(t) => {
+                // Outlines are made already, by the recolouring.
+                if look == Look::Ink {
+                    return Some(ImageKind::SVG(t));
+                }
+                if let Some(t) = self.svg.lock().unwrap().get(&key) {
+                    return Some(ImageKind::SVG(t.clone()));
+                }
+                let s = t.to_string(&usvg::WriteOptions::default());
+                let new = parse_svg(crate::things::repaint(&s, change).as_bytes()).unwrap_or(t);
+                let new = if look == Look::Dots {
+                    let d = crate::raster::toned(&new, pitch * new.size().width(), ink, "d");
+                    redrawn(&new, Some(d)).unwrap_or(new)
+                } else {
+                    new
+                };
+                self.svg.lock().unwrap().insert(key, new.clone());
+                return Some(ImageKind::SVG(new));
+            }
+            ImageKind::JPEG(d) | ImageKind::PNG(d) | ImageKind::GIF(d) | ImageKind::WEBP(d) => d,
+        };
+        if let Some(d) = self.moods.lock().unwrap().get(&key) {
+            return Some(ImageKind::PNG(d.clone()));
+        }
+        let img = decode(&data).ok()?;
+        let new = if look == Look::Dots {
+            crate::raster::toned_picture(&img, pitch * img.width() as f32)
+        } else {
+            let mut img = img.to_rgba8();
+            for p in img.pixels_mut() {
+                let c = [p[0], p[1], p[2]];
+                let c = if look != Look::Ink {
+                    change(c)
+                } else if crate::raster::light(c) > 0.42 {
+                    crate::model::WHITE
+                } else {
+                    ink
+                };
+                (p[0], p[1], p[2]) = (c[0], c[1], c[2]);
+            }
+            img
+        };
+        let d = Arc::new(encode_png(&image::DynamicImage::ImageRgba8(new)).ok()?);
+        let mut all = self.moods.lock().unwrap();
+        if all.len() > 60 {
+            all.clear();
+        }
+        all.insert(key, d.clone());
+        Some(ImageKind::PNG(d))
+    }
+
     /// Whether the hand-drawn look can change this file: photos, masks and filters stay as they are.
     pub fn sketchable(&self, id: &str) -> bool {
         if let Some(v) = self.plain.lock().unwrap().get(id) {
@@ -275,7 +348,7 @@ impl Store {
         // Pictures along a line reach beyond the size of the object, and `hit` follows the line already.
         if o.fills_panel()
             || o.track.is_some()
-            || !matches!(o.kind, Kind::Image(_) | Kind::Character(_))
+            || !matches!(o.kind, Kind::Image(_) | Kind::Character(_)) && o.row().is_none()
         {
             return true;
         }
@@ -333,7 +406,6 @@ impl Store {
     }
 
     pub fn render(&self, page: &Page, rect: Rect, scale: f32, export: bool) -> Result<Pixmap> {
-        let sizes = self.sizes();
         let (w, h) = (
             (rect.w() * scale).round().max(1.0) as u32,
             (rect.h() * scale).round().max(1.0) as u32,
@@ -353,25 +425,95 @@ impl Store {
         );
         let mut pm = Pixmap::new(w, h)
             .ok_or_else(|| anyhow!(crate::i18n::tf("Bad image size {w}×{h}", &[&w, &h])))?;
-        // The preview is drawn in bands on several cores, and every band describes only
-        // what shows in it. The export goes in one piece, because each band
-        // would unpack the full photos separately.
-        let cores = std::thread::available_parallelism()
-            .map_or(1, |n| n.get())
-            .min(8) as u32;
-        let step = if export || h < 256 {
-            h
+        let all = [0, 0, w, h];
+        let parts = if !export {
+            cut(page, all)
+        } else if crate::scene::never_in_parts(page) || self.many_photos(page) {
+            vec![all]
         } else {
-            h.div_ceil(cores)
+            tiles(all, w.div_ceil(400), h.div_ceil(300))
         };
-        let one = |y: u32, out: &mut [u8]| -> Result<()> {
-            let rows = (h - y).min(step);
-            let y0 = rect.y0 + y as f32 / scale;
-            // With one band the exact rectangle stays, without rounding.
-            let part = if rows == h {
+        let done = self.draw_parts(page, rect, scale, export, parts, &mut pm);
+        if export {
+            resvg::forget_big_pictures();
+        }
+        done.map(|_| pm)
+    }
+
+    /// Whether the photos are too big to be kept unpacked, all at a time. Every part of the page
+    /// would unpack them again then.
+    fn many_photos(&self, page: &Page) -> bool {
+        let used: std::collections::HashSet<&str> = (page.all_objects())
+            .filter_map(|o| match &o.kind {
+                crate::model::Kind::Image(i) => Some(i.asset.as_str()),
+                _ => None,
+            })
+            .collect();
+        let items = self.items.read().unwrap();
+        let big: Vec<f32> = (used.iter())
+            .filter_map(|id| items.get(*id))
+            .filter(|s| s.asset.ext != "svg")
+            .map(|s| s.asset.w * s.asset.h)
+            .collect();
+        big.iter().any(|p| *p > 30e6) || big.iter().sum::<f32>() > 50e6
+    }
+
+    /// Draws the changed `places` of a page again on its last picture. Returns `false`, and does
+    /// nothing, when that would not be faster than drawing the whole.
+    fn patch(
+        &self,
+        page: &Page,
+        rect: Rect,
+        scale: f32,
+        places: &[Rect],
+        pm: &mut Pixmap,
+    ) -> Result<bool> {
+        let (w, h) = (pm.width(), pm.height());
+        let pixel = |v: f32, most: u32| v.clamp(0.0, most as f32) as u32;
+        let spots: Vec<[u32; 4]> = places
+            .iter()
+            .map(|r| {
+                let (x0, y0) = (
+                    pixel(((r.x0 - rect.x0) * scale).floor(), w),
+                    pixel(((r.y0 - rect.y0) * scale).floor(), h),
+                );
+                let (x1, y1) = (
+                    pixel(((r.x1 - rect.x0) * scale).ceil(), w),
+                    pixel(((r.y1 - rect.y0) * scale).ceil(), h),
+                );
+                [x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0)]
+            })
+            .filter(|s| s[2] > 0 && s[3] > 0)
+            .collect();
+        let size: u64 = spots.iter().map(|s| s[2] as u64 * s[3] as u64).sum();
+        if size * 10 > w as u64 * h as u64 * 8 {
+            return Ok(false);
+        }
+        let parts = spots.into_iter().flat_map(|s| cut(page, s)).collect();
+        self.draw_parts(page, rect, scale, false, parts, pm)?;
+        Ok(true)
+    }
+
+    /// Draws parts of the picture (x, y, width, height in pixels), several at a time. Every one
+    /// describes only what shows in it.
+    fn draw_parts(
+        &self,
+        page: &Page,
+        rect: Rect,
+        scale: f32,
+        export: bool,
+        parts: Vec<[u32; 4]>,
+        pm: &mut Pixmap,
+    ) -> Result<()> {
+        let sizes = self.sizes();
+        let (w, h) = (pm.width(), pm.height());
+        let one = |[x, y, pw, ph]: [u32; 4]| -> Result<Pixmap> {
+            // With one part the exact rectangle stays, without rounding.
+            let part = if [x, y, pw, ph] == [0, 0, w, h] {
                 rect
             } else {
-                Rect::new(rect.x0, y0, rect.x1, y0 + rows as f32 / scale)
+                let (x0, y0) = (rect.x0 + x as f32 / scale, rect.y0 + y as f32 / scale);
+                Rect::new(x0, y0, x0 + pw as f32 / scale, y0 + ph as f32 / scale)
             };
             let svg = page_svg(
                 page,
@@ -382,19 +524,38 @@ impl Store {
                     sizes: &sizes,
                 },
             );
-            let mut px = resvg::tiny_skia::PixmapMut::from_bytes(out, w, rows)
-                .ok_or_else(|| anyhow!(crate::i18n::tr("Bad image band")))?;
-            resvg::render(&self.tree(&svg, export)?, Transform::identity(), &mut px);
-            Ok(())
+            let mut out =
+                Pixmap::new(pw, ph).ok_or_else(|| anyhow!(crate::i18n::tr("Bad image band")))?;
+            let tree = self.tree(&svg, export)?;
+            resvg::render(&tree, Transform::identity(), &mut out.as_mut());
+            Ok(out)
         };
-        let bands = pm.data_mut().chunks_mut(w as usize * 4 * step as usize);
+        if let [all] = parts[..]
+            && all == [0, 0, w, h]
+        {
+            *pm = one(all)?;
+            return Ok(());
+        }
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let target = Mutex::new(pm);
         std::thread::scope(|s| {
-            let jobs: Vec<_> = bands
-                .enumerate()
-                .map(|(i, out)| {
-                    s.spawn({
-                        let one = &one;
-                        move || one(i as u32 * step, out)
+            let jobs: Vec<_> = (0..cores().min(parts.len()))
+                .map(|_| {
+                    s.spawn(|| -> Result<()> {
+                        loop {
+                            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let Some(&p) = parts.get(i) else {
+                                return Ok(());
+                            };
+                            let done = one(p)?;
+                            let (long, wide) = (w as usize * 4, p[2] as usize * 4);
+                            let mut to = target.lock().unwrap();
+                            let rows = to.data_mut().chunks_mut(long).skip(p[1] as usize);
+                            for (to, from) in rows.zip(done.data().chunks(wide)) {
+                                let x = p[0] as usize * 4;
+                                to[x..x + wide].copy_from_slice(from);
+                            }
+                        }
                     })
                 })
                 .collect();
@@ -402,9 +563,38 @@ impl Store {
                 j.join()
                     .unwrap_or_else(|_| Err(anyhow!(crate::i18n::tr("Drawing interrupted"))))
             })
-        })?;
-        Ok(pm)
+        })
     }
+}
+
+fn cores() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get())
+}
+
+/// A part of the picture cut for several cores. Small tiles, because what takes long, such as
+/// a crowd, often lies in one corner of the page. What has to be described as a whole in every
+/// tile goes in a few bands.
+fn cut(page: &Page, part: [u32; 4]) -> Vec<[u32; 4]> {
+    let [_, _, w, h] = part;
+    if crate::scene::never_in_parts(page) {
+        tiles(part, 1, h.div_ceil(64).min(8))
+    } else {
+        tiles(part, w.div_ceil(96), h.div_ceil(64))
+    }
+}
+
+fn tiles([x, y, w, h]: [u32; 4], wide: u32, high: u32) -> Vec<[u32; 4]> {
+    // Even pieces, without thin strips at the end.
+    let even = |long: u32, n: u32| -> Vec<(u32, u32)> {
+        let n = n.max(1) as u64;
+        let at = |i: u64| (long as u64 * i / n) as u32;
+        (0..n).map(|i| (at(i), at(i + 1) - at(i))).collect()
+    };
+    let wide = even(w, wide);
+    even(h, high)
+        .into_iter()
+        .flat_map(|(b, h)| wide.iter().map(move |(a, w)| [x + a, y + b, *w, h]))
+        .collect()
 }
 
 /// Hex colours found in an SVG file, the most frequent first.
@@ -536,6 +726,7 @@ pub fn preview(data: &[u8], max_px: f32) -> Option<image::DynamicImage> {
 
 // ------------------------------------------------------ preview thread
 
+#[derive(Clone)]
 pub struct Request {
     pub page: Page,
     pub rect: Rect,
@@ -549,6 +740,53 @@ pub struct Frame {
     pub serial: u64,
     pub pixmap: Pixmap,
     pub millis: f32,
+}
+
+/// How long the page rests before the whole of it is drawn again.
+const REST: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// The last picture of the preview and what is on it.
+pub(crate) struct Last {
+    req: Request,
+    pixmap: Pixmap,
+    /// Only parts of it were drawn since the whole.
+    patched: bool,
+}
+
+impl Store {
+    /// The picture of a new order, made from the last one when only a part changed.
+    pub(crate) fn follow(&self, r: &Request, last: &mut Option<Last>) -> Result<Option<Pixmap>> {
+        if let Some(l) = last
+            && l.req.rect == r.rect
+            && l.req.scale == r.scale
+            && let Some(places) = crate::patch::changed(&l.req.page, &r.page)
+            // The same page asked for again: a picture or a font came in the meantime.
+            && !places.is_empty()
+            && self.patch(&r.page, r.rect, r.scale, &places, &mut l.pixmap)?
+        {
+            (l.req, l.patched) = (r.clone(), true);
+            return Ok(Some(l.pixmap.clone()));
+        }
+        let pixmap = self.render(&r.page, r.rect, r.scale, false)?;
+        *last = Some(Last {
+            req: r.clone(),
+            pixmap: pixmap.clone(),
+            patched: false,
+        });
+        Ok(Some(pixmap))
+    }
+
+    fn settle(&self, last: &mut Option<Last>) -> Result<Option<Pixmap>> {
+        let Some(l) = last else { return Ok(None) };
+        l.patched = false;
+        let r = &l.req;
+        let whole = self.render(&r.page, r.rect, r.scale, false)?;
+        if whole.data() == l.pixmap.data() {
+            return Ok(None);
+        }
+        l.pixmap = whole.clone();
+        Ok(Some(whole))
+    }
 }
 
 type Slot = Arc<(Mutex<Option<Request>>, Condvar)>;
@@ -567,30 +805,49 @@ impl Worker {
         std::thread::Builder::new()
             .name("preview".into())
             .spawn(move || {
+                let mut last: Option<Last> = None;
                 loop {
                     let req = {
                         let mut g = s.0.lock().unwrap();
                         loop {
-                            match g.take() {
-                                Some(r) => break r,
-                                None => g = s.1.wait(g).unwrap(),
+                            if let Some(r) = g.take() {
+                                break Some(r);
+                            }
+                            if last.as_ref().is_some_and(|l| l.patched) {
+                                let (next, t) = s.1.wait_timeout(g, REST).unwrap();
+                                g = next;
+                                if t.timed_out() && g.is_none() {
+                                    break None;
+                                }
+                            } else {
+                                g = s.1.wait(g).unwrap();
                             }
                         }
                     };
                     let t = std::time::Instant::now();
-                    match store.render(&req.page, req.rect, req.scale, false) {
-                        Ok(pixmap) => {
+                    let pixmap = match &req {
+                        Some(r) => store.follow(r, &mut last),
+                        // After the last move the whole page is drawn once, so nothing is left behind.
+                        None => store.settle(&mut last),
+                    };
+                    match pixmap {
+                        Ok(Some(pixmap)) => {
+                            let Some(l) = &last else { continue };
                             let millis = t.elapsed().as_secs_f32() * 1000.0;
                             *d.lock().unwrap() = Some(Frame {
-                                page: req.page.id,
-                                rect: req.rect,
-                                serial: req.serial,
+                                page: l.req.page.id,
+                                rect: l.req.rect,
+                                serial: l.req.serial,
                                 pixmap,
                                 millis,
                             });
                             wake();
                         }
-                        Err(e) => eprintln!("Preview: {e:#}"),
+                        Ok(None) => {}
+                        Err(e) => {
+                            last = None;
+                            eprintln!("Preview: {e:#}");
+                        }
                     }
                 }
             })

@@ -39,11 +39,22 @@ fn render_vector(
     transform: tiny_skia::Transform,
     pixmap: &mut tiny_skia::PixmapMut,
 ) -> Option<()> {
-    let mut sub_pixmap = tiny_skia::Pixmap::new(pixmap.width(), pixmap.height()).unwrap();
+    // Kadrino: only as much as the drawing takes, and nothing when it lies outside.
+    let b = tree.root().abs_layer_bounding_box().transform(transform)?;
+    let canvas = tiny_skia::IntRect::from_xywh(0, 0, pixmap.width(), pixmap.height())?;
+    let b = tiny_skia::IntRect::from_ltrb(
+        b.left().floor().max(-9.0) as i32 - 2,
+        b.top().floor().max(-9.0) as i32 - 2,
+        b.right().ceil().min(1e8) as i32 + 2,
+        b.bottom().ceil().min(1e8) as i32 + 2,
+    )?;
+    let b = crate::geom::fit_to_rect(b, canvas)?;
+    let mut sub_pixmap = tiny_skia::Pixmap::new(b.width(), b.height())?;
+    let transform = transform.post_translate(-b.x() as f32, -b.y() as f32);
     crate::render(tree, transform, &mut sub_pixmap.as_mut());
     pixmap.draw_pixmap(
-        0,
-        0,
+        b.x(),
+        b.y(),
         sub_pixmap.as_ref(),
         &tiny_skia::PixmapPaint::default(),
         tiny_skia::Transform::default(),
@@ -54,9 +65,70 @@ fn render_vector(
 }
 
 #[cfg(feature = "raster-images")]
-mod raster_images {
+pub(crate) mod raster_images {
     use crate::OptionLog;
+    use std::sync::{Arc, Mutex, OnceLock, Weak};
     use usvg::ImageRendering;
+
+    type Shared = Arc<OnceLock<Option<Arc<tiny_skia::Pixmap>>>>;
+
+    /// Kadrino: pictures unpacked lately, the newest at the end. They go by the address of their
+    /// data, which cannot be given to other data as long as the `Weak` is here.
+    static KNOWN: Mutex<Vec<(Weak<Vec<u8>>, Shared)>> = Mutex::new(Vec::new());
+
+    /// The most pixels of one picture that is kept, and of all of them.
+    const ONE: usize = 30_000_000;
+    const ALL: usize = 60_000_000;
+
+    /// Kadrino: lets go of the pictures bigger than a preview needs.
+    pub(crate) fn forget_big() {
+        let mut all = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+        all.retain(|(_, c)| match c.get() {
+            Some(Some(p)) => p.width() as usize * p.height() as usize <= 4_000_000,
+            _ => true,
+        });
+    }
+
+    /// Kadrino: a page is drawn in many tiles, and each would unpack the same photo again.
+    fn known_raster(image: &usvg::ImageKind) -> Option<Arc<tiny_skia::Pixmap>> {
+        let data = match image {
+            usvg::ImageKind::SVG(_) => return None,
+            usvg::ImageKind::JPEG(d)
+            | usvg::ImageKind::PNG(d)
+            | usvg::ImageKind::GIF(d)
+            | usvg::ImageKind::WEBP(d) => d,
+        };
+        let key = Arc::downgrade(data);
+        let cell = {
+            let mut all = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+            all.retain(|(k, _)| k.strong_count() > 0);
+            let old = all.iter().position(|(k, _)| k.ptr_eq(&key));
+            let entry = match old {
+                Some(i) => all.remove(i),
+                None => (key.clone(), Shared::default()),
+            };
+            let cell = entry.1.clone();
+            all.push(entry);
+            cell
+        };
+        // Whoever asks for a picture being unpacked waits for it instead of repeating the work.
+        let raster = cell
+            .get_or_init(|| decode_raster(image).map(Arc::new))
+            .clone();
+        let size = |c: &Shared| match c.get() {
+            Some(Some(p)) => p.width() as usize * p.height() as usize,
+            _ => 0,
+        };
+        let mut all = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+        if size(&cell) > ONE {
+            all.retain(|(k, _)| !k.ptr_eq(&key));
+        }
+        let mut sum: usize = all.iter().map(|(_, c)| size(c)).sum();
+        while sum > ALL {
+            sum -= size(&all.remove(0).1);
+        }
+        raster
+    }
 
     fn decode_raster(image: &usvg::ImageKind) -> Option<tiny_skia::Pixmap> {
         match image {
@@ -182,7 +254,7 @@ mod raster_images {
         rendering_mode: usvg::ImageRendering,
         pixmap: &mut tiny_skia::PixmapMut,
     ) -> Option<()> {
-        let raster = decode_raster(image)?;
+        let raster = known_raster(image)?;
 
         let rect = tiny_skia::Size::from_wh(raster.width() as f32, raster.height() as f32)?
             .to_rect(0.0, 0.0)?;
@@ -197,7 +269,7 @@ mod raster_images {
         };
 
         let pattern = tiny_skia::Pattern::new(
-            raster.as_ref(),
+            (*raster).as_ref(),
             tiny_skia::SpreadMode::Pad,
             quality,
             1.0,

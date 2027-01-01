@@ -1965,7 +1965,7 @@ dependencies = [
 
 [[package]]
 name = "kadrino"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -1973,6 +1973,7 @@ dependencies = [
  "eframe",
  "egui",
  "encoding_rs",
+ "flate2",
  "image",
  "lopdf",
  "moxcms",

@@ -1,6 +1,8 @@
 //! "My library": downloaded and imported assets available in every
 //! project, also without the internet.
+use crate::hero::Hero;
 use crate::model::{Asset, P, Page, PageKind, Panel};
+use crate::things::Row;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -62,12 +64,28 @@ impl MyLayout {
     }
 }
 
+/// Characters saved by a version without hero cards. Their file stays as it was.
+fn before_cards(d: &std::path::Path) -> Vec<Hero> {
+    let all: Vec<(String, crate::assets::CharSpec)> = std::fs::read(d.join("characters.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    all.into_iter().map(|(n, c)| Hero::new(&n, c)).collect()
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Brushes {
+    rows: Vec<(Row, f32)>,
+    pictures: Vec<Asset>,
+}
+
 pub struct Library {
     dir: Option<PathBuf>,
     pub items: Vec<Asset>,
     pub layouts: Vec<MyLayout>,
     /// One's own characters, so that a hero comes back in every comic.
-    pub people: Vec<(String, crate::assets::CharSpec)>,
+    pub people: Vec<Hero>,
     /// Looks of balloons under names of one's own.
     pub balloons: Vec<(String, crate::model::BubbleObj)>,
     /// Looks of letters under names of one's own.
@@ -101,10 +119,11 @@ impl Library {
                 .ok()
                 .and_then(|b| serde_json::from_slice(&b).ok())
                 .unwrap_or_default();
-            l.people = std::fs::read(d.join("characters.json"))
+            l.people = std::fs::read(d.join("heroes.json"))
                 .ok()
                 .and_then(|b| serde_json::from_slice(&b).ok())
-                .unwrap_or_default();
+                .unwrap_or_else(|| before_cards(d));
+            l.people.iter_mut().for_each(Hero::mend);
             l.balloons = std::fs::read(d.join("balloons.json"))
                 .ok()
                 .and_then(|b| serde_json::from_slice(&b).ok())
@@ -215,11 +234,27 @@ impl Library {
         self.save_layouts()
     }
 
-    /// Adds a character; the same name replaces the previous one.
+    /// Adds a character. Under a name already taken only the main look changes.
     pub fn add_person(&mut self, name: &str, c: crate::assets::CharSpec) -> Result<()> {
-        self.people.retain(|x| x.0 != name);
-        self.people.insert(0, (name.into(), c));
+        match self.people.iter_mut().find(|x| x.name == name) {
+            Some(h) => h.look = c,
+            None => self.people.insert(0, Hero::new(name, c)),
+        }
         self.save_people()
+    }
+
+    /// Saves a card in place of the one with the name `old`, or as a new one.
+    pub fn put_hero(&mut self, old: Option<&str>, h: Hero) -> Result<()> {
+        match old.and_then(|n| self.people.iter().position(|x| x.name == n)) {
+            Some(i) => self.people[i] = h,
+            None => self.people.insert(0, h),
+        }
+        self.save_people()
+    }
+
+    /// The saved character with this look and the number of its outfit.
+    pub fn hero_in(&self, c: &crate::assets::CharSpec) -> Option<(usize, usize)> {
+        (self.people.iter().enumerate()).find_map(|(i, h)| Some((i, h.worn(c)?)))
     }
 
     pub fn remove_person(&mut self, i: usize) -> Result<()> {
@@ -320,6 +355,59 @@ impl Library {
         })
     }
 
+    /// Brushes made of one's own things. Their pictures go to the store.
+    pub fn brushes(&self, store: &crate::render::Store) -> Vec<(Row, f32)> {
+        let Some(d) = &self.dir else { return vec![] };
+        let b: Brushes = std::fs::read(d.join("brushes.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        for a in b.pictures {
+            if let Ok(data) = std::fs::read(d.join(format!("brush-{}.{}", a.id, a.ext))) {
+                store.put(Asset {
+                    data: Arc::new(data),
+                    ..a
+                });
+            }
+        }
+        let mut rows = b.rows;
+        rows.iter_mut().for_each(|r| r.0.mend());
+        rows.retain(|r| !r.0.own.is_empty() && r.1.is_finite());
+        rows
+    }
+
+    pub fn save_brushes(&self, rows: Vec<(Row, f32)>, store: &crate::render::Store) -> Result<()> {
+        let d = self
+            .dir
+            .as_ref()
+            .context(crate::i18n::tr("No data folder"))?;
+        let old: Brushes = std::fs::read(d.join("brushes.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        let used: std::collections::BTreeSet<&String> = (rows.iter())
+            .flat_map(|r| &r.0.own)
+            .flat_map(|m| &m.parts)
+            .filter_map(|o| match &o.kind {
+                crate::model::Kind::Image(i) => Some(&i.asset),
+                _ => None,
+            })
+            .collect();
+        let pictures: Vec<Asset> = used.iter().filter_map(|id| store.get(id)).collect();
+        for a in &pictures {
+            std::fs::write(d.join(format!("brush-{}.{}", a.id, a.ext)), &**a.data)?;
+        }
+        // Pictures of deleted brushes are not needed any more.
+        for a in old.pictures.iter().filter(|a| !used.contains(&a.id)) {
+            let _ = std::fs::remove_file(d.join(format!("brush-{}.{}", a.id, a.ext)));
+        }
+        let all = Brushes { rows, pictures };
+        Ok(std::fs::write(
+            d.join("brushes.json"),
+            serde_json::to_vec(&all)?,
+        )?)
+    }
+
     pub fn remove_stamp(&mut self, id: &str) -> Result<()> {
         let Some(i) = self.stamps.iter().position(|a| a.id == id) else {
             return Ok(());
@@ -344,7 +432,7 @@ impl Library {
             .as_ref()
             .context(crate::i18n::tr("No data folder"))?;
         Ok(std::fs::write(
-            d.join("characters.json"),
+            d.join("heroes.json"),
             serde_json::to_vec(&self.people)?,
         )?)
     }
@@ -411,6 +499,24 @@ mod tests {
         l.add_person("Zoe", crate::assets::cast()[0].1.clone())
             .unwrap();
         assert_eq!(Library::at(Some(dir.clone())).people, l.people);
+        // The same name keeps the card and changes the look.
+        l.people[0].about = "Likes tea".into();
+        l.add_person("Zoe", crate::assets::cast()[1].1.clone())
+            .unwrap();
+        assert_eq!(l.people.len(), 1);
+        assert_eq!(l.people[0].about, "Likes tea");
+        assert_eq!(l.hero_in(&crate::assets::cast()[1].1), Some((0, 0)));
+        l.remove_person(0).unwrap();
+        // Characters from before the cards come back when there is no newer file.
+        std::fs::remove_file(dir.join("heroes.json")).unwrap();
+        let old = vec![("Max", crate::assets::cast()[2].1.clone())];
+        std::fs::write(
+            dir.join("characters.json"),
+            serde_json::to_vec(&old).unwrap(),
+        )
+        .unwrap();
+        let mut l = Library::at(Some(dir.clone()));
+        assert!(l.people[0].name == "Max" && l.people[0].look == old[0].1);
         l.remove_person(0).unwrap();
         assert!(Library::at(Some(dir.clone())).people.is_empty());
         let small = Page::print("", 105.0, 148.0);

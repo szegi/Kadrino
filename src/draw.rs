@@ -745,6 +745,20 @@ impl Object {
 
     /// Gives a drawn line other points of the page.
     pub fn redraw(&mut self, pts: &[P], area: &[Vec<P>]) {
+        if self.row().is_some() && !pts.is_empty() {
+            // Things stay turned and mirrored as they were: that changes the way they look.
+            let x = if self.mirrored() { -1.0 } else { 1.0 };
+            let size = self.size;
+            let v = pts
+                .iter()
+                .map(|p| self.to_local(*p))
+                .map(|p| [p[0] * x / size[0], p[1] / size[1]])
+                .collect();
+            if let Kind::Stroke(s) = &mut self.kind {
+                s.pts = v;
+            }
+            return self.fit_row();
+        }
         let b = if area.is_empty() {
             bbox(pts)
         } else {

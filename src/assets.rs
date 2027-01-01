@@ -4,7 +4,8 @@
 //! The drawings (shape and colour data) are not under the Apache License: all rights
 //! reserved, see LICENSE-ARTWORK.md. The code around them is under the Apache License 2.0.
 use crate::geom::noise;
-use crate::model::{Deco, Depth, Fill, Letters, Rgb, TextObj, TextStyle, Warp};
+use crate::model::{Deco, Depth, Fill, Letters, P, Rgb, TextObj, TextStyle, Warp};
+use crate::pose::{Body, Hand, Order};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write;
 use std::sync::OnceLock;
@@ -94,6 +95,9 @@ pub struct CharSpec {
     /// An animal: its head on a human body, or the whole of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pet: Option<crate::pets::Pet>,
+    /// Arms, legs and head set by hand; without it the figure stands in the ready pose.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub free: Option<crate::pose::Free>,
 }
 
 #[allow(clippy::derivable_impls)]
@@ -172,6 +176,7 @@ impl CharSpec {
             view: self.view,
             blush: self.blush,
             sweat: self.sweat,
+            free: self.free.clone(),
             ..new.clone()
         };
         if let (Some(a), Some(b)) = (&mut c.pet, &self.pet) {
@@ -213,6 +218,7 @@ impl Default for CharSpec {
             line: 1.0,
             rim: false,
             pet: None,
+            free: None,
         }
     }
 }
@@ -224,10 +230,10 @@ pub(crate) const GLASSES: &str = r##"<g fill="#ffffff" fill-opacity="0.35" strok
 pub const CHAR_W: f32 = 200.0;
 pub const CHAR_H: f32 = 400.0;
 
-type Limbs = [[(i32, i32); 3]; 2];
+pub(crate) type Limbs = [[(i32, i32); 3]; 2];
 
 /// Hip, knee and foot, left and right.
-fn legs(p: Pose) -> Limbs {
+pub(crate) fn legs(p: Pose) -> Limbs {
     use Pose::*;
     match p {
         Run => [
@@ -274,7 +280,7 @@ fn legs(p: Pose) -> Limbs {
 }
 
 /// How far the body above the hips leans, in degrees.
-fn lean(p: Pose) -> f32 {
+pub(crate) fn lean(p: Pose) -> f32 {
     match p {
         Pose::Run => 10.0,
         Pose::Punch => 9.0,
@@ -285,24 +291,20 @@ fn lean(p: Pose) -> f32 {
     }
 }
 
-/// Where a point of the upper body ends up after the lean.
-fn leaned(p: Pose, q: [f32; 2]) -> [f32; 2] {
-    let (s, c) = lean(p).to_radians().sin_cos();
-    let (x, y) = (q[0], q[1] - 60.0);
-    [x * c - y * s, x * s + y * c + 60.0]
-}
-
 /// The mouth of a human figure as a part of its drawing area.
 pub fn mouth(s: &CharSpec) -> [f32; 2] {
-    let q = leaned(
-        s.pose,
-        [if s.view == View::Side { 22.0 } else { 0.0 }, -94.0],
-    );
-    [q[0] / CHAR_W, q[1] / CHAR_H]
+    let (b, (w, h)) = (Body::of(s), frame(s));
+    let x = match b.look {
+        (View::Side, false) => 22.0,
+        (View::Side, true) => -22.0,
+        _ => 0.0,
+    };
+    let q = b.tilted([x, -94.0]);
+    [q[0] / w, q[1] / h]
 }
 
 /// Shoulder, elbow and hand, left and right.
-fn arms(p: Pose) -> Limbs {
+pub(crate) fn arms(p: Pose) -> Limbs {
     use Pose::*;
     match p {
         Stand => [
@@ -402,14 +404,18 @@ pub fn parts(s: &CharSpec) -> Vec<(&'static str, [f32; 3])> {
             .map(|(n, [x, y, r])| (n, [x / w, y / h, r / h]))
             .collect();
     }
-    let (a, l) = (arms(s.pose), legs(s.pose));
-    let at = |p: (i32, i32), r: f32| [p.0 as f32 / w, p.1 as f32 / h, r / h];
-    let up = |p: (i32, i32), r: f32| {
-        let q = leaned(s.pose, [p.0 as f32, p.1 as f32]);
-        [q[0] / w, q[1] / h, r / h]
+    // Circles around the parts of a ready pose are the same in every view.
+    let view = if s.free.is_some() {
+        s.view
+    } else {
+        View::Front
     };
+    let b = Body::of(&CharSpec { view, ..s.clone() });
+    let (a, l) = (b.arms, b.legs);
+    let at = |q: [f32; 2], r: f32| [q[0] / w, q[1] / h, r / h];
+    let up = |q: [f32; 2], r: f32| at(b.leaned(q), r);
     vec![
-        ("Head", up((0, -128), 80.0)),
+        ("Head", at(b.tilted([0.0, -128.0]), 80.0)),
         ("Left hand", up(a[0][2], 34.0)),
         ("Right hand", up(a[1][2], 34.0)),
         ("Left foot", at(l[0][2], 38.0)),
@@ -422,7 +428,7 @@ pub fn frame(s: &CharSpec) -> (f32, f32) {
     if s.pet.as_ref().is_some_and(|p| !p.human) {
         crate::pets::FRAME
     } else {
-        (CHAR_W, CHAR_H)
+        crate::pose::area(s)
     }
 }
 
@@ -504,7 +510,7 @@ fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
 
 /// Turns a coloured drawing from this file into black outlines with white inside.
 /// Black details, such as pupils, stay black.
-fn contours(svg: &str, ink: bool) -> String {
+pub(crate) fn contours(svg: &str, ink: bool) -> String {
     const INK: &str = "#111111";
     // With ink, dark colours turn black instead of white.
     let dark = |c: &str| {
@@ -578,11 +584,11 @@ fn coloured(s: &CharSpec) -> String {
     );
     let shade = hex(darker(s.top, 0.78));
     // A limb: a thick black line and a narrower coloured one on it.
-    let limb = |o: &mut String, pts: &[(i32, i32)], w: i32, col: &str| {
+    let limb = |o: &mut String, pts: &[P], w: i32, col: &str| {
         let d: String = pts
             .iter()
             .enumerate()
-            .map(|(i, p)| format!("{}{} {}", if i == 0 { "M" } else { "L" }, p.0, p.1))
+            .map(|(i, p)| format!("{}{} {}", if i == 0 { "M" } else { "L" }, p[0], p[1]))
             .collect();
         let _ = write!(
             o,
@@ -590,13 +596,13 @@ fn coloured(s: &CharSpec) -> String {
             w as f32 + 2.0 * pen
         );
     };
-    let hand = |o: &mut String, x: i32, y: i32| {
+    let hand = |o: &mut String, [x, y]: P| {
         let _ = write!(o, r##"<circle cx="{x}" cy="{y}" r="12" fill="{skin}"/>"##);
     };
     // Fingers point along the forearm.
-    let fingers = |o: &mut String, a: &[(i32, i32); 3], spread: &[f32], from: f32, to: f32| {
-        let (x, y) = (a[2].0 as f32, a[2].1 as f32);
-        let way = (y - a[1].1 as f32).atan2(x - a[1].0 as f32);
+    let fingers = |o: &mut String, a: &[P; 3], spread: &[f32], from: f32, to: f32| {
+        let [x, y] = a[2];
+        let way = (y - a[1][1]).atan2(x - a[1][0]);
         let d: String = spread
             .iter()
             .map(|t| {
@@ -616,19 +622,44 @@ fn coloured(s: &CharSpec) -> String {
             8.0 + 1.6 * pen
         );
     };
-    let shoe = |o: &mut String, x: i32, y: i32, dir: i32| {
+    let shoe = |o: &mut String, [x, y]: P, (dir, turn): (f32, f32)| {
+        if turn != 0.0 {
+            let _ = write!(o, r##"<g transform="rotate({turn:.1} {x:.1} {y:.1})">"##);
+        }
         let _ = write!(
             o,
             r##"<path d="M{} {} q{} -20 {} -18 q{} 2 {} 18 z" fill="#2b2b33"/>"##,
-            x - 12 * dir,
-            y + 10,
-            2 * dir,
-            16 * dir,
-            24 * dir,
-            26 * dir
+            x - 12.0 * dir,
+            y + 18.0,
+            2.0 * dir,
+            16.0 * dir,
+            24.0 * dir,
+            26.0 * dir
         );
+        if turn != 0.0 {
+            o.push_str("</g>");
+        }
     };
-    use Pose::*;
+    let body = Body::of(s);
+    // The head may look another way than the body and tilt on the neck.
+    let who = &CharSpec {
+        view: body.look.0,
+        ..s.clone()
+    };
+    let (aside, away) = (who.view == View::Side, who.view == View::Back);
+    let apart = body.head != 0.0 || body.look.1;
+    let nod = |o: &mut String, open: bool| match open {
+        _ if !apart => {}
+        true => {
+            let _ = write!(
+                o,
+                r##"<g transform="rotate({:.2} 0 -66){}">"##,
+                body.head,
+                if body.look.1 { " scale(-1 1)" } else { "" }
+            );
+        }
+        false => o.push_str("</g>"),
+    };
     if let Some(p) = &s.pet {
         p.tail(&mut o, [14.0, 52.0], 1.0, pen);
     }
@@ -649,17 +680,18 @@ fn coloured(s: &CharSpec) -> String {
             hex(darker(s.bottom, 0.8))
         );
     };
-    let tilt = if lean(s.pose) == 0.0 {
+    let tilt = if body.lean == 0.0 {
         "<g>".to_string()
     } else {
-        format!(r##"<g transform="rotate({} 0 60)">"##, lean(s.pose))
+        format!(r##"<g transform="rotate({} 0 60)">"##, body.lean)
     };
     o.push_str(&tilt);
     // The cape and long hair lie behind the body, unless we look from behind.
     if s.outfit == Outfit::Cape && !back {
         cape(&mut o);
     }
-    if s.view == View::Side && s.pet.is_none() {
+    nod(&mut o, true);
+    if aside && s.pet.is_none() {
         match s.hair {
             Hair::Ponytail => {
                 let _ = write!(
@@ -672,18 +704,19 @@ fn coloured(s: &CharSpec) -> String {
             }
             _ => {}
         }
-    } else if s.hair == Hair::Long && !back {
+    } else if s.hair == Hair::Long && !away {
         let _ = write!(
             o,
             r##"<path d="M-52 -130 Q-62 -40 -46 -20 L46 -20 Q62 -40 52 -130z" fill="{hair}"/>"##
         );
     }
-    if s.hair == Hair::Ponytail && !back && s.view != View::Side {
+    if s.hair == Hair::Ponytail && !away && !aside {
         let _ = write!(
             o,
             r##"<path d="M20 -176 Q84 -196 82 -120 Q80 -70 58 -48 Q58 -100 36 -140z" fill="{hair}"/>"##
         );
     }
+    nod(&mut o, false);
     if s.outfit == Outfit::Hoodie && !back {
         let _ = write!(
             o,
@@ -697,53 +730,45 @@ fn coloured(s: &CharSpec) -> String {
     } else {
         &bottom
     };
-    // From the side the joints lie behind each other and both feet point forward.
     let side = s.view == View::Side;
-    let flat = |mut l: Limbs| {
-        for q in l.iter_mut().filter(|_| side) {
-            q[0].0 = (q[0].0 as f32 * 0.4) as i32;
-            q[1].0 = (q[1].0 as f32 * if q[1].0 < 0 { 0.7 } else { 0.9 }) as i32;
-            q[2].0 = (q[2].0 as f32 * if q[2].0 < 0 { 0.75 } else { 1.0 }) as i32;
-        }
-        l
-    };
-    let legs = flat(legs(s.pose));
-    for (i, l) in legs.iter().enumerate() {
+    for (l, foot) in body.legs.iter().zip(body.feet) {
         limb(&mut o, l, 20, leg);
-        let dir = if i == 0 && !side && !matches!(s.pose, Run | Punch | Hit) {
-            -1
-        } else {
-            1
-        };
-        shoe(&mut o, l[2].0, l[2].1 + 8, dir);
+        shoe(&mut o, l[2], foot);
     }
     // Arms: elbow and hand, left and right.
-    let arms = flat(arms(s.pose));
-    let arm = |o: &mut String, a: &[(i32, i32); 3]| {
+    let arm = |o: &mut String, i: usize| {
+        let a = &body.arms[i];
         limb(o, a, 16, &top);
-        match s.pose {
-            Shock | Shrug | Jump | Open | Hit | Fall => {
-                return fingers(o, a, &[-0.95, -0.32, 0.32, 0.95], 0.0, 17.0);
-            }
-            // Only the hand that takes part.
-            Wave | Stop if a[2].1 < -60 => {
-                return fingers(o, a, &[-0.95, -0.32, 0.32, 0.95], 0.0, 17.0);
-            }
-            Point if a[2].1 < -20 => fingers(o, a, &[0.0], 8.0, 25.0),
-            Good if a[2].1 < -20 => fingers(o, a, &[-0.64], 8.0, 25.0),
-            _ => {}
+        if body.phone == Some(i) && body.order[i] != Order::Under {
+            let [x, y] = a[2];
+            let _ = write!(
+                o,
+                r##"<rect x="{}" y="{}" width="16" height="42" rx="4" fill="#2b2b33"/>"##,
+                x - 12.0,
+                y - 42.0
+            );
+            return hand(o, [x, y - 8.0]);
         }
-        hand(o, a[2].0, a[2].1);
+        match body.hands[i] {
+            Hand::Spread => return fingers(o, a, &[-0.95, -0.32, 0.32, 0.95], 0.0, 17.0),
+            Hand::Point => fingers(o, a, &[0.0], 8.0, 25.0),
+            // The thumb stands on the upper side of the hand.
+            Hand::Thumb => {
+                let turn = if a[2][0] < a[1][0] { 0.64 } else { -0.64 };
+                fingers(o, a, &[turn], 8.0, 25.0)
+            }
+            Hand::Fist => {}
+        }
+        hand(o, a[2]);
+    };
+    // Some arms lie in front of the body or face and are made only after them.
+    let arms = |o: &mut String, now: Order| {
+        for i in (0..2).filter(|i| body.order[*i] == now) {
+            arm(o, i);
+        }
     };
     o.push_str(&tilt);
-    // Some arms lie in front of the body or face and are made only after them.
-    // From behind they all lie beyond the body.
-    if !matches!(s.pose, Crossed | Hold) || back {
-        arm(&mut o, &arms[0]);
-    }
-    if back || !matches!(s.pose, Think | Phone | Crossed | Hold) && !side {
-        arm(&mut o, &arms[1]);
-    }
+    arms(&mut o, Order::Under);
     // Body.
     if side {
         o.push_str(r##"<g transform="matrix(0.68 0 0 1 2 0)">"##);
@@ -809,11 +834,8 @@ fn coloured(s: &CharSpec) -> String {
     if side {
         o.push_str("</g>");
     }
-    if matches!(s.pose, Crossed | Hold) && !back {
-        arm(&mut o, &arms[0]);
-        arm(&mut o, &arms[1]);
-    } else if side && !matches!(s.pose, Think | Phone) {
-        arm(&mut o, &arms[1]);
+    if !back {
+        arms(&mut o, Order::Over);
     }
     // Neck and head.
     let _ = write!(
@@ -829,31 +851,38 @@ fn coloured(s: &CharSpec) -> String {
             r##"<path d="M-34 -64 Q-40 -20 0 -14 Q40 -20 34 -64 Q0 -78 -34 -64z" fill="{shade}"/>"##
         );
     }
+    if back {
+        // An arm behind the back is in front for whoever stands there.
+        arms(&mut o, Order::Over);
+    }
     if let Some(p) = &s.pet {
         p.neck(&mut o);
-        p.head(&mut o, s.face, s.traits(false));
-    } else if side {
-        profile(&mut o, s, &skin, &hair);
+    }
+    nod(&mut o, true);
+    if let Some(p) = &s.pet {
+        p.head(&mut o, s.face, who.traits(false));
+    } else if aside {
+        profile(&mut o, who, &skin, &hair);
     } else {
         let _ = write!(
             o,
             r##"<circle cx="-46" cy="-122" r="9" fill="{skin}"/>{}<path d="M-46 -132 Q-48 -178 0 -178 Q48 -178 46 -132 Q46 -74 0 -72 Q-46 -74 -46 -132z" fill="{skin}"/>"##,
-            if s.view == View::Turned {
+            if who.view == View::Turned {
                 String::new()
             } else {
                 format!(r##"<circle cx="46" cy="-122" r="9" fill="{skin}"/>"##)
             }
         );
-        if s.beard && !back {
+        if s.beard && !away {
             let _ = write!(
                 o,
                 r##"<path d="M-46 -122 Q-46 -66 0 -62 Q46 -66 46 -122 Q34 -100 16 -104 Q0 -110 -16 -104 Q-34 -100 -46 -122z" fill="{hair}"/>"##
             );
         }
-        face(&mut o, s.face, s.traits(true));
+        face(&mut o, s.face, who.traits(true));
     }
-    if s.glasses && !back && !(side && s.pet.is_none()) {
-        match s.view {
+    if s.glasses && !away && !(aside && s.pet.is_none()) {
+        match who.view {
             View::Turned | View::Side => {
                 o.push_str(TURNED);
                 o.push_str(GLASSES);
@@ -863,7 +892,7 @@ fn coloured(s: &CharSpec) -> String {
         }
     }
     // The hair at the back of the head.
-    if back && s.pet.is_none() {
+    if away && s.pet.is_none() {
         let d = match s.hair {
             Hair::Bald | Hair::Mohawk => "",
             Hair::Long => {
@@ -912,16 +941,16 @@ fn coloured(s: &CharSpec) -> String {
             "M-50 -118 Q-62 -192 4 -192 Q60 -190 50 -122 Q44 -140 38 -150 Q-6 -118 -40 -146 Q-48 -134 -50 -118z"
         }
     };
-    if !h.is_empty() && !(side && s.pet.is_none()) {
+    if !h.is_empty() && !(aside && s.pet.is_none()) {
         let _ = write!(o, r##"<path d="{h}" fill="{hair}"/>"##);
-        if back && s.hair != Hair::Mohawk {
+        if away && s.hair != Hair::Mohawk {
             // The parting over the forehead closes into one crown.
             let _ = write!(
                 o,
                 r##"<path d="M-44 -122 Q-44 -178 0 -180 Q44 -178 44 -122 Q44 -100 0 -94 Q-44 -100 -44 -122z" fill="{hair}" stroke="none"/>"##
             );
         }
-        if back && s.hair == Hair::Ponytail {
+        if away && s.hair == Hair::Ponytail {
             let _ = write!(
                 o,
                 r##"<path d="M-14 -166 Q0 -176 14 -166 Q30 -100 4 -40 Q-28 -100 -14 -166z" fill="{hair}"/>"##
@@ -931,15 +960,9 @@ fn coloured(s: &CharSpec) -> String {
     if let Some(p) = &s.pet {
         p.hat(&mut o);
     }
+    nod(&mut o, false);
     // A hand at the chin must lie over the face.
-    if s.pose == Think && !back {
-        arm(&mut o, &arms[1]);
-    }
-    if s.pose == Phone && !back {
-        limb(&mut o, &arms[1], 16, &top);
-        o.push_str(r##"<rect x="42" y="-146" width="16" height="42" rx="4" fill="#2b2b33"/>"##);
-        hand(&mut o, 54, -112);
-    }
+    arms(&mut o, Order::Top);
     o.push_str("</g></g>");
     o
 }
@@ -1070,7 +1093,7 @@ pub(crate) fn face(o: &mut String, f: Face, t: Traits) {
     }
 }
 
-fn features(o: &mut String, f: Face, t: Traits) {
+pub(crate) fn features(o: &mut String, f: Face, t: Traits) {
     if t.blush {
         o.push_str(r##"<g fill="none" stroke-width="2.5"><path d="M-37 -100l5 -8" stroke="#e86a6a"/><path d="M-30 -99l5 -8" stroke="#e86a6a"/><path d="M-23 -98l5 -8" stroke="#e86a6a"/><path d="M18 -98l5 -8" stroke="#e86a6a"/><path d="M25 -99l5 -8" stroke="#e86a6a"/><path d="M32 -100l5 -8" stroke="#e86a6a"/></g>"##);
     }

@@ -313,11 +313,25 @@ fn try_drawing(a: &mut App, r: &mut Rng) {
     if a.export.open || a.start || a.drag.is_some() {
         return;
     }
-    match r.n(5) {
+    match r.n(6) {
         0 => {
             a.open_tab(Tab::Draw);
             a.brush.tool = *r.pick(&[Tool::Pen, Tool::Pen, Tool::Form, Tool::Bucket, Tool::Eraser]);
             a.brush.nib = r.pick(&Nib::ALL).0;
+            a.brush.things = *r.pick(&[true, false]);
+            if r.n(3) == 0 && a.brush.rows.len() < crate::things::What::ALL.len() + 3 {
+                // A brush of one's own things, when there is something to make it of.
+                let own = crate::own::cast(&a.project);
+                if !own.is_empty() {
+                    a.brush.rows.push((crate::things::Row::of_own(own), 30.0));
+                }
+            }
+            a.brush.thing = r.n(a.brush.rows.len());
+            let row = &mut a.brush.rows[a.brush.thing].0;
+            row.look = r.pick(crate::things::Look::ALL).0;
+            row.react = r.pick(crate::things::React::ALL).0;
+            (row.area, row.shy) = (*r.pick(&[true, false]), *r.pick(&[true, false]));
+            a.brush.far = *r.pick(&[true, false]);
             a.brush.rub = *r.pick(&[Rub::Part, Rub::Crossing, Rub::Whole]);
             a.brush.form = *r.pick(&[Form::Line, Form::Box, Form::Oval, Form::Triangle]);
             a.brush.mirror = r.pick(&Mirror::ALL).0;
@@ -347,6 +361,20 @@ fn try_drawing(a: &mut App, r: &mut Rng) {
             if !all.is_empty() {
                 let id = *r.pick(&all);
                 a.toggle_nodes(id);
+            }
+        }
+        4 => {
+            // Characters go into space and back, and their arms and legs are pulled.
+            let all: Vec<u64> = (a.page().all_objects())
+                .filter(|o| o.has_joints())
+                .map(|o| o.id)
+                .collect();
+            if !all.is_empty() {
+                let id = *r.pick(&all);
+                if r.n(2) == 0 {
+                    a.change_space(id);
+                }
+                a.toggle_posing(id);
             }
         }
         _ => {
@@ -818,12 +846,15 @@ fn monkey_clicks() {
         let mut r = Rng::new(seed);
         for step in 0..num("MONKEY_STEPS", 1500) {
             let t = std::time::Instant::now();
+            let mut busy = t.elapsed();
             let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 if r.n(25) == 0 {
                     try_drawing(&mut run.app, &mut r);
                 }
                 act(&mut run, &mut r, &files);
                 check(&run.app);
+                // Undoing and redoing everything there was is not one click.
+                busy = t.elapsed();
                 if step % 150 == 149 {
                     deep(&mut run.app, &dir);
                 }
@@ -835,9 +866,9 @@ fn monkey_clicks() {
                 std::panic::resume_unwind(e);
             }
             // Nobody waits that long for one click.
-            if t.elapsed().as_secs() >= 8 {
+            if busy.as_secs() >= 8 {
                 run.log.iter().for_each(|l| println!("  {l}"));
-                panic!("MONKEY seed {seed} step {step} took {:?}", t.elapsed());
+                panic!("MONKEY seed {seed} step {step} took {busy:?}");
             }
             if start.elapsed().as_secs() >= secs {
                 break;

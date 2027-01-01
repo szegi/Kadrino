@@ -182,6 +182,8 @@ pub fn page_svg(page: &Page, v: &View) -> String {
     let mut s = Svg {
         out: String::with_capacity(32 * 1024),
         next: 0,
+        of: String::new(),
+        seen: true,
         v,
     };
     let r = v.rect;
@@ -282,6 +284,8 @@ fn tiles(s: &mut Svg, page: &Page, clear: bool) {
                 let mut one = Svg {
                     out: std::mem::take(&mut s.out),
                     next: s.next,
+                    of: format!("{i}.{j}."),
+                    seen: true,
                     v: &v,
                 };
                 let _ = write!(one.out, r##"<g transform="translate({x:.4} {y:.4})">"##);
@@ -298,6 +302,8 @@ pub fn object_svg(o: &Object, v: &View) -> String {
     let mut s = Svg {
         out: String::new(),
         next: 0,
+        of: String::new(),
+        seen: false,
         v,
     };
     let r = v.rect;
@@ -316,16 +322,31 @@ pub fn object_svg(o: &Object, v: &View) -> String {
     s.out
 }
 
+/// Whether the page has something long that is always described whole, whatever part is in view:
+/// a repeated pattern, or a crowd drawn with a trembling hand.
+pub(crate) fn never_in_parts(page: &Page) -> bool {
+    let long = |o: &Object, p: Option<&Panel>| {
+        matches!(&o.kind, Kind::Stroke(s) if s.row.is_some()) && hand_of(o, p).is_some()
+    };
+    page.wrap.is_some()
+        || page.objects.iter().any(|o| long(o, None))
+        || (page.panels.iter()).any(|p| p.objects().any(|o| long(o, Some(p))))
+}
+
 struct Svg<'a> {
     out: String,
     next: u32,
+    /// The object being drawn: its description has to be the same every time (`crate::parts`).
+    of: String,
+    /// The rectangle of the view is measured on the page, not from the middle of one object.
+    seen: bool,
     v: &'a View<'a>,
 }
 
 impl Svg<'_> {
     fn id(&mut self) -> String {
         self.next += 1;
-        format!("i{}", self.next)
+        format!("i{}-{}", self.of, self.next)
     }
 
     fn clip(&mut self, d: &str) -> String {
@@ -766,7 +787,17 @@ impl Svg<'_> {
             } else {
                 r##"">"##
             });
+            let of = format!("{}{:x}", self.of, o.id);
+            let (of, next) = (std::mem::replace(&mut self.of, of), self.next);
+            self.next = 0;
+            let before = std::mem::take(&mut self.out);
             self.body(o, how);
+            let part = std::mem::replace(&mut self.out, before);
+            (self.of, self.next) = (of, next);
+            let kept = (!self.v.export && part.len() > crate::parts::LONG)
+                .then(|| crate::parts::picture(&part, || part.clone()))
+                .flatten();
+            self.out.push_str(kept.as_ref().unwrap_or(&part));
             self.out.push_str("</g>");
         }
         self.out.push_str("</g>");
@@ -800,6 +831,13 @@ impl Svg<'_> {
         let before = std::mem::take(&mut self.out);
         f(self);
         let part = std::mem::replace(&mut self.out, before);
+        if !self.v.export && part.len() > crate::parts::LONG {
+            let key = (&part, format!("{how:?} {r:?}"));
+            let make = || crate::sketch::redraw_part(&part, r, how).unwrap_or(part.clone());
+            if let Some(d) = crate::parts::picture(&key, make) {
+                return self.out.push_str(&d);
+            }
+        }
         match crate::sketch::redraw_part(&part, r, how) {
             Some(d) => self.out.push_str(&d),
             None => self.out.push_str(&part),
@@ -982,7 +1020,20 @@ impl Svg<'_> {
                     s.text(t, o.size, o.track.as_ref())
                 })
             }
-            Kind::Stroke(s) => self.by_hand(how, area, |me| me.stroke(s, o.size)),
+            Kind::Stroke(s) => {
+                // Of a long row only the part in view; the trembling hand needs all of it.
+                let see = (how.is_none() && s.row.is_some() && self.seen).then(|| {
+                    let c = self.v.rect.poly();
+                    let x = if o.mirrored() { -1.0 } else { 1.0 };
+                    let c: Vec<P> = c
+                        .iter()
+                        .map(|p| o.to_local(*p))
+                        .map(|p| [p[0] * x, p[1]])
+                        .collect();
+                    geom::bbox(&c)
+                });
+                self.by_hand(how, area, |me| me.stroke(s, o.size, see))
+            }
             Kind::Solid(s) => self.by_hand(how, area, |me| me.out.push_str(&s.svg(o.size))),
             Kind::Tone(_) => {}
         }
@@ -1506,7 +1557,38 @@ impl Svg<'_> {
         }
     }
 
-    fn stroke(&mut self, s: &StrokeObj, size: P) {
+    /// One of the things of a brush made by the person, standing at [0, 0].
+    fn model(
+        &mut self,
+        m: &crate::own::Model,
+        by: f32,
+        gaze: Option<crate::things::Gaze>,
+        row: &crate::things::Row,
+        ink: Rgb,
+    ) -> String {
+        // Everything is in view, because it is repeated in many places.
+        let v = View {
+            rect: Rect::new(-1e5, -1e5, 1e5, 1e5),
+            // Written out, because the row is kept as a whole.
+            export: true,
+            ..*self.v
+        };
+        self.next += 1;
+        let mut s = Svg {
+            out: String::new(),
+            next: 1_000_000 + self.next * 1000,
+            of: format!("{}m", self.of),
+            seen: true,
+            v: &v,
+        };
+        for mut o in m.stand([0.0; 2], by, 0.0, false) {
+            crate::own::dress(&mut o, row.look, ink, gaze);
+            s.object(&o, None);
+        }
+        s.out
+    }
+
+    fn stroke(&mut self, s: &StrokeObj, size: P, see: Option<Rect>) {
         let real =
             |v: &[P]| -> Vec<P> { v.iter().map(|p| [p[0] * size[0], p[1] * size[1]]).collect() };
         let pts = real(&s.pts);
@@ -1517,6 +1599,20 @@ impl Svg<'_> {
                 self.out,
                 r##"<path d="{d}" fill="{col}" fill-rule="evenodd"/>"##
             );
+            return;
+        }
+        if let Some(row) = &s.row {
+            let v = if s.sharp { pts } else { smooth(&pts) };
+            let wide = s.widths(v.len());
+            let k: Vec<f32> = (0..v.len())
+                .map(|i| s.width * wide.get(i).copied().unwrap_or(1.0))
+                .collect();
+            // By hand the whole row is changed, and then it is kept as a whole.
+            let keep = !self.v.export && see.is_some();
+            let mut own =
+                |m: &crate::own::Model, by: f32, gaze| self.model(m, by, gaze, row, s.color);
+            let d = crate::things::svg(row, s.color, &v, &k, see, keep, &mut own);
+            self.out += &d;
             return;
         }
         if pts.len() < 2 {

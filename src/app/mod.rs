@@ -2,6 +2,7 @@
 mod canvas;
 mod dialogs;
 mod drawing;
+mod heroes;
 mod inspector;
 #[cfg(test)]
 mod monkey;
@@ -11,13 +12,17 @@ mod palette;
 mod paste;
 mod pattern;
 mod points;
+mod posing;
 #[cfg(feature = "ui-test")]
 mod robot;
 mod side;
+#[cfg(test)]
+mod speed;
 mod stamps;
 mod strip;
 mod texts;
 pub mod theme;
+mod things;
 mod widgets;
 
 use crate::aim::{self, tail_down};
@@ -191,6 +196,14 @@ pub struct Brush {
     pub turn: f32,
     /// Lines keep to the perspective grid.
     pub deep: bool,
+    /// Drawing with things instead of ink: which ones, how each kind is set and how big it is.
+    pub things: bool,
+    pub thing: usize,
+    pub rows: Vec<(crate::things::Row, f32)>,
+    /// Things get smaller towards the top of the page.
+    pub far: bool,
+    /// The next stroke differs from the last one.
+    pub seed: u32,
 }
 
 /// Tools of the Draw tab.
@@ -496,6 +509,10 @@ pub struct App {
     pub line_pen: Option<LinePen>,
     /// The line corrected with points.
     pub nodes: Option<nodes::Nodes>,
+    /// The character whose joints are shown on the page.
+    pub posing: Option<u64>,
+    /// The hero card being filled in.
+    pub card: Option<heroes::Card>,
     /// The pattern without seams shown instead of the page, and the panel to come back to.
     pub pattern: Option<u64>,
     pub pattern_for: Option<u64>,
@@ -503,6 +520,8 @@ pub struct App {
     axis_before: Option<(P, f32)>,
     /// Thumbnails of the patterns with the look they were made of.
     pattern_pictures: HashMap<u64, (Page, TextureHandle)>,
+    /// The picture of a pattern being drawn in the background.
+    pattern_work: Option<PatternWork>,
     /// The next outline in the Tones tab marks where the tone goes.
     pub tone_pen: bool,
     /// The name typed when saving one's own layout.
@@ -553,6 +572,8 @@ impl App {
             .unwrap_or(1.0);
         ctx.set_zoom_factor(ui_size);
         let store = Arc::new(Store::default());
+        let library = Library::open();
+        let own_brushes = library.brushes(&store);
         let wake = |c: Context| move || c.request_repaint();
         storage::rename_old_files();
         i18n::set(storage::read_lang().unwrap_or(Lang::English));
@@ -563,7 +584,7 @@ impl App {
             undo: vec![],
             redo: vec![],
             last_change: 0.0,
-            library: Library::open(),
+            library,
             path: None,
             dirty: false,
             autosaved: 0.0,
@@ -664,6 +685,17 @@ impl App {
                 times: 6,
                 turn: 0.0,
                 deep: true,
+                things: false,
+                thing: 0,
+                rows: crate::things::What::ALL
+                    .iter()
+                    .map(|w| (crate::things::Row::new(w.0), w.0.size()))
+                    .chain(own_brushes)
+                    .collect(),
+                far: false,
+                seed: std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(1, |t| t.subsec_nanos()),
             },
             worker: Worker::new(store.clone(), wake(ctx.clone())),
             tex: None,
@@ -755,10 +787,13 @@ impl App {
             bubble_pen: false,
             line_pen: None,
             nodes: None,
+            posing: None,
+            card: None,
             pattern: None,
             pattern_for: None,
             axis_before: None,
             pattern_pictures: HashMap::new(),
+            pattern_work: None,
             tone_pen: false,
             layout_name: String::new(),
             roomy: false,
@@ -3024,6 +3059,10 @@ impl App {
                 self.nodes = None;
                 return;
             }
+            if self.drag.is_none() && self.posed().is_some() {
+                self.posing = None;
+                return;
+            }
             // With nothing to interrupt, Escape clears the selection.
             if self.editing.is_none()
                 && self.drag.is_none()
@@ -3239,12 +3278,18 @@ impl App {
             return;
         }
         if self.tab == Tab::Draw {
-            let w = &mut self.brush.width;
+            let things = self.thing().is_some();
+            let b = &mut self.brush;
+            let (w, least, most) = if things {
+                (&mut b.rows[b.thing].1, 2.0, 120.0)
+            } else {
+                (&mut b.width, 0.1, 12.0)
+            };
             if hit(Key::OpenBracket) {
-                *w = (*w / 1.25).max(0.1);
+                *w = (*w / 1.25).max(least);
             }
             if hit(Key::CloseBracket) {
-                *w = (*w * 1.25).min(12.0);
+                *w = (*w * 1.25).min(most);
             }
             if hit(Key::E) {
                 self.brush.tool = if self.brush.tool == Tool::Eraser {
@@ -3477,7 +3522,11 @@ impl App {
             if let Some(o) = self.page_mut().object_mut(id)
                 && let Kind::Character(c) = &o.kind
             {
-                let c = assets::with_change(c, old, new);
+                let mut c = assets::with_change(c, old, new);
+                if old.pose != new.pose {
+                    // A ready pose replaces the one set by hand.
+                    c.free = new.free.clone();
+                }
                 o.dress(c);
             }
         }
@@ -3500,7 +3549,10 @@ impl App {
         match new.pet.as_mut().filter(|p| !p.human && !face) {
             Some(p) => turn(crate::pets::Stance::ALL, &mut p.stance, by),
             None if face => turn(assets::Face::ALL, &mut new.face, by),
-            None => turn(assets::Pose::ALL, &mut new.pose, by),
+            None => {
+                turn(assets::Pose::ALL, &mut new.pose, by);
+                new.free = None;
+            }
         }
         self.change_looks(&c, &new);
     }
@@ -3519,6 +3571,10 @@ impl App {
             && matches!(&o.kind, Kind::Character(c) if *c == from)
         {
             o.dress(to);
+        }
+        // Things show as they will be already while the line is being drawn.
+        for (panel, layer, o) in self.growing() {
+            page.insert(panel, &layer, o);
         }
         if self.drawn.as_ref() != Some(&page) {
             self.drawn = Some(page.clone());
@@ -3865,6 +3921,26 @@ impl App {
         p.wrap = Some(Wrap::default());
         let seen = page.clone();
         let side = page.w.max(page.h) * 2.0;
+        if p.objects.iter().any(|o| o.row().is_some()) {
+            // Hundreds of trees or people take a while, so the window does not wait for them.
+            if self
+                .pattern_work
+                .as_ref()
+                .is_some_and(|w| w.2.is_finished())
+                && let Some((id, page, work)) = self.pattern_work.take()
+            {
+                let img = work.join().ok().flatten().unwrap_or_default();
+                let t = ctx.load_texture("pattern", img, Default::default());
+                self.pattern_pictures.insert(id, (page, t));
+                ctx.request_repaint();
+            } else if self.pattern_work.is_none() {
+                let store = self.store.clone();
+                let work = std::thread::spawn(move || tile_picture(&store, &p));
+                self.pattern_work = Some((id, seen, work));
+            }
+            ctx.request_repaint_after_secs(0.1);
+            return self.pattern_pictures.get(&id).map(|x| x.1.clone());
+        }
         let t = self.picture(
             ctx,
             "pattern",
@@ -4119,6 +4195,28 @@ fn letters_of_window(ctx: &Context) {
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique("real-bold"), true));
 }
 
+/// Which pattern, how it looks and the thread that draws it.
+type PatternWork = (u64, Page, std::thread::JoinHandle<Option<egui::ColorImage>>);
+
+/// A thumbnail of a pattern, two tiles wide: one tile is drawn and its pixels are repeated.
+fn tile_picture(store: &Store, p: &Page) -> Option<egui::ColorImage> {
+    const SIZE: usize = 190;
+    let side = p.w.max(p.h) * 2.0;
+    let tile = crate::model::Rect::new(0.0, 0.0, p.w, p.h);
+    let pm = store.render(p, tile, SIZE as f32 / side, false).ok()?;
+    let at = |i: usize, long: f32, n: u32| {
+        ((i as f32 * side / SIZE as f32 / long).fract() * n as f32) as u32 % n
+    };
+    let mut img = egui::ColorImage::filled([SIZE; 2], Color32::TRANSPARENT);
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let c = pm.pixel(at(x, p.w, pm.width()), at(y, p.h, pm.height()))?;
+            img[(x, y)] = Color32::from_rgba_premultiplied(c.red(), c.green(), c.blue(), c.alpha());
+        }
+    }
+    Some(img)
+}
+
 impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &Context, raw: &mut egui::RawInput) {
         #[cfg(feature = "ui-test")]
@@ -4180,6 +4278,9 @@ impl eframe::App for App {
             p.margin = p.margin.min(p.w.min(p.h) / 2.0 - 1.0).max(0.0);
         }
         self.sync_fills();
+        if self.heed_all() {
+            ctx.request_repaint();
+        }
         self.track_changes(&ctx);
         self.autosave(&ctx);
         if self.status.1 > 0.0 {

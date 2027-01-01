@@ -231,7 +231,7 @@ fn ink(c: Rgb) -> bool {
     c.iter().map(|v| *v as u32).sum::<u32>() < 70
 }
 
-fn plain(p: &Paint) -> Option<Rgb> {
+pub(crate) fn plain(p: &Paint) -> Option<Rgb> {
     let mean = |stops: &[resvg::usvg::Stop]| {
         let n = stops.len().max(1) as u32;
         let sum = stops.iter().fold([0u32; 3], |a, s| {

@@ -1,5 +1,15 @@
 Kadrino is a native comic editor for Windows, macOS and Linux, in English and Polish.
 
+New in 0.7.0:
+
+- A brush of things: one stroke draws a wall, a street of houses, a road, a river, a forest, a fire, a crowd, a chain or fairy lights, every time a little different. 48 kinds, in colour, as outlines, silhouettes, dark greys or printed screentone
+- A group for manga: a dark grey crowd without faces, staring shadows, heads from behind, an army, reaching hands, eyes in the dark, cherry petals, lightning, cracked ground and more
+- Draw around a place and it fills up; make a brush of your own characters, pictures and drawings; a crowd makes room for a hero, looks at a point or runs from it
+- Poses set by hand: drag the arms, legs, body and head of any character
+- Hero cards with a story, powers and several outfits, as a page of the comic or a picture; the character goes into any comic with one click
+- Characters in 3D with the same face, hair and clothes, to turn and pose, shown as 3D, as a colour drawing or as a black outline
+- Much faster: the preview draws only what changed, large crowds appear several times sooner, and a page is saved as PNG on all cores (the sample page at 600 DPI in half a second instead of six on a computer with 16 threads)
+
 New in 0.6.0:
 
 - Balloons: 7 kinds of tails, balloons pressed flat against the border of a panel, room around the text, spikes to adjust, shadow, glow and gradient, looks of your own

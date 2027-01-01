@@ -55,9 +55,121 @@ fn write_png(path: &Path, pm: &Pixmap, dpi: f32) -> Result<()> {
         unit: png::Unit::Meter,
     }));
     let mut w = e.write_header()?;
-    w.write_image_data(&rgb(pm))?;
+    w.write_chunk(
+        png::chunk::IDAT,
+        &packed(&rgb(pm), pm.width() as usize * 3)?,
+    )?;
     w.finish()?;
     Ok(())
+}
+
+/// The rows of a picture (RGB, `long` bytes each) as the data of a PNG. Parts of it are packed at
+/// the same time, which makes the file larger by a fraction of a percent.
+fn packed(rgb: &[u8], long: usize) -> Result<Vec<u8>> {
+    use flate2::{Compress, Compression, FlushCompress, Status};
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let rows = rgb.len() / long.max(1);
+    let part = rows.div_ceil(cores).max(64);
+    let pack = |i: usize| -> Result<(Vec<u8>, u32, usize)> {
+        let (from, to) = (i * part, ((i + 1) * part).min(rows));
+        let mut raw = Vec::with_capacity((to - from) * (long + 1));
+        for y in from..to {
+            let row = &rgb[y * long..][..long];
+            let above = y.checked_sub(1).map(|y| &rgb[y * long..][..long]);
+            filtered(row, above, &mut raw);
+        }
+        let mut c = Compress::new(Compression::new(6), false);
+        let last = to == rows;
+        let flush = if last {
+            FlushCompress::Finish
+        } else {
+            // Ends on a whole byte, so that the next part can simply follow.
+            FlushCompress::Sync
+        };
+        let mut out = Vec::with_capacity(raw.len() / 8 + 1024);
+        loop {
+            let (read, room) = (c.total_in() as usize, out.capacity() - out.len());
+            let s = c.compress_vec(&raw[read..], &mut out, flush)?;
+            let all = c.total_in() as usize == raw.len();
+            if s == Status::StreamEnd || (!last && all && out.len() < out.capacity()) {
+                break;
+            }
+            if room < 1024 || out.len() == out.capacity() {
+                out.reserve(out.capacity().max(4096));
+            }
+        }
+        Ok((out, adler(&raw), raw.len()))
+    };
+    let all: Vec<Result<(Vec<u8>, u32, usize)>> = std::thread::scope(|s| {
+        let pack = &pack;
+        let jobs: Vec<_> = (0..rows.div_ceil(part))
+            .map(|i| s.spawn(move || pack(i)))
+            .collect();
+        jobs.into_iter()
+            .map(|j| j.join().unwrap_or_else(|_| Err(anyhow!("PNG"))))
+            .collect()
+    });
+    let (mut out, mut sum) = (vec![0x78, 0x5e], 1);
+    for p in all {
+        let (data, one, n) = p?;
+        out.extend(data);
+        sum = adler_of_both(sum, one, n);
+    }
+    out.extend(sum.to_be_bytes());
+    Ok(out)
+}
+
+/// One row written as the difference from its surroundings that promises the smallest file.
+fn filtered(row: &[u8], above: Option<&[u8]>, out: &mut Vec<u8>) {
+    let weight = |f: &dyn Fn(usize) -> u8| -> u64 {
+        (0..row.len())
+            .map(|i| (f(i) as i8).unsigned_abs() as u64)
+            .sum()
+    };
+    let side = |i: usize| row[i].wrapping_sub(if i < 3 { 0 } else { row[i - 3] });
+    let Some(up) = above else {
+        out.push(1);
+        out.extend((0..row.len()).map(side));
+        return;
+    };
+    if row == up {
+        out.push(2);
+        out.resize(out.len() + row.len(), 0);
+        return;
+    }
+    let over = |i: usize| row[i].wrapping_sub(up[i]);
+    if weight(&over) <= weight(&side) {
+        out.push(2);
+        out.extend((0..row.len()).map(over));
+    } else {
+        out.push(1);
+        out.extend((0..row.len()).map(side));
+    }
+}
+
+const ADLER: u32 = 65521;
+
+fn adler(v: &[u8]) -> u32 {
+    let (mut a, mut b) = (1u32, 0u32);
+    for c in v.chunks(5552) {
+        for x in c {
+            a += *x as u32;
+            b += a;
+        }
+        (a, b) = (a % ADLER, b % ADLER);
+    }
+    b << 16 | a
+}
+
+/// The sum of two pieces put together, the second `n` bytes long.
+fn adler_of_both(x: u32, y: u32, n: usize) -> u32 {
+    let n = (n % ADLER as usize) as u64;
+    let m = ADLER as u64;
+    let (a1, b1) = ((x & 0xffff) as u64, (x >> 16) as u64);
+    let (a2, b2) = ((y & 0xffff) as u64, (y >> 16) as u64);
+    let a = (a1 + a2 + m - 1) % m;
+    let b = (b1 + b2 + n * (a1 + m - 1)) % m;
+    (b as u32) << 16 | a as u32
 }
 
 /// Pages are always covered by a background, so the alpha channel can be dropped.
@@ -1024,7 +1136,9 @@ pub fn check(project: &Project, store: &Store) -> Vec<Issue> {
             }
         }
     }
-    let shared = |o: &&crate::model::Object| matches!(&o.kind, Kind::Image(i) if i.origin.iter().chain([&i.asset]).any(|a| store.get(a).is_some_and(|a| a.license == "CC BY-SA 4.0")));
+    let shared = |o: &&crate::model::Object| {
+        std::iter::once(*o).chain(o.own_parts()).any(|o| matches!(&o.kind, Kind::Image(i) if i.origin.iter().chain([&i.asset]).any(|a| store.get(a).is_some_and(|a| a.license == "CC BY-SA 4.0"))))
+    };
     if let Some((i, o)) = project
         .pages
         .iter()
@@ -1069,6 +1183,31 @@ pub fn check(project: &Project, store: &Store) -> Vec<Issue> {
 mod tests {
     use super::*;
     use crate::model::*;
+
+    #[test]
+    fn a_picture_packed_in_parts_opens_the_same() {
+        for (w, h) in [(1, 1), (7, 63), (301, 64), (320, 65), (500, 1700)] {
+            let mut pm = Pixmap::new(w, h).unwrap();
+            let mut x = 7u32;
+            for (i, p) in pm.data_mut().chunks_mut(4).enumerate() {
+                // Flat places, slopes and noise.
+                x = x.wrapping_mul(1664525).wrapping_add(1013904223);
+                let (col, row) = (i as u32 % w, i as u32 / w);
+                let v = match row / 50 % 3 {
+                    0 => 200,
+                    1 => (col + row) as u8,
+                    _ => (x >> 24) as u8,
+                };
+                p.copy_from_slice(&[v, v / 2, 255 - v, 255]);
+            }
+            let f =
+                std::env::temp_dir().join(format!("kadrino-{}-{w}x{h}.png", std::process::id()));
+            write_png(&f, &pm, 300.0).unwrap();
+            let same = image::open(&f).unwrap().to_rgb8().into_raw() == rgb(&pm);
+            std::fs::remove_file(&f).unwrap();
+            assert!(same, "{w}x{h}");
+        }
+    }
 
     #[test]
     fn mono_png_has_only_black_and_white() {

@@ -1,0 +1,34 @@
+# The hints under the names of the tabs were closed before.
+wait 40
+key ctrl N
+wait 60
+click 556 284
+wait 30
+click 365 300
+wait 60
+click 736 560
+wait 40
+film target/film/25-hero
+wait 15
+click 1071 720
+wait 25
+click 850 123
+wait 6
+text Max Thunder
+wait 10
+click 850 164
+wait 6
+text Faster than Monday
+wait 10
+click 640 326
+wait 15
+click 757 308
+wait 8
+text Jumps over houses
+wait 25
+click 300 623
+wait 50
+wait 45
+cut
+wait 30
+quit

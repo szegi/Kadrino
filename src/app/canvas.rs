@@ -97,6 +97,10 @@ pub enum Drag {
     RayCenter {
         id: u64,
     },
+    /// What a crowd looks at or runs from.
+    Gaze {
+        id: u64,
+    },
     /// Moving the picture inside its panel.
     Focus {
         id: u64,
@@ -119,6 +123,11 @@ pub enum Drag {
     Wide {
         id: u64,
         index: usize,
+    },
+    /// Pulling a joint of a character.
+    Joint {
+        id: u64,
+        joint: crate::pose::Joint,
     },
     /// Turning a three-dimensional figure: the start and its look then.
     Spin {
@@ -148,7 +157,7 @@ pub enum Drag {
 }
 
 /// How far from the middle of a handle a click still takes it: a target of 24 points, 32 for a finger or a pen.
-fn reach() -> f32 {
+pub(super) fn reach() -> f32 {
     if TOUCH.load(std::sync::atomic::Ordering::Relaxed) {
         16.0
     } else {
@@ -1301,7 +1310,7 @@ impl App {
             }
             return;
         }
-        if self.click_nodes(m, s) {
+        if self.click_nodes(m, s) || self.click_posing(m, s) {
             return;
         }
         match self.hit_object(p) {
@@ -1470,8 +1479,27 @@ impl App {
         {
             return Some(Drag::RayCenter { id });
         }
+        if let Some((id, c)) = self.gaze_point()
+            && m.s(c).distance(s) < reach()
+        {
+            return Some(Drag::Gaze { id });
+        }
         if let Some(d) = self.begin_nodes(m, s) {
             return Some(d);
+        }
+        if let Some(d) = self.begin_posing(m, s) {
+            return Some(d);
+        }
+        // While posing, a figure in space is turned with a ring under its feet.
+        if let Some(o) = self.posed()
+            && matches!(o.kind, Kind::Solid(_))
+            && spin_ring(m, o, true).distance(s) < 17.0
+        {
+            return Some(Drag::Spin {
+                id: o.id,
+                start: p,
+                orig: Box::new(o.clone()),
+            });
         }
         // Handles of the selected object come first.
         if let Some(o) = self
@@ -1481,6 +1509,7 @@ impl App {
             .cloned()
             && !o.fills_panel()
             && self.more.is_empty()
+            && self.posed().is_none()
         {
             if matches!(o.kind, Kind::Solid(_)) && m.s(o.pos).distance(s) < 17.0 {
                 return Some(Drag::Spin {
@@ -1805,6 +1834,9 @@ impl App {
                             if let Kind::Stroke(os) = &orig.kind {
                                 s.width = os.width * n[0] / old[0];
                             }
+                            if !keep {
+                                o.fit_row();
+                            }
                         }
                         _ => {}
                     }
@@ -1840,6 +1872,7 @@ impl App {
             }
             Drag::Node { id, index } => self.drag_node(m, *id, *index, at, false),
             Drag::Wide { id, index } => self.drag_node(m, *id, *index, at, true),
+            Drag::Joint { id, joint } => self.drag_joint(*id, *joint, at, alt, shift),
             Drag::Spin { id, start, orig } => {
                 let d = [(at[0] - start[0]) * m.zoom, (at[1] - start[1]) * m.zoom];
                 if let Kind::Solid(s) = &orig.kind {
@@ -1921,6 +1954,11 @@ impl App {
                     .is_none_or(|l| len(sub(*l, at)) > 1.2 / m.zoom.max(1.0))
                 {
                     pts.push(at);
+                }
+            }
+            Drag::Gaze { id } => {
+                if let Some(o) = self.page_mut().object_mut(*id) {
+                    o.set_row_focus(at);
                 }
             }
             Drag::RayCenter { id } => {
@@ -2043,6 +2081,13 @@ impl App {
     }
 
     /// The selected ray effect and its centre on the page.
+    /// What the selected crowd looks at or runs from.
+    fn gaze_point(&self) -> Option<(u64, P)> {
+        let id = (self.object).filter(|_| self.more.is_empty() && self.tab != Tab::Draw)?;
+        let o = (self.page().object(id)).filter(|o| !self.page().fixed(o.id))?;
+        Some((id, o.row_focus()?))
+    }
+
     fn ray_center(&self) -> Option<(u64, P)> {
         let id = self.object.filter(|_| self.more.is_empty())?;
         let o = self
@@ -2350,6 +2395,12 @@ impl App {
                 ));
                 c.into_iter().for_each(knob);
             }
+            if let Some((_, c)) = self.gaze_point() {
+                let c = m.s(c);
+                p.circle_stroke(c, 11.0, Stroke::new(4.0, Color32::WHITE));
+                p.circle_stroke(c, 11.0, Stroke::new(2.0, GUIDE));
+                p.circle_filled(c, 5.0, GUIDE);
+            }
             if let Some((_, c)) = self.ray_center() {
                 p.circle_filled(m.s(c), 7.0, GUIDE);
                 p.circle_stroke(m.s(c), 7.0, Stroke::new(2.0, Color32::WHITE));
@@ -2358,6 +2409,7 @@ impl App {
                 && !self.page().fixed(o.id)
                 && self.tab != Tab::Draw
                 && self.more.is_empty()
+                && self.posed().is_none()
             {
                 if let Kind::Bubble(b) = &o.kind {
                     for t in b.tails.iter().filter(|_| b.shape.has_tail()) {
@@ -2383,16 +2435,7 @@ impl App {
                     }
                 }
                 if matches!(o.kind, Kind::Solid(_)) {
-                    let c = m.s(o.pos);
-                    p.circle_filled(c, 15.0, Color32::from_white_alpha(200));
-                    p.circle_stroke(c, 15.0, Stroke::new(2.0, GUIDE));
-                    for (a, b) in [(1.0, 0.36), (0.36, 1.0)] {
-                        let ring = (0..=32)
-                            .map(|i| (i as f32 / 32.0 * std::f32::consts::TAU).sin_cos())
-                            .map(|(s, k)| c + egui::vec2(k * 13.0 * a, s * 13.0 * b))
-                            .collect();
-                        p.add(Shape::line(ring, Stroke::new(1.5, GUIDE)));
-                    }
+                    draw_ring(p, spin_ring(m, o, false));
                 }
                 if o.pop == Pop::Part {
                     for (c, r) in o.spots.iter().map(|v| o.spot(v)) {
@@ -2413,6 +2456,7 @@ impl App {
                 c.iter().for_each(|s| knob(*s));
             }
         }
+        self.show_joints(m, p);
         let Some(ptr) = resp.interact_pointer_pos().or(resp.hover_pos()) else {
             return;
         };
@@ -2487,7 +2531,9 @@ impl App {
                 self.show_stamp(m, p, at)
             }
             _ if self.tab == Tab::Draw && resp.hovered() => {
-                if matches!(self.brush.tool, Tool::Pen | Tool::Eraser) {
+                if self.thing().is_some() {
+                    self.show_thing_size(p, m, ptr);
+                } else if matches!(self.brush.tool, Tool::Pen | Tool::Eraser) {
                     p.circle_stroke(
                         ptr,
                         (self.brush.width * m.zoom / 2.0).max(2.0),
@@ -2846,6 +2892,7 @@ impl App {
                 {
                     self.look_for = Some(o.id);
                 }
+                self.space_buttons(ui, o);
                 ui.menu_button(tr("Shot"), |ui| {
                     for (n, s, k) in [
                         (tr("Close-up"), aim::Shot::Face, "1"),
@@ -2859,6 +2906,7 @@ impl App {
                     }
                 });
             }
+            Kind::Solid(_) => self.space_buttons(ui, o),
             Kind::Image(_)
                 if ui
                     .button(tr("Replace…"))
@@ -2875,6 +2923,48 @@ impl App {
             && ui.button(tr("Mirror")).on_hover_text("H").clicked()
         {
             self.mirror();
+        }
+    }
+
+    /// Buttons of a figure with joints: posing and the change between flat and 3D.
+    fn space_buttons(&mut self, ui: &mut Ui, o: &Object) {
+        if !o.has_joints() {
+            return;
+        }
+        let on = self.posed().is_some();
+        if ui
+            .add(theme::chip(on, tr("Pose by hand").into()))
+            .on_hover_text(tr("Shows dots on the arms, legs and head to drag"))
+            .clicked()
+        {
+            self.toggle_posing(o.id);
+        }
+        match &o.kind {
+            Kind::Character(_) => {
+                if ui
+                    .button("3D")
+                    .on_hover_text(tr("The same character as a figure that can be turned"))
+                    .clicked()
+                {
+                    self.change_space(o.id);
+                }
+            }
+            Kind::Solid(s) if s.who.is_some() => {
+                // One menu, as the bar has to fit in the narrowest view.
+                ui.menu_button(tr("Kind of drawing"), |ui| {
+                    for (style, name) in crate::solid::Style::ALL {
+                        if ui.selectable_label(s.style == *style, tr(name)).clicked() {
+                            let mut new = o.clone();
+                            if let Kind::Solid(s) = &mut new.kind {
+                                s.style = *style;
+                            }
+                            self.retext(new);
+                            ui.close();
+                        }
+                    }
+                });
+            }
+            _ => {}
         }
     }
 
@@ -3017,6 +3107,48 @@ pub(super) fn on_handle(o: &Object, m: &Map, s: Pos2) -> bool {
         .into_iter()
         .chain([rot_handle(o, m.zoom)])
         .any(|c| m.s(c).distance(s) < reach())
+}
+
+/// Where the ring that turns a figure in space lies: in its middle, or while posing under it,
+/// beside it when there is no room below.
+pub(super) fn spin_ring(m: &Map, o: &Object, posing: bool) -> Pos2 {
+    if posing {
+        let low = o
+            .corners()
+            .map(|c| m.s(c).y)
+            .into_iter()
+            .fold(f32::MIN, f32::max);
+        // Never under the bar with buttons or outside the view.
+        let room = m.rect.bottom() - 84.0;
+        let c = m.s(o.pos);
+        if low + 26.0 < room {
+            pos2(c.x, low + 26.0)
+        } else {
+            let right = o
+                .corners()
+                .map(|c| m.s(c).x)
+                .into_iter()
+                .fold(f32::MIN, f32::max);
+            pos2(
+                (right + 26.0).min(m.rect.right() - 20.0),
+                c.y.clamp(m.rect.top() + 20.0, room),
+            )
+        }
+    } else {
+        m.s(o.pos)
+    }
+}
+
+pub(super) fn draw_ring(p: &egui::Painter, c: Pos2) {
+    p.circle_filled(c, 15.0, Color32::from_white_alpha(200));
+    p.circle_stroke(c, 15.0, Stroke::new(2.0, GUIDE));
+    for (a, b) in [(1.0, 0.36), (0.36, 1.0)] {
+        let ring = (0..=32)
+            .map(|i| (i as f32 / 32.0 * std::f32::consts::TAU).sin_cos())
+            .map(|(s, k)| c + egui::vec2(k * 13.0 * a, s * 13.0 * b))
+            .collect();
+        p.add(Shape::line(ring, Stroke::new(1.5, GUIDE)));
+    }
 }
 
 fn rot_handle(o: &Object, zoom: f32) -> P {

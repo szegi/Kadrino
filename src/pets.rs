@@ -362,6 +362,13 @@ impl Pet {
             o,
             r##"<path d="M-49 -130Q-50 -178 0 -178Q50 -178 49 -130Q52 -72 0 -71Q-52 -72 -49 -130z" fill="{fur}"/>"##
         );
+        self.front(o, mood, look);
+        self.hanging(o, mood);
+    }
+
+    /// What is drawn on the head: patches, the snout and the face.
+    pub(crate) fn front(&self, o: &mut String, mood: Face, look: crate::assets::Traits) {
+        let (light, spot) = (hex(self.light), hex(self.patch_color));
         let flat = |o: &mut String, d: &str, c: &str| {
             let _ = write!(o, r##"<path d="{d}" fill="{c}" stroke="none"/>"##);
         };
@@ -391,7 +398,7 @@ impl Pet {
         }
         use crate::assets::View;
         if look.view == View::Back {
-            return self.hanging(o, mood);
+            return;
         }
         if matches!(look.view, View::Turned | View::Side) {
             o.push_str(crate::assets::TURNED);
@@ -469,7 +476,6 @@ impl Pet {
         if matches!(look.view, View::Turned | View::Side) {
             o.push_str("</g>");
         }
-        self.hanging(o, mood);
     }
 
     /// Floppy ears lie over the head.

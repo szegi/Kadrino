@@ -50,6 +50,12 @@ pub fn render(
     render::render_nodes(tree.root(), &ctx, transform, pixmap);
 }
 
+/// Kadrino: lets go of the big pictures kept in memory. Call it after an export.
+pub fn forget_big_pictures() {
+    #[cfg(feature = "raster-images")]
+    image::raster_images::forget_big();
+}
+
 /// Renders a node onto the pixmap.
 ///
 /// `transform` will be used as a root transform.

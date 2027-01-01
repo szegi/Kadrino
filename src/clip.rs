@@ -37,6 +37,7 @@ pub struct Ring {
     rows: Vec<Vec<[P; 2]>>,
     left: f32,
     right: f32,
+    low: f32,
 }
 
 impl Ring {
@@ -51,6 +52,7 @@ impl Ring {
             rows: vec![vec![]; n],
             left: low(0),
             right: high(0),
+            low: high(1),
         };
         for i in 0..v.len() {
             let e = [v[i], v[(i + 1) % v.len()]];
@@ -66,7 +68,7 @@ impl Ring {
 
     /// The same as `winding`.
     pub fn winding(&self, p: P) -> i32 {
-        if p[0] < self.left || p[0] > self.right || self.rows.is_empty() {
+        if p[0] < self.left || p[0] > self.right || p[1] < self.top || p[1] > self.low {
             return 0;
         }
         self.rows[self.row(p[1])]
@@ -204,6 +206,10 @@ fn attempt(rings: &[Vec<P>], inside: impl Fn(P) -> bool) -> (Vec<Vec<P>>, bool) 
     }
     let (mut out, mut whole) = (vec![], true);
     for start in from {
+        // Another outline went this way already.
+        if next.get(&key(start)).is_none_or(|w| w.is_empty()) {
+            continue;
+        }
         let mut ring = vec![];
         let (mut at, mut dir) = (start, None::<D>);
         loop {

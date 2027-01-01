@@ -433,7 +433,7 @@ impl Object {
         let long: f32 = pts.windows(2).map(|w| len(sub(w[1], w[0]))).sum();
         if self.track.is_none() {
             let mut t = Track {
-                home: self.size,
+                home: self.size.map(|v| v.clamp(0.1, 1e4)),
                 before: Before {
                     rot: self.rot,
                     ..Before::default()

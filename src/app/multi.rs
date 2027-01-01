@@ -154,6 +154,9 @@ impl App {
             {
                 self.stamps_from_object(o);
             }
+            if list.iter().any(crate::own::fits) && item(ui, true, tr("Make a brush")) {
+                self.brush_of_picked();
+            }
             ui.separator();
             if item(ui, true, tr("Bring to front")) {
                 self.raise(&ids, true);
@@ -442,6 +445,14 @@ impl App {
             }
             if ui.button(tr("Duplicate")).clicked() {
                 self.duplicate_all(&all, 5.0);
+            }
+            if all.iter().any(crate::own::fits)
+                && ui
+                    .button(tr("Make a brush"))
+                    .on_hover_text(tr("One stroke will draw a row of these things"))
+                    .clicked()
+            {
+                self.brush_of_picked();
             }
             if ui.button(tr("Delete")).clicked() {
                 self.delete_selection();

@@ -1,0 +1,48 @@
+# The hints under the names of the tabs were closed before.
+wait 40
+key Escape
+wait 20
+click 39 254
+wait 40
+click 130 195
+wait 60
+drag 603 211 700 400
+wait 40
+key Escape
+wait 10
+click 39 428
+wait 40
+click 182 244
+wait 40
+click 229 446
+wait 20
+click 131 494
+wait 30
+film target/film/23-crowds
+wait 8
+path 542 438 560 381 594 331 640 294 695 274 754 270 811 285 861 317 899 363 923 418 929 478 918 537 890 590 848 632 796 659 738 669 680 661 627 636 583 596 553 544 540 485 544 425
+wait 15
+key Escape
+wait 4
+click 39 254
+wait 15
+click 560 420
+wait 20
+click 1034 353
+wait 25
+click 1035 471
+wait 25
+key Escape
+wait 8
+drag 785 722 680 700
+wait 25
+click 860 420
+wait 20
+click 1253 534
+wait 30
+click 1070 272
+wait 30
+wait 45
+cut
+wait 30
+quit

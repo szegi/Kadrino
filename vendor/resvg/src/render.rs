@@ -54,6 +54,18 @@ fn render_group(
 ) -> Option<()> {
     let transform = transform.pre_concat(group.transform());
 
+    // Kadrino: a group that does not reach the canvas is not drawn at all.
+    if group.filters().is_empty() {
+        let b = group.layer_bounding_box().transform(transform)?;
+        if b.right() < -2.0
+            || b.bottom() < -2.0
+            || b.left() > pixmap.width() as f32 + 2.0
+            || b.top() > pixmap.height() as f32 + 2.0
+        {
+            return None;
+        }
+    }
+
     if !group.should_isolate() {
         render_nodes(group, ctx, transform, pixmap);
         return Some(());
@@ -80,10 +92,11 @@ fn render_group(
         crate::geom::fit_to_rect(bbox, ctx.max_bbox)?
     };
 
-    // Make sure our layer is not bigger than 4x the canvas size.
-    // This is required to prevent huge layers.
+    // Kadrino: what lies outside of the canvas below is lost when the layer is laid on it,
+    // so without filters there is no reason to draw it.
     if group.filters().is_empty() {
-        ibbox = crate::geom::fit_to_rect(ibbox, ctx.max_bbox)?;
+        let canvas = tiny_skia::IntRect::from_xywh(0, 0, pixmap.width(), pixmap.height())?;
+        ibbox = crate::geom::fit_to_rect(ibbox, canvas)?;
     }
 
     let shift_ts = {

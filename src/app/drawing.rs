@@ -96,7 +96,20 @@ impl App {
                 );
             }
         }
-        if !matches!(tool, Tool::Bucket | Tool::Points) {
+        let pens = matches!(tool, Tool::Pen | Tool::Form);
+        if pens {
+            section(ui, "What the line is made of");
+            switch(
+                ui,
+                &[(false, "Ink"), (true, "Things")],
+                &mut self.brush.things,
+            );
+        }
+        let things = pens && self.brush.things;
+        if things {
+            self.things_part(ui);
+        }
+        if !matches!(tool, Tool::Bucket | Tool::Points) && !things {
             switch(
                 ui,
                 &[(0.7, "Thin"), (1.6, "Medium"), (4.0, "Thick")],
@@ -104,7 +117,7 @@ impl App {
             );
             slider(ui, "Thickness", &mut self.brush.width, 0.1..=12.0, " mm");
         }
-        if !matches!(tool, Tool::Eraser | Tool::Points) {
+        if !matches!(tool, Tool::Eraser | Tool::Points) && !things {
             color(ui, "Colour", &mut self.brush.color);
             ui.horizontal(|ui| {
                 for c in [
@@ -135,13 +148,15 @@ impl App {
                 }
             });
         }
-        if tool != Tool::Points {
+        if things {
+            small(ui, "Keys: [ and ] size, E eraser, Esc ends drawing.");
+        } else if tool != Tool::Points {
             small(
                 ui,
                 "Keys: [ and ] thickness, E eraser, Alt + click takes a colour, Esc ends drawing.",
             );
         }
-        if matches!(tool, Tool::Pen | Tool::Form) {
+        if pens && !things {
             section(ui, "Brushes");
             self.brush_cards(ui);
             if self.brush.nib == Nib::Pen {
@@ -301,7 +316,7 @@ impl App {
             .then(|| [page.w * self.vanish[0], page.h * self.vanish[1]])
     }
 
-    fn images(&self, v: &[P]) -> Vec<Vec<P>> {
+    pub(super) fn images(&self, v: &[P]) -> Vec<Vec<P>> {
         self.brush
             .mirror
             .images(self.brush.axis, self.brush.turn, self.brush.times, v)
@@ -396,6 +411,16 @@ impl App {
     pub(super) fn show_drawing(&self, m: &Map, p: &egui::Painter, pts: &[P]) {
         // A held pointer sends no events, but the time runs.
         p.ctx().request_repaint_after_secs(0.1);
+        if self.thing().is_some() {
+            // The things themselves come with the page; this only shows the way at once.
+            for v in self.images(pts) {
+                p.add(Shape::line(
+                    v.iter().map(|q| m.s(*q)).collect(),
+                    Stroke::new(1.5, super::GUIDE.gamma_multiply(0.7)),
+                ));
+            }
+            return;
+        }
         let c = self.brush.color;
         let fade = if self.brush.nib == Nib::Marker {
             0.55
@@ -475,7 +500,7 @@ impl App {
     }
 
     /// Whether the layer of the brush can take a new drawing in this panel.
-    fn layer_open(&mut self, panel: Option<u64>, layer: &str) -> bool {
+    pub(super) fn layer_open(&mut self, panel: Option<u64>, layer: &str) -> bool {
         let shut = panel
             .and_then(|id| self.page().panel(id))
             .and_then(|k| k.layers.iter().find(|l| l.name == layer))
@@ -490,6 +515,9 @@ impl App {
     }
 
     pub(super) fn commit_stroke(&mut self, pts: &[P], sharp: bool) {
+        if self.thing().is_some() {
+            return self.commit_things(pts, sharp);
+        }
         let b = &self.brush;
         let s = StrokeObj {
             width: b.width,
@@ -726,7 +754,12 @@ fn rub_page(page: &mut Page, layer: &str, how: Rub, at: P, r: f32) {
     // Lines that can cross the ones to be rubbed out; without any of those there is nothing to look for.
     let lines = |v: &[Object], hit: &[Rect]| -> Vec<(u64, Vec<P>)> {
         v.iter()
-            .filter(|o| crossing && o.visible && hit.iter().any(|h| h.intersects(&o.bounds())))
+            .filter(|o| {
+                crossing
+                    && o.visible
+                    && o.row().is_none()
+                    && hit.iter().any(|h| h.intersects(&o.bounds()))
+            })
             .map(|o| (o.id, o.line_points()))
             .filter(|l| l.1.len() > 1)
             .collect()
@@ -822,11 +855,30 @@ fn rubbed(o: &Object, how: Rub, others: &[(u64, Vec<P>)], at: P, r: f32) -> Opti
         new.redraw(&[], &left);
         return Some(vec![new]);
     }
+    if o.row().is_some_and(|r| r.fills()) {
+        return o
+            .rub_area(
+                at,
+                if how == Rub::Part { r } else { 0.0 },
+                how == Rub::Whole,
+            )
+            .map(|n| n.into_iter().collect());
+    }
     let v = o.line_points();
     let wide = s.widths(v.len());
+    // A tree is touched by its crown too, and only the part of the ground under it goes.
+    let (at, body) = match &s.row {
+        Some(row) if row.upright() => (o.foot_under(at), 0.0),
+        _ => (at, s.width / 2.0),
+    };
+    let how = if s.row.is_some() && how == Rub::Crossing {
+        Rub::Part
+    } else {
+        how
+    };
     let pieces = match how {
         Rub::Whole => draw::rub(&v, at, r).map(|_| vec![]),
-        Rub::Part => draw::rub(&v, at, r + s.width / 2.0),
+        Rub::Part => draw::rub(&v, at, r + body),
         Rub::Crossing => {
             let others: Vec<Vec<P>> = others
                 .iter()
@@ -862,6 +914,7 @@ fn rubbed(o: &Object, how: Rub, others: &[(u64, Vec<P>)], at: P, r: f32) -> Opti
                         cut[1] || s.cut[1] && i == last,
                     ];
                 }
+                n.row_piece(o);
                 n
             })
             .collect(),
