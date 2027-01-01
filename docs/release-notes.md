@@ -1,5 +1,16 @@
 Kadrino is a native comic editor for Windows, macOS and Linux, in English and Polish.
 
+New in 0.7.1:
+
+- Selecting a crowd, a wall or a forest no longer fills the undo history with empty steps
+- An open hero card takes the keys for itself, text on it is saved when the program closes, and a new card closed without a change is not saved
+- One damaged entry in your library no longer takes the others with it: the rest is kept, with a copy of the damaged file
+- Deleting a hero or a brush of your own asks first
+- Balloon tails follow 3D characters, shots and the window with faces and poses work on them, and the heads of animals are whole from the side
+- Your own brushes remember their size, depth and look
+- A character on the page still knows its hero card after the card gets other clothes, and a card added as a page takes the size of the comic
+- Stripes of a shirt stay inside its outline
+
 New in 0.7.0:
 
 - A brush of things: one stroke draws a wall, a street of houses, a road, a river, a forest, a fire, a crowd, a chain or fairy lights, every time a little different. 48 kinds, in colour, as outlines, silhouettes, dark greys or printed screentone

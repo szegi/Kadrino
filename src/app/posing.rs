@@ -32,6 +32,37 @@ impl Object {
         self.to_page([if self.mirrored() { -x } else { x }, (q[1] - c[1]) * k[1]])
     }
 
+    /// Whether it is a character, flat or in space.
+    pub(crate) fn is_person(&self) -> bool {
+        match &self.kind {
+            Kind::Character(_) => true,
+            Kind::Solid(s) => s.who.is_some(),
+            _ => false,
+        }
+    }
+
+    /// The character as it looks now, flat or in space.
+    pub(crate) fn person(&self) -> Option<CharSpec> {
+        match &self.kind {
+            Kind::Character(c) => Some(c.clone()),
+            Kind::Solid(s) => s.shown(),
+            _ => None,
+        }
+    }
+
+    /// The mouth of a person in space and the radius at which the tail of a balloon stops.
+    pub(crate) fn mouth_in_space(&self) -> Option<[f32; 3]> {
+        let Kind::Solid(s) = &self.kind else {
+            return None;
+        };
+        s.who.as_ref()?;
+        let (a, (q, unit)) = (s.drawing().area, s.mouth());
+        let at = self.space_to_page(a, q);
+        // The same part of a standing person as on a flat drawing.
+        let tall = assets::frame(&CharSpec::default()).1 * unit * self.scale_of(a)[1];
+        Some([at[0], at[1], tall * 0.14])
+    }
+
     /// A place of the drawing of a character on the page.
     fn drawing_to_page(&self, c: &CharSpec, q: P) -> P {
         let (w, h) = assets::frame(c);

@@ -64,6 +64,68 @@ impl MyLayout {
     }
 }
 
+/// Writes beside the old file and then puts the new one in its place, so that a program stopped
+/// in the middle leaves a whole file.
+fn write_whole(path: impl AsRef<std::path::Path>, data: impl AsRef<[u8]>) -> std::io::Result<()> {
+    let path = path.as_ref();
+    let mut new = path.as_os_str().to_owned();
+    new.push(".new");
+    std::fs::write(&new, data)?;
+    std::fs::rename(&new, path)
+}
+
+/// Keeps a copy of a file that the program does not understand, because the next saving would
+/// replace it.
+fn set_aside(d: &std::path::Path, name: &str, data: &[u8]) -> Option<PathBuf> {
+    for n in 1..100 {
+        let p = d.join(format!("{name}.damaged-{n}"));
+        match std::fs::read(&p) {
+            Ok(old) if old == data => return Some(p),
+            Ok(_) => {}
+            Err(_) => return std::fs::write(&p, data).ok().map(|()| p),
+        }
+    }
+    None
+}
+
+/// A saved list. One broken thing does not take the others with it.
+fn read_list<T: serde::de::DeserializeOwned>(
+    d: &std::path::Path,
+    name: &str,
+    damaged: &mut Vec<PathBuf>,
+) -> Option<Vec<T>> {
+    let b = std::fs::read(d.join(name)).ok()?;
+    if let Ok(all) = serde_json::from_slice(&b) {
+        return Some(all);
+    }
+    damaged.extend(set_aside(d, name, &b));
+    let all: Vec<serde_json::Value> = serde_json::from_slice(&b).unwrap_or_default();
+    Some(
+        (all.into_iter()
+            .filter_map(|v| serde_json::from_value(v).ok()))
+        .collect(),
+    )
+}
+
+fn read_brushes(d: &std::path::Path, damaged: &mut Vec<PathBuf>) -> Brushes {
+    let name = "brushes.json";
+    let Ok(b) = std::fs::read(d.join(name)) else {
+        return Brushes::default();
+    };
+    if let Ok(all) = serde_json::from_slice(&b) {
+        return all;
+    }
+    damaged.extend(set_aside(d, name, &b));
+    let all: serde_json::Value = serde_json::from_slice(&b).unwrap_or_default();
+    let rows = all["rows"].as_array().cloned().unwrap_or_default();
+    Brushes {
+        rows: (rows.into_iter())
+            .filter_map(|v| serde_json::from_value(v).ok())
+            .collect(),
+        pictures: serde_json::from_value(all["pictures"].clone()).unwrap_or_default(),
+    }
+}
+
 /// Characters saved by a version without hero cards. Their file stays as it was.
 fn before_cards(d: &std::path::Path) -> Vec<Hero> {
     let all: Vec<(String, crate::assets::CharSpec)> = std::fs::read(d.join("characters.json"))
@@ -81,6 +143,8 @@ struct Brushes {
 }
 
 pub struct Library {
+    /// Copies of files that could not be read as a whole.
+    pub damaged: Vec<PathBuf>,
     dir: Option<PathBuf>,
     pub items: Vec<Asset>,
     pub layouts: Vec<MyLayout>,
@@ -108,34 +172,18 @@ impl Library {
             balloons: vec![],
             letters: vec![],
             stamps: vec![],
+            damaged: vec![],
         };
-        if let Some(d) = &l.dir {
+        if let Some(d) = &l.dir.clone() {
             let _ = std::fs::create_dir_all(d.join("fonts"));
-            l.items = std::fs::read(d.join("index.json"))
-                .ok()
-                .and_then(|b| serde_json::from_slice(&b).ok())
-                .unwrap_or_default();
-            l.layouts = std::fs::read(d.join("layouts.json"))
-                .ok()
-                .and_then(|b| serde_json::from_slice(&b).ok())
-                .unwrap_or_default();
-            l.people = std::fs::read(d.join("heroes.json"))
-                .ok()
-                .and_then(|b| serde_json::from_slice(&b).ok())
-                .unwrap_or_else(|| before_cards(d));
+            l.items = read_list(d, "index.json", &mut l.damaged).unwrap_or_default();
+            l.layouts = read_list(d, "layouts.json", &mut l.damaged).unwrap_or_default();
+            l.people =
+                read_list(d, "heroes.json", &mut l.damaged).unwrap_or_else(|| before_cards(d));
             l.people.iter_mut().for_each(Hero::mend);
-            l.balloons = std::fs::read(d.join("balloons.json"))
-                .ok()
-                .and_then(|b| serde_json::from_slice(&b).ok())
-                .unwrap_or_default();
-            l.letters = std::fs::read(d.join("letters.json"))
-                .ok()
-                .and_then(|b| serde_json::from_slice(&b).ok())
-                .unwrap_or_default();
-            l.stamps = std::fs::read(d.join("stamps.json"))
-                .ok()
-                .and_then(|b| serde_json::from_slice(&b).ok())
-                .unwrap_or_default();
+            l.balloons = read_list(d, "balloons.json", &mut l.damaged).unwrap_or_default();
+            l.letters = read_list(d, "letters.json", &mut l.damaged).unwrap_or_default();
+            l.stamps = read_list(d, "stamps.json", &mut l.damaged).unwrap_or_default();
             // A font is a set of files "Name.0.ttf", "Name.1.ttf".
             let mut fonts: std::collections::BTreeMap<String, Vec<PathBuf>> = Default::default();
             for e in std::fs::read_dir(d.join("fonts"))
@@ -172,7 +220,7 @@ impl Library {
             .dir
             .as_ref()
             .context(crate::i18n::tr("No data folder"))?;
-        std::fs::write(d.join(format!("{}.{}", a.id, a.ext)), &**a.data)?;
+        write_whole(d.join(format!("{}.{}", a.id, a.ext)), &**a.data)?;
         self.items.insert(
             0,
             Asset {
@@ -180,7 +228,7 @@ impl Library {
                 ..a.clone()
             },
         );
-        std::fs::write(
+        write_whole(
             d.join("index.json"),
             serde_json::to_vec_pretty(&self.items)?,
         )?;
@@ -212,7 +260,7 @@ impl Library {
             .dir
             .as_ref()
             .context(crate::i18n::tr("No data folder"))?;
-        std::fs::write(
+        write_whole(
             d.join("index.json"),
             serde_json::to_vec_pretty(&self.items)?,
         )?;
@@ -252,9 +300,13 @@ impl Library {
         self.save_people()
     }
 
-    /// The saved character with this look and the number of its outfit.
-    pub fn hero_in(&self, c: &crate::assets::CharSpec) -> Option<(usize, usize)> {
-        (self.people.iter().enumerate()).find_map(|(i, h)| Some((i, h.worn(c)?)))
+    /// The saved character with this look and the number of its outfit; none for clothes that
+    /// it had before its card was changed.
+    pub fn hero_in(&self, c: &crate::assets::CharSpec) -> Option<(usize, Option<usize>)> {
+        let all = || self.people.iter().enumerate();
+        all()
+            .find_map(|(i, h)| Some((i, Some(h.worn(c)?))))
+            .or_else(|| all().find(|(_, h)| h.wore(c)).map(|(i, _)| (i, None)))
     }
 
     pub fn remove_person(&mut self, i: usize) -> Result<()> {
@@ -283,7 +335,7 @@ impl Library {
             .dir
             .as_ref()
             .context(crate::i18n::tr("No data folder"))?;
-        std::fs::write(
+        write_whole(
             d.join("balloons.json"),
             serde_json::to_vec_pretty(&self.balloons)?,
         )?;
@@ -309,7 +361,7 @@ impl Library {
             .dir
             .as_ref()
             .context(crate::i18n::tr("No data folder"))?;
-        std::fs::write(
+        write_whole(
             d.join("letters.json"),
             serde_json::to_vec_pretty(&self.letters)?,
         )?;
@@ -323,7 +375,7 @@ impl Library {
             .clone()
             .context(crate::i18n::tr("No data folder"))?;
         for a in new.into_iter().rev() {
-            std::fs::write(d.join(format!("stamp-{}.{}", a.id, a.ext)), &**a.data)?;
+            write_whole(d.join(format!("stamp-{}.{}", a.id, a.ext)), &**a.data)?;
             self.stamps.retain(|s| s.id != a.id);
             self.stamps.insert(
                 0,
@@ -333,7 +385,7 @@ impl Library {
                 },
             );
         }
-        Ok(std::fs::write(
+        Ok(write_whole(
             d.join("stamps.json"),
             serde_json::to_vec_pretty(&self.stamps)?,
         )?)
@@ -356,12 +408,9 @@ impl Library {
     }
 
     /// Brushes made of one's own things. Their pictures go to the store.
-    pub fn brushes(&self, store: &crate::render::Store) -> Vec<(Row, f32)> {
+    pub fn brushes(&mut self, store: &crate::render::Store) -> Vec<(Row, f32)> {
         let Some(d) = &self.dir else { return vec![] };
-        let b: Brushes = std::fs::read(d.join("brushes.json"))
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let b = read_brushes(d, &mut self.damaged);
         for a in b.pictures {
             if let Ok(data) = std::fs::read(d.join(format!("brush-{}.{}", a.id, a.ext))) {
                 store.put(Asset {
@@ -381,10 +430,7 @@ impl Library {
             .dir
             .as_ref()
             .context(crate::i18n::tr("No data folder"))?;
-        let old: Brushes = std::fs::read(d.join("brushes.json"))
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let old = read_brushes(d, &mut vec![]);
         let used: std::collections::BTreeSet<&String> = (rows.iter())
             .flat_map(|r| &r.0.own)
             .flat_map(|m| &m.parts)
@@ -395,14 +441,14 @@ impl Library {
             .collect();
         let pictures: Vec<Asset> = used.iter().filter_map(|id| store.get(id)).collect();
         for a in &pictures {
-            std::fs::write(d.join(format!("brush-{}.{}", a.id, a.ext)), &**a.data)?;
+            write_whole(d.join(format!("brush-{}.{}", a.id, a.ext)), &**a.data)?;
         }
         // Pictures of deleted brushes are not needed any more.
         for a in old.pictures.iter().filter(|a| !used.contains(&a.id)) {
             let _ = std::fs::remove_file(d.join(format!("brush-{}.{}", a.id, a.ext)));
         }
         let all = Brushes { rows, pictures };
-        Ok(std::fs::write(
+        Ok(write_whole(
             d.join("brushes.json"),
             serde_json::to_vec(&all)?,
         )?)
@@ -417,7 +463,7 @@ impl Library {
             .dir
             .as_ref()
             .context(crate::i18n::tr("No data folder"))?;
-        std::fs::write(
+        write_whole(
             d.join("stamps.json"),
             serde_json::to_vec_pretty(&self.stamps)?,
         )?;
@@ -431,7 +477,7 @@ impl Library {
             .dir
             .as_ref()
             .context(crate::i18n::tr("No data folder"))?;
-        Ok(std::fs::write(
+        Ok(write_whole(
             d.join("heroes.json"),
             serde_json::to_vec(&self.people)?,
         )?)
@@ -442,7 +488,7 @@ impl Library {
             .dir
             .as_ref()
             .context(crate::i18n::tr("No data folder"))?;
-        Ok(std::fs::write(
+        Ok(write_whole(
             d.join("layouts.json"),
             serde_json::to_vec(&self.layouts)?,
         )?)
@@ -459,7 +505,7 @@ impl Library {
             .filter(|c| c.is_alphanumeric() || " -_".contains(*c))
             .collect();
         for (i, f) in files.iter().enumerate() {
-            std::fs::write(d.join(format!("{safe}.{i}.ttf")), f)?;
+            write_whole(d.join(format!("{safe}.{i}.ttf")), f)?;
         }
         Ok(())
     }
@@ -505,12 +551,12 @@ mod tests {
             .unwrap();
         assert_eq!(l.people.len(), 1);
         assert_eq!(l.people[0].about, "Likes tea");
-        assert_eq!(l.hero_in(&crate::assets::cast()[1].1), Some((0, 0)));
+        assert_eq!(l.hero_in(&crate::assets::cast()[1].1), Some((0, Some(0))));
         l.remove_person(0).unwrap();
         // Characters from before the cards come back when there is no newer file.
         std::fs::remove_file(dir.join("heroes.json")).unwrap();
         let old = vec![("Max", crate::assets::cast()[2].1.clone())];
-        std::fs::write(
+        write_whole(
             dir.join("characters.json"),
             serde_json::to_vec(&old).unwrap(),
         )
@@ -529,5 +575,35 @@ mod tests {
         l.remove_layout(0).unwrap();
         assert!(Library::at(Some(dir.clone())).layouts.is_empty());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn one_broken_hero_leaves_the_others_and_a_copy_of_the_file() {
+        let dir = std::env::temp_dir().join(format!("kadrino-broken-{}", std::process::id()));
+        let mut l = Library::at(Some(dir.clone()));
+        for (i, n) in ["Zoe", "Max", "Ann"].into_iter().enumerate() {
+            l.add_person(n, crate::assets::cast()[i].1.clone()).unwrap();
+        }
+        let file = dir.join("heroes.json");
+        let mut all: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        all[1]["look"] = "nonsense".into();
+        let broken = serde_json::to_vec(&all).unwrap();
+        std::fs::write(&file, &broken).unwrap();
+        let mut l = Library::at(Some(dir.clone()));
+        assert_eq!(l.people.len(), 2);
+        assert_eq!(l.damaged.len(), 1);
+        l.remove_person(0).unwrap();
+        assert_eq!(std::fs::read(&l.damaged[0]).unwrap(), broken);
+        // A file that is not a list at all is kept too, and the same one only once.
+        std::fs::write(&file, b"{").unwrap();
+        for _ in 0..2 {
+            let l = Library::at(Some(dir.clone()));
+            assert!(l.people.is_empty());
+            assert_eq!(std::fs::read(&l.damaged[0]).unwrap(), b"{");
+        }
+        assert!(!dir.join("heroes.json.damaged-3").exists());
+        assert!(!dir.join("heroes.json.new").exists());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

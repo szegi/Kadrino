@@ -1633,15 +1633,13 @@ impl App {
     fn look_window(&mut self, ctx: &Context) {
         // The window belongs to the selected character: it follows the selection and closes with it.
         if self.look_for.is_some() && self.object != self.look_for {
-            self.look_for = self.object.filter(|id| {
-                self.page()
-                    .object(*id)
-                    .is_some_and(|o| matches!(o.kind, Kind::Character(_)))
-            });
+            self.look_for = self
+                .object
+                .filter(|id| self.page().object(*id).is_some_and(Object::is_person));
         }
         let fresh = !std::mem::replace(&mut self.look_open, self.look_for.is_some());
         let Some(id) = self.look_for else { return };
-        let Some(Kind::Character(c)) = self.page().object(id).map(|o| o.kind.clone()) else {
+        let Some(c) = self.page().object(id).and_then(Object::person) else {
             self.look_for = None;
             return;
         };

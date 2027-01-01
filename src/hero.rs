@@ -36,6 +36,9 @@ pub struct Hero {
     /// Faces shown on the card.
     pub faces: Vec<Face>,
     pub powers: Vec<Power>,
+    /// Looks from before changes of the card, by which characters drawn earlier are known.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub past: Vec<CharSpec>,
 }
 
 /// Most of each on one card.
@@ -75,6 +78,32 @@ impl Hero {
         (0..=self.outfits.len()).find(|i| bare(self.wearing(*i)) == c)
     }
 
+    /// Whether it looked like this before its card was changed.
+    pub fn wore(&self, c: &CharSpec) -> bool {
+        self.past.contains(&bare(c))
+    }
+
+    /// Remembers the looks of the card before a change.
+    pub fn remember(&mut self, before: &Hero) {
+        for i in 0..=before.outfits.len() {
+            let c = bare(before.wearing(i));
+            if self.worn(&c).is_none() && !self.past.contains(&c) {
+                self.past.push(c);
+            }
+        }
+        // The oldest ones go first.
+        let many = self.past.len().saturating_sub(40);
+        self.past.drain(..many);
+    }
+
+    /// A name for the next outfit that no other one has.
+    pub fn next_outfit(&self) -> String {
+        (self.outfits.len() + 2..)
+            .map(|n| crate::i18n::tf("Outfit {n}", &[&n]))
+            .find(|n| self.outfits.iter().all(|o| o.0 != *n))
+            .unwrap_or_default()
+    }
+
     /// Repairs what a file changed by hand may hold.
     pub fn mend(&mut self) {
         self.powers
@@ -85,6 +114,21 @@ impl Hero {
                 f.mend();
             }
         }
+    }
+
+    /// The card as a page of the same size as this one, so that the whole comic prints alike.
+    pub fn page_like(&self, like: &Page) -> Page {
+        let mut p = self.page();
+        let w = if like.spread { like.w / 2.0 } else { like.w };
+        let k = (w / p.w).min(like.h / p.h);
+        let by = [(w - p.w * k) / 2.0, (like.h - p.h * k) / 2.0];
+        for o in &mut p.objects {
+            o.scale(k);
+            o.pos = [o.pos[0] * k + by[0], o.pos[1] * k + by[1]];
+        }
+        p.margin *= k;
+        (p.w, p.h, p.bleed) = (w, like.h, like.bleed);
+        p
     }
 
     /// The card as a page of a comic, 120 by 168 mm.
@@ -490,6 +534,13 @@ mod tests {
         assert_eq!(h.worn(&c), Some(3));
         c.top = [1, 2, 3];
         assert_eq!(h.worn(&c), None);
+        // After a change of the card the one drawn earlier is still the same hero.
+        let was = h.outfits[2].1.clone();
+        let mut new = h.clone();
+        new.outfits[2].1.top = [1, 2, 3];
+        new.remember(&h);
+        assert!(new.worn(&was).is_none() && new.wore(&was) && !new.wore(&c));
+        assert_eq!(new.past.len(), 1);
         assert_eq!(h.wearing(9), &h.look);
     }
 }

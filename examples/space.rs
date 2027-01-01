@@ -144,6 +144,19 @@ fn main() {
         }
         sheet("big", 3, std::mem::take(&mut all));
     }
+    if is("sides") {
+        for (_, p) in kadrino::pets::cast() {
+            let c = CharSpec {
+                pet: Some(kadrino::pets::Pet { human: true, ..p }),
+                outfit: Outfit::Stripes,
+                ..stand(&cast[1].1)
+            };
+            for y in [60.0, 90.0, 120.0] {
+                all.push(space(&c, Some([y, 5.0, 0.0]), Style::Drawn));
+            }
+        }
+        sheet("sides", 9, std::mem::take(&mut all));
+    }
     if is("pets") {
         for (_, p) in kadrino::pets::cast() {
             let c = CharSpec {

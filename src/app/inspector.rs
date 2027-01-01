@@ -736,8 +736,13 @@ impl App {
                 color(ui, "Colour", &mut s.color);
             }
             Kind::Stroke(s) if s.row.is_some() => {
+                let was = s.clone();
                 thing = super::things::row_inspector(ui, s);
-                o.fit_row();
+                // Counting the frame again would change its last digits, and that is a change
+                // of the project: a step to undo in every frame.
+                if *s != was {
+                    o.fit_row();
+                }
             }
             Kind::Stroke(s) => {
                 pick(ui, "nib", tr("Brush"), &Nib::ALL, &mut s.nib);
@@ -770,7 +775,7 @@ impl App {
                             }
                         }
                     });
-                    let mut c = (**who).clone();
+                    let mut c = s.shown().unwrap_or_else(|| (**who).clone());
                     c.outline = new.style == Style::Contour;
                     let was = c.clone();
                     if new.style == Style::Contour {
@@ -780,7 +785,7 @@ impl App {
                     self.posing_space(ui, orig.id, &mut new);
                     side::person_editor(ui, &mut c, "p");
                     if c != was {
-                        new.dress(c);
+                        new.choose(&was, c);
                     } else if let Some(w) = &mut new.who {
                         w.outline = c.outline;
                     }

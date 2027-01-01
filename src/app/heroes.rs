@@ -13,6 +13,8 @@ pub struct Card {
     /// The name under which it is saved, and what is saved.
     old: Option<String>,
     was: Option<Hero>,
+    /// A new card as it was opened. Closed without a change, it is not saved.
+    blank: Option<Hero>,
     /// The look shown for changes: 0 is the main one, the next are the outfits.
     wear: usize,
     shown: Option<(Hero, TextureHandle)>,
@@ -31,11 +33,11 @@ impl App {
     pub(super) fn open_card(&mut self, saved: Option<usize>, look: &CharSpec, name: &str) {
         let one = saved.and_then(|i| self.library.people.get(i)).cloned();
         self.look_for = None;
+        let hero = (one.clone()).unwrap_or_else(|| Hero::new(name.trim(), look.clone()));
         self.card = Some(Card {
             old: one.as_ref().map(|h| h.name.clone()),
-            hero: one
-                .clone()
-                .unwrap_or_else(|| Hero::new(name.trim(), look.clone())),
+            blank: one.is_none().then(|| hero.clone()),
+            hero,
             was: one,
             wear: 0,
             shown: None,
@@ -64,6 +66,9 @@ impl App {
         }
         c.hero.name = name.clone();
         c.hero.powers.retain(|p| !p.name.trim().is_empty());
+        if let Some(was) = &c.was {
+            c.hero.remember(was);
+        }
         match self.library.put_hero(c.old.as_deref(), c.hero.clone()) {
             Ok(()) => {
                 c.old = Some(name.clone());
@@ -78,6 +83,16 @@ impl App {
                 ));
                 false
             }
+        }
+    }
+
+    /// Saves what was written on an open card before the comic is closed.
+    pub(super) fn keep_open_card(&mut self) {
+        if let Some(mut c) = self.card.take()
+            && c.blank.as_ref() != Some(&c.hero)
+            && !self.keep_card(&mut c)
+        {
+            self.card = Some(c);
         }
     }
 
@@ -138,6 +153,8 @@ impl App {
                 self.card = Some(card);
                 return;
             }
+            // Nobody asked to save a card that was only looked at.
+            None if !done && card.blank.as_ref() == Some(&card.hero) => return,
             _ => {}
         }
         if !self.keep_card(&mut card) {
@@ -149,7 +166,9 @@ impl App {
             Some(Act::Place) => self.add_person(card.hero.wearing(card.wear).clone(), None),
             Some(Act::Page) => {
                 self.leave_pattern();
-                self.project.pages.insert(self.page + 1, card.hero.page());
+                let like = (self.project.pages.iter()).find(|p| p.kind == PageKind::Print);
+                let page = like.map_or_else(|| card.hero.page(), |p| card.hero.page_like(p));
+                self.project.pages.insert(self.page + 1, page);
                 self.go_to(self.page + 1);
             }
             _ => {}
@@ -311,7 +330,7 @@ impl App {
                 .clicked()
             {
                 let look = h.wearing(card.wear).clone();
-                h.outfits.push((tf("Outfit {n}", &[&(count + 2)]), look));
+                h.outfits.push((h.next_outfit(), look));
                 card.wear = count + 1;
             }
             if let Some(k) = card.wear.checked_sub(1)
@@ -376,7 +395,7 @@ impl App {
         let saved = self.library.hero_in(c);
         if let Some((i, now)) = saved {
             let h = self.library.people[i].clone();
-            if !h.outfits.is_empty() {
+            if !h.outfits.is_empty() || now.is_none() {
                 section(ui, "Outfit");
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
@@ -384,7 +403,7 @@ impl App {
                         let name = k
                             .checked_sub(1)
                             .map_or(tr("Main"), |k| h.outfits[k].0.as_str());
-                        if chip(ui, k == now, name).clicked() {
+                        if chip(ui, Some(k) == now, name).clicked() {
                             *c = c.posed_as(h.wearing(k));
                         }
                     }
@@ -411,8 +430,8 @@ impl App {
                             self.open_card(Some(i), c, "");
                             if let Some(card) = &mut self.card {
                                 let k = card.hero.outfits.len();
-                                (card.hero.outfits)
-                                    .push((tf("Outfit {n}", &[&(k + 2)]), c.clone()));
+                                let name = card.hero.next_outfit();
+                                card.hero.outfits.push((name, c.clone()));
                                 card.wear = k + 1;
                             }
                             ui.close();
@@ -449,6 +468,36 @@ mod tests {
         assert!(a.keep_card(&mut c));
         assert!(a.library.people.len() == 2 && a.library.people[1].name == "Zoe the Great");
         assert!(a.library.people[1].powers.is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_card_only_looked_at_is_not_saved_and_a_written_one_is_not_lost() {
+        let dir = std::env::temp_dir().join(format!("kadrino-blank-{}", std::process::id()));
+        let mut a = App::new(&Context::default(), None);
+        a.library = Library::at(Some(dir.clone()));
+        let look = assets::cast()[0].1.clone();
+        a.open_card(None, &look, "");
+        a.keep_open_card();
+        assert!(a.card.is_none() && a.library.people.is_empty());
+        a.open_card(None, &look, "");
+        a.card.as_mut().unwrap().hero.about = "Likes the rain".into();
+        a.keep_open_card();
+        assert!(a.card.is_none() && a.library.people.len() == 1);
+        // Two outfits never have the same name, also after one in the middle is removed.
+        let mut h = a.library.people[0].clone();
+        for _ in 0..3 {
+            h.outfits.push((h.next_outfit(), look.clone()));
+        }
+        h.outfits.remove(0);
+        h.outfits.push((h.next_outfit(), look.clone()));
+        let names: std::collections::BTreeSet<_> = h.outfits.iter().map(|o| &o.0).collect();
+        assert_eq!(names.len(), 3);
+        // The card takes the size of the comic.
+        let like = Page::print("", 210.0, 297.0);
+        let p = h.page_like(&like);
+        assert_eq!((p.w, p.h, p.bleed), (like.w, like.h, like.bleed));
+        assert!((p.objects.iter()).all(|o| o.pos[0] < p.w && o.pos[1] < p.h && o.pos[1] > 0.0));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

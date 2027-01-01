@@ -346,7 +346,7 @@ const PICKED: &[(&str, &str, &str, When, Act)] = &[
         "Face and pose",
         "look emotion character",
         "Enter",
-        |a| kind(a, |k| matches!(k, Kind::Character(_))),
+        |a| (a.object.and_then(|id| a.page().object(id))).is_some_and(Object::is_person),
         |a, _| a.look_for = a.object,
     ),
     (

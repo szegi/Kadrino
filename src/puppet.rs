@@ -1808,11 +1808,19 @@ pub fn build(s: &CharSpec, j: &Joints, ahead: f32) -> Puppet {
     // The nose of a human is drawn as a line, so the drawing does not climb it.
     let place = skull(s, s.pet.is_some());
     let wide = if s.pet.is_some() { 1.065 } else { 1.0 };
+    let cow = (s.pet.as_ref()).is_some_and(|p| p.snout == Snout::Cow);
     m.p.decals.push(Decal {
         svg,
         on: Box::new(move |[x, y]| {
             let y = y.clamp(TOP + 0.5, CHIN - 0.5);
             let w = cheek(y) * wide;
+            // The muzzle of a cow is wider than its chin; drawn flat it would reach the neck.
+            let x = match (x.abs() / w.max(0.01) - 0.7) / 0.25 {
+                far if cow && y > -112.0 && far > 0.0 => {
+                    x.signum() * w * (0.7 + 0.25 * (1.0 - (-far).exp()))
+                }
+                _ => x,
+            };
             let mut p = place(across(x, w, 2.25), y);
             // Whiskers stick out into the air.
             p[0] += (x.abs() - w).max(0.0) * x.signum();

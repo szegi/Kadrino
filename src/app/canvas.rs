@@ -1388,11 +1388,7 @@ impl App {
             {
                 self.editing = Some(id);
             }
-            if self
-                .page()
-                .object(id)
-                .is_some_and(|o| matches!(o.kind, Kind::Character(_)))
-            {
+            if self.page().object(id).is_some_and(Object::is_person) {
                 self.look_for = Some(id);
             }
         }
@@ -2637,6 +2633,7 @@ impl App {
             || self.export.open
             || self.show_webtoon
             || self.show_help
+            || self.card.is_some()
         {
             return;
         }
@@ -2884,7 +2881,7 @@ impl App {
                     }
                 }
             }
-            Kind::Character(_) => {
+            Kind::Character(_) | Kind::Solid(_) if o.is_person() => {
                 if ui
                     .button(tr("Face and pose"))
                     .on_hover_text("Enter")

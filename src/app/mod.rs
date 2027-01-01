@@ -200,6 +200,8 @@ pub struct Brush {
     pub things: bool,
     pub thing: usize,
     pub rows: Vec<(crate::things::Row, f32)>,
+    /// The own ones as they are saved.
+    pub kept: Vec<(crate::things::Row, f32)>,
     /// Things get smaller towards the top of the page.
     pub far: bool,
     /// The next stroke differs from the last one.
@@ -572,7 +574,7 @@ impl App {
             .unwrap_or(1.0);
         ctx.set_zoom_factor(ui_size);
         let store = Arc::new(Store::default());
-        let library = Library::open();
+        let mut library = Library::open();
         let own_brushes = library.brushes(&store);
         let wake = |c: Context| move || c.request_repaint();
         storage::rename_old_files();
@@ -690,8 +692,9 @@ impl App {
                 rows: crate::things::What::ALL
                     .iter()
                     .map(|w| (crate::things::Row::new(w.0), w.0.size()))
-                    .chain(own_brushes)
+                    .chain(own_brushes.iter().cloned())
                     .collect(),
+                kept: own_brushes,
                 far: false,
                 seed: std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -821,6 +824,13 @@ impl App {
         #[cfg(feature = "ui-test")]
         if a.robot.is_some() {
             a.start = false;
+        }
+        if let Some(p) = a.library.damaged.first() {
+            let p = p.display().to_string();
+            a.fail(tf(
+                "A part of your library could not be read. The rest works, and a copy of the damaged file is here: {}",
+                &[&p],
+            ));
         }
         match open {
             // Opening a file would throw away the copy left by a crash, so the question about it comes first.
@@ -1124,6 +1134,7 @@ impl App {
 
     /// Does the action, but asks first when there are unsaved changes.
     pub fn leave(&mut self, then: AfterSave) {
+        self.keep_open_card();
         if self.unsaved() {
             self.ask_save = Some(then);
         } else {
@@ -1653,7 +1664,7 @@ impl App {
             && panel.is_none()
             && let Some(o) = who
                 .and_then(|w| self.page().object(w))
-                .filter(|o| matches!(o.kind, Kind::Character(_)))
+                .filter(|o| matches!(o.kind, Kind::Character(_) | Kind::Solid(_)))
         {
             let (m, r) = (aim::mouth(o), self.page().trim());
             pos = [
@@ -1954,7 +1965,7 @@ impl App {
             .and_then(|id| self.page().panel(id))
             .into_iter()
             .flat_map(|k| k.objects())
-            .filter(|o| matches!(o.kind, Kind::Character(_)))
+            .filter(|o| o.is_person())
             .collect();
         if at.is_none() {
             pos[1] += room[1] * if small { 0.2 } else { 0.08 };
@@ -2977,6 +2988,10 @@ impl App {
         if cmd && hit(Key::S) {
             self.save(shift);
         }
+        // A hero card takes every other key. Escape closes it by itself.
+        if self.card.is_some() {
+            return;
+        }
         if cmd && hit(Key::O) {
             self.leave(AfterSave::Open);
         }
@@ -3200,7 +3215,7 @@ impl App {
             if hit(Key::Enter) && matches!(o.kind, Kind::Bubble(_) | Kind::Text(_)) {
                 self.editing = Some(o.id);
             }
-            if hit(Key::Enter) && matches!(o.kind, Kind::Character(_)) {
+            if hit(Key::Enter) && o.is_person() {
                 self.look_for = if self.look_for.is_some() {
                     None
                 } else {
@@ -3445,6 +3460,7 @@ impl App {
             || self.show_help
             || self.show_webtoon
             || self.export.open
+            || self.card.is_some()
             || self.phone.open
             || self.issues.is_some()
             || self.ask_save.is_some()
@@ -3509,7 +3525,7 @@ impl App {
             if let Some(o) = self
                 .page_mut()
                 .object_mut(id)
-                .filter(|o| !o.locked && matches!(o.kind, Kind::Character(_)))
+                .filter(|o| !o.locked && o.is_person())
             {
                 aim::frame(o, s, home);
             }
@@ -3528,17 +3544,25 @@ impl App {
                     c.free = new.free.clone();
                 }
                 o.dress(c);
+            } else if let Some(o) = self.page_mut().object_mut(id)
+                && let Kind::Solid(s) = &o.kind
+                && let Some(shown) = s.shown()
+            {
+                let mut c = assets::with_change(&shown, old, new);
+                if old.pose != new.pose {
+                    c.free = None;
+                }
+                let mut s = s.clone();
+                s.choose(&shown, c);
+                o.reshape(s);
             }
         }
     }
 
     /// The next face or pose of the selected characters.
     fn next_look(&mut self, by: i32, face: bool) {
-        let Some(Kind::Character(c)) = self
-            .object
-            .and_then(|id| self.page().object(id))
-            .map(|o| o.kind.clone())
-        else {
+        let one = self.object.and_then(|id| self.page().object(id));
+        let Some(c) = one.and_then(Object::person) else {
             return;
         };
         let mut new = c.clone();
@@ -3568,9 +3592,15 @@ impl App {
         let mut page = self.shown_page();
         if let Some((from, to)) = self.try_on.take()
             && let Some(o) = self.object.and_then(|id| page.object_mut(id))
-            && matches!(&o.kind, Kind::Character(c) if *c == from)
+            && o.person().as_ref() == Some(&from)
         {
-            o.dress(to);
+            if let Kind::Solid(s) = &o.kind {
+                let mut s = s.clone();
+                s.choose(&from, to);
+                o.reshape(s);
+            } else {
+                o.dress(to);
+            }
         }
         // Things show as they will be already while the line is being drawn.
         for (panel, layer, o) in self.growing() {
@@ -4243,6 +4273,9 @@ impl eframe::App for App {
             self.leave_pattern();
         }
         let closing = ctx.input(|i| i.viewport().close_requested());
+        if closing {
+            self.keep_open_card();
+        }
         if closing && self.unsaved() && !self.quitting {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.ask_save = Some(AfterSave::Quit);

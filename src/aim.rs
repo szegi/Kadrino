@@ -6,6 +6,7 @@ use std::collections::HashMap;
 pub fn speaks(o: &Object) -> bool {
     match &o.kind {
         Kind::Character(_) => true,
+        Kind::Solid(s) => s.who.is_some(),
         Kind::Image(i) => !i.fill && i.tile.is_none() && crate::assets::talks(&o.name),
         _ => false,
     }
@@ -13,6 +14,9 @@ pub fn speaks(o: &Object) -> bool {
 
 /// Where the character's mouth is and the radius at which a tail stops.
 pub fn mouth(o: &Object) -> [f32; 3] {
+    if let Some(m) = o.mouth_in_space() {
+        return m;
+    }
     // The mouth sits about a quarter of the way down the figure.
     if matches!(o.kind, Kind::Image(_)) {
         // Animals have their mouth in the middle of the picture and a big head.
@@ -963,6 +967,27 @@ mod tests {
                 hides(m, crate::geom::bbox(&b.corners())) < 0.25 && m[1] < r.y1,
                 "{w} {h} {m:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_person_in_space_speaks_with_the_same_mouth() {
+        for i in [0, 2, 5] {
+            let c = assets::CharSpec {
+                pose: assets::Pose::Stand,
+                view: assets::View::Front,
+                ..assets::cast()[i].1.clone()
+            };
+            let (w, h) = assets::frame(&c);
+            let mut o = Object::new("", [50.0, 60.0], [60.0 * w / h, 60.0], Kind::Character(c));
+            let flat = mouth(&o);
+            assert!(o.change_space() && speaks(&o));
+            let m = mouth(&o);
+            assert!(
+                (m[0] - flat[0]).hypot(m[1] - flat[1]) < 3.0,
+                "{flat:?} {m:?}"
+            );
+            assert!((m[2] / flat[2] - 1.0).abs() < 0.3, "{flat:?} {m:?}");
         }
     }
 }

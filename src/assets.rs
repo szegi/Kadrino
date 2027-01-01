@@ -816,10 +816,11 @@ fn coloured(s: &CharSpec) -> String {
         );
     }
     if s.outfit == Outfit::Stripes {
-        for y in [-34, -8, 18] {
+        // The body gets narrower downwards; the ends hide under its outline.
+        for (y, x) in [(-34, 36.0), (-8, 34.5), (18, 33.0)] {
             let _ = write!(
                 o,
-                r##"<path d="M-35 {y} Q0 {} 35 {y}" fill="none" stroke="{shade}" stroke-width="9"/>"##,
+                r##"<path d="M-{x} {y} Q0 {} {x} {y}" fill="none" stroke="{shade}" stroke-width="9" stroke-linecap="butt"/>"##,
                 y + 8
             );
         }

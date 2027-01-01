@@ -927,10 +927,13 @@ impl App {
                         }
                     }
                     ui.separator();
-                    if ui.button(tr("Delete character")).clicked() {
-                        gone = Some(i);
-                        ui.close();
-                    }
+                    // It is gone from every comic, so one click is not enough.
+                    ui.menu_button(tr("Delete character"), |ui| {
+                        if ui.button(tr("Yes, delete it")).clicked() {
+                            gone = Some(i);
+                            ui.close();
+                        }
+                    });
                 });
                 if r.clicked() {
                     s.person = spec.clone();

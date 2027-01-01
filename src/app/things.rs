@@ -274,28 +274,41 @@ impl App {
             {
                 self.brush_of_cast();
             }
-            if self.brush.thing >= first && ui.button(tr("Delete this brush")).clicked() {
-                self.brush.rows.remove(self.brush.thing);
-                self.brush.thing = 0;
-                self.keep_brushes();
+            if self.brush.thing >= first {
+                ui.menu_button(tr("Delete this brush"), |ui| {
+                    if ui.button(tr("Yes, delete it")).clicked() {
+                        self.brush.rows.remove(self.brush.thing);
+                        self.brush.thing = 0;
+                        self.keep_brushes();
+                        ui.close();
+                    }
+                });
             }
         });
+        // Size, depth and the rest come back after a restart. A slider is saved when let go.
+        if self.brush.rows[first..] != self.brush.kept[..] && !ui.input(|i| i.pointer.any_down()) {
+            self.keep_brushes();
+        }
         ui.add_space(6.0);
     }
 
     fn keep_brushes(&mut self) {
         let own = self.brush.rows[What::ALL.len()..].to_vec();
+        self.brush.kept = own.clone();
         if let Err(e) = self.library.save_brushes(own, &self.store) {
             self.fail(format!("{e:#}"));
         }
     }
 
-    fn own_brush(&mut self, own: Vec<crate::own::Model>) {
+    fn own_brush(&mut self, own: Vec<crate::own::Model>, crowd: bool) {
         if own.is_empty() {
             return self.fail("Select characters, pictures or drawings on the page first");
         }
-        let row = Row::of_own(own);
-        let size = row.tallest().clamp(4.0, 60.0);
+        let mut row = Row::of_own(own);
+        let mut size = (row.tallest().clamp(4.0, 60.0) * 10.0).round() / 10.0;
+        if crowd {
+            (row.deep, size) = (0.5, 30.0);
+        }
         self.brush.rows.push((row, size));
         self.brush.thing = self.brush.rows.len() - 1;
         self.open_tab(Tab::Draw);
@@ -311,7 +324,7 @@ impl App {
             .filter(|o| ids.contains(&o.id))
             .cloned()
             .collect();
-        self.own_brush(crate::own::models(&all));
+        self.own_brush(crate::own::models(&all), false);
     }
 
     pub(super) fn brush_of_cast(&mut self) {
@@ -319,10 +332,7 @@ impl App {
         if own.is_empty() {
             return self.fail("There are no characters in this comic yet");
         }
-        self.own_brush(own);
-        if let Some(r) = self.brush.rows.last_mut() {
-            (r.0.deep, r.1) = (0.5, 30.0);
-        }
+        self.own_brush(own, true);
     }
 
     /// Rows of things see the characters that came, went or moved.
@@ -363,7 +373,16 @@ impl App {
         } else {
             [b.center()[0], b.y0 - b.h() * 0.4]
         };
-        o.heed(&near, middle)
+        // A point that nobody sees cannot be dragged.
+        let seen = (panel.and_then(|id| page.panel(id))).map_or(page.trim(), |k| k.bbox());
+        let edge = (seen.w().min(seen.h()) * 0.08).min(4.0);
+        o.heed(
+            &near,
+            [
+                middle[0].clamp(seen.x0 + edge, seen.x1 - edge),
+                middle[1].clamp(seen.y0 + edge, seen.y1 - edge),
+            ],
+        )
     }
 
     /// A height of the things beside the pointer.
@@ -854,5 +873,51 @@ mod tests {
         a.brush.rub = Rub::Whole;
         a.erase(&m, [100.0, 60.0]);
         assert!(all(&a).is_empty());
+    }
+
+    #[test]
+    fn looking_at_a_row_is_not_a_step_of_the_history() {
+        for (what, _) in What::ALL.iter().step_by(4) {
+            let mut a = app(*what);
+            a.commit_stroke(&line(), false);
+            a.start = false;
+            a.select_object(Some(all(&a)[0].id));
+            a.undo.clear();
+            a.committed = a.project.clone();
+            let ctx = Context::default();
+            let mut frame = eframe::Frame::_new_kittest();
+            for i in 0..30 {
+                let raw = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(1360.0, 860.0))),
+                    time: Some(i as f64 * 0.2),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(raw, |ui| eframe::App::ui(&mut a, ui, &mut frame));
+                out.textures_delta.clear();
+            }
+            assert!(a.object.is_some());
+            assert_eq!((a.undo.len(), a.unsaved()), (0, a.dirty), "{what:?}");
+            assert!(a.project == a.committed);
+        }
+    }
+
+    #[test]
+    fn the_point_to_run_from_is_always_in_sight() {
+        let mut a = app(What::Crowd);
+        let high: Vec<P> = (0..60).map(|i| [15.0 + i as f32 * 2.8, 8.0]).collect();
+        a.commit_stroke(&high, false);
+        let id = all(&a)[0].id;
+        if let Some(Kind::Stroke(s)) = a.page_mut().object_mut(id).map(|o| &mut o.kind)
+            && let Some(r) = &mut s.row
+        {
+            r.react = React::Flee;
+        }
+        assert!(a.heed_all());
+        let at = a.page().object(id).unwrap().row_focus().unwrap();
+        let t = a.page().trim();
+        assert!(
+            t.x0 < at[0] && at[0] < t.x1 && t.y0 < at[1] && at[1] < t.y1,
+            "{at:?}"
+        );
     }
 }

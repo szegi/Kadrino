@@ -592,6 +592,43 @@ fn mix(c: Rgb, k: f32) -> Rgb {
 }
 
 /// The part of a polygon where the second number is positive.
+fn in_cells(all: &[Vec<P>], side: f32) -> Vec<Vec<P>> {
+    // The part of an outline on one side of a line.
+    let half = |v: &[P], k: usize, at: f32, sign: f32| -> Vec<P> {
+        let mut out = Vec::with_capacity(v.len() + 2);
+        for (i, a) in v.iter().enumerate() {
+            let b = v[(i + 1) % v.len()];
+            let (x, y) = ((a[k] - at) * sign, (b[k] - at) * sign);
+            if x >= 0.0 {
+                out.push(*a);
+            }
+            if (x >= 0.0) != (y >= 0.0) {
+                let t = x / (x - y);
+                out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+            }
+        }
+        out
+    };
+    // Strips across and then down; `v` always lies beyond the line `from`.
+    let strips = |v: Vec<P>, k: usize| -> Vec<Vec<P>> {
+        let (lo, hi) = (v.iter()).fold((f32::MAX, f32::MIN), |m, p| (m.0.min(p[k]), m.1.max(p[k])));
+        let (mut rest, mut out) = (v, vec![]);
+        let mut at = (lo / side).floor() * side + side;
+        while at < hi && out.len() < 200 {
+            out.push(half(&rest, k, at, -1.0));
+            rest = half(&rest, k, at, 1.0);
+            at += side;
+        }
+        out.push(rest);
+        out.retain(|l| l.len() > 2);
+        out
+    };
+    (all.iter().filter(|l| l.len() > 2))
+        .flat_map(|l| strips(l.clone(), 0))
+        .flat_map(|l| strips(l, 1))
+        .collect()
+}
+
 fn cut(v: &[(P, [f32; 2])], k: usize) -> Vec<(P, [f32; 2])> {
     let mut out = vec![];
     for i in 0..v.len() {
@@ -1263,13 +1300,17 @@ impl Solid {
                 let Some(path) = path.clone().transform(p.abs_transform()) else {
                     return;
                 };
-                let v: Vec<Vec<P>> = crate::puppet::flatten(&path)
+                let flat: Vec<Vec<P>> = crate::puppet::flatten(&path)
                     .iter()
-                    .map(|l| {
-                        l.iter()
-                            .map(|q| at([q[0] - 200.0, q[1] - 300.0]))
-                            .collect::<Vec<_>>()
-                    })
+                    .map(|l| l.iter().map(|q| [q[0] - 200.0, q[1] - 300.0]).collect())
+                    .collect();
+                // What goes around the edge of the body is cut into small pieces first. Cut as
+                // a whole it would be closed with a straight line across the curved surface.
+                let hidden = flat.iter().flatten().any(|q| at(*q).1[0] < 0.05);
+                let flat = if hidden { in_cells(&flat, 4.0) } else { flat };
+                let v: Vec<Vec<P>> = flat
+                    .iter()
+                    .map(|l| l.iter().map(|q| at(*q)).collect::<Vec<_>>())
                     .map(|l| cut(&l, 0).into_iter().map(|p| p.0).collect::<Vec<P>>())
                     .filter(|l| l.len() > 2)
                     .collect();
@@ -1309,15 +1350,37 @@ impl Solid {
         }
     }
 
-    /// Another look of the character. A pose or a view chosen for it replaces the one in space.
-    pub fn dress(&mut self, new: crate::assets::CharSpec) {
+    /// The character with the pose and the view it has now: a figure posed by hand has none of
+    /// the ready poses, and a turned one has the view closest to its turn.
+    pub fn shown(&self) -> Option<crate::assets::CharSpec> {
+        let mut c = (**self.who.as_ref()?).clone();
+        if self.joints.as_ref().is_some_and(|j| *j != Joints::of(&c).0) {
+            c.free.get_or_insert_default();
+        } else if self.joints.is_some() {
+            // Nothing was moved by hand since the ready pose.
+            c.free = None;
+        }
+        c.view = self.view_now();
+        Some(c)
+    }
+
+    /// Another look of the character, changed from the one it `shown`. A pose or a view chosen
+    /// for it replaces the one in space.
+    pub fn choose(&mut self, shown: &crate::assets::CharSpec, mut new: crate::assets::CharSpec) {
         let Some(old) = &self.who else { return };
-        if old.pose != new.pose || old.view != new.view || old.free != new.free {
-            let (joints, yaw) = Joints::of(&new);
-            if old.view != new.view {
-                self.turn[0] = yaw;
-            }
-            self.joints = Some(joints);
+        let pose = new.pose != shown.pose || new.free != shown.free;
+        let view = new.view != shown.view;
+        if !pose {
+            new.free = old.free.clone();
+        }
+        if !view {
+            new.view = old.view;
+        }
+        if pose {
+            self.joints = Some(Joints::of(&new).0);
+        }
+        if view {
+            self.turn[0] = yaw_of(new.view);
         }
         if old.outline != new.outline {
             self.style = if new.outline {
@@ -1327,6 +1390,24 @@ impl Solid {
             };
         }
         self.who = Some(Box::new(new));
+    }
+
+    /// The view of a flat character closest to the way the figure is turned.
+    pub fn view_now(&self) -> crate::assets::View {
+        use crate::assets::View;
+        let turn = ((self.turn[0] + 180.0).rem_euclid(360.0) - 180.0).abs();
+        (View::ALL.iter().map(|v| v.0))
+            .min_by(|a, b| {
+                let away = |v| (turn - yaw_of(v).abs()).abs();
+                away(*a).total_cmp(&away(*b))
+            })
+            .unwrap_or_default()
+    }
+
+    /// The mouth on the drawing and the length of one unit of the body there.
+    pub fn mouth(&self) -> (P, f32) {
+        let s = self.stance().skeleton(&self.lengths());
+        (self.seen()(s.head.at([0.0, -28.0, 40.0])), self.size_of())
     }
 
     /// Whether it has arms and legs to pull.
@@ -1429,6 +1510,17 @@ fn points(rounds: &[Round]) -> impl Iterator<Item = V> + '_ {
             .chain(r.ends.iter().flat_map(|e| &e.0))
             .copied()
     })
+}
+
+/// How a standing character of a flat view is turned.
+fn yaw_of(v: crate::assets::View) -> f32 {
+    use crate::assets::View;
+    match v {
+        View::Front => -22.0,
+        View::Turned => 38.0,
+        View::Side => 75.0,
+        View::Back => 160.0,
+    }
 }
 
 /// A colour in the light or in the shadow.
@@ -1731,5 +1823,50 @@ mod tests {
         o.reshape(Solid::new(Figure::Box));
         assert!((o.size[0] * o.size[1] / (was.size[0] * was.size[1]) - 1.0).abs() < 0.01);
         assert!(o.size[1] < was.size[1] * 0.9 && o.pos == was.pos);
+    }
+
+    #[test]
+    fn a_figure_shows_the_pose_and_the_view_it_has_now() {
+        use crate::assets::{Pose, View};
+        let mut s = Solid::of(&someone(3)).unwrap();
+        let first = s.shown().unwrap();
+        assert!(first.free.is_none());
+        // Turned and posed by hand, it has another view and none of the ready poses.
+        s.turn[0] = 180.0;
+        let ready = s.joints.clone();
+        s = s.pull(Joint::Hand(0), [0.3, -0.6], Reach::Keep);
+        let now = s.shown().unwrap();
+        assert!(now.view == View::Back && now.free.is_some());
+        // Another face changes neither.
+        let (pulled, mut new) = (s.joints.clone(), now.clone());
+        new.face = crate::assets::Face::Cry;
+        s.choose(&now, new);
+        assert!(s.joints == pulled && s.turn[0] == 180.0);
+        // The same ready pose can be taken again, and the figure stays turned.
+        let now = s.shown().unwrap();
+        let mut new = now.clone();
+        new.free = None;
+        s.choose(&now, new);
+        assert!(s.joints == ready && s.turn[0] == 180.0);
+        let now = s.shown().unwrap();
+        let mut new = now.clone();
+        (new.view, new.pose) = (View::Front, Pose::Jump);
+        s.choose(&now, new);
+        assert!(s.shown().unwrap().view == View::Front && s.joints != ready);
+    }
+
+    #[test]
+    fn small_pieces_cover_the_same_area() {
+        let v = vec![[0.0, 0.0], [10.0, 1.0], [7.0, 9.0], [4.0, 3.0], [-3.0, 8.0]];
+        let area = |v: &[P]| {
+            let n = v.len();
+            (0..n)
+                .map(|i| v[i][0] * v[(i + 1) % n][1] - v[(i + 1) % n][0] * v[i][1])
+                .sum::<f32>()
+                / 2.0
+        };
+        let all = in_cells(std::slice::from_ref(&v), 2.0);
+        assert!(all.len() > 8);
+        assert!((all.iter().map(|l| area(l)).sum::<f32>() - area(&v)).abs() < 0.01);
     }
 }
