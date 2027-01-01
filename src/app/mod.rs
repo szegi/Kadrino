@@ -351,6 +351,12 @@ pub struct App {
     /// The copy being written right now.
     copying: Option<std::thread::JoinHandle<()>>,
     ask_save: Option<AfterSave>,
+    /// The project's file as this window last saw it.
+    seen: Option<(std::time::SystemTime, u64)>,
+    /// Somebody else has changed the file that is to be saved.
+    ask_over: bool,
+    /// The window closes as soon as the running export ends.
+    close_later: bool,
     quitting: bool,
 
     pub page: usize,
@@ -574,10 +580,10 @@ impl App {
             .unwrap_or(1.0);
         ctx.set_zoom_factor(ui_size);
         let store = Arc::new(Store::default());
+        storage::rename_old_files();
         let mut library = Library::open();
         let own_brushes = library.brushes(&store);
         let wake = |c: Context| move || c.request_repaint();
-        storage::rename_old_files();
         i18n::set(storage::read_lang().unwrap_or(Lang::English));
         let project = Project::new(tr("My comic"));
         let mut a = App {
@@ -595,6 +601,9 @@ impl App {
             waiting: None,
             copying: None,
             ask_save: None,
+            seen: None,
+            ask_over: false,
+            close_later: false,
             quitting: false,
             page: 0,
             tab: Tab::Panels,
@@ -832,6 +841,9 @@ impl App {
                 &[&p],
             ));
         }
+        if let Some(e) = a.library.held.take() {
+            a.fail(e);
+        }
         match open {
             // Opening a file would throw away the copy left by a crash, so the question about it comes first.
             Some(p) if a.recovery.is_some() => a.waiting = Some(p),
@@ -890,6 +902,7 @@ impl App {
         p.pages.iter_mut().for_each(sync_fills);
         self.committed = p.clone();
         self.project = p;
+        self.seen = path.as_deref().and_then(storage::stamp);
         self.path = path;
         self.undo.clear();
         self.redo.clear();
@@ -1068,6 +1081,14 @@ impl App {
                 }
             }
         };
+        if !ask_path
+            && self.path.as_ref() == Some(&path)
+            && let Some(now) = storage::stamp(&path)
+            && self.seen != Some(now)
+        {
+            self.ask_over = true;
+            return false;
+        }
         // A project that nobody has named takes the name of its file, also a new file later.
         let old = self.project.name.clone();
         if (["My comic", "My webtoon"]
@@ -1104,6 +1125,7 @@ impl App {
             Ok(()) => {
                 self.say(tf("Saved {}", &[&path.display()]));
                 self.note_recent(&path, &self.project.clone());
+                self.seen = storage::stamp(&path);
                 self.path = Some(path);
                 self.dirty = false;
                 self.drop_autosave();
@@ -3093,12 +3115,12 @@ impl App {
                 self.panels.clear();
             }
             self.editing = None;
-            if self.drag.take().is_some()
-                && let Some(p) = self.before_drag.take().filter(|p| p.id == self.page().id)
+            let dragged = self.drag.take().is_some();
+            if let Some(p) = (self.before_drag.take()).filter(|p| dragged && p.id == self.page().id)
             {
                 *self.page_mut() = p;
             }
-            if self.tab == Tab::Draw && self.before_drag.is_none() {
+            if self.tab == Tab::Draw && !dragged {
                 self.tab = self.back_tab;
             }
             self.bubble_pen = false;
@@ -3503,11 +3525,11 @@ impl App {
 
     /// Mirrors what is selected, apart from texts.
     pub fn mirror(&mut self) {
-        for id in self.picked() {
+        for id in self.picked_free() {
             if let Some(o) = self
                 .page_mut()
                 .object_mut(id)
-                .filter(|o| !o.locked && !matches!(o.kind, Kind::Bubble(_) | Kind::Text(_)))
+                .filter(|o| !matches!(o.kind, Kind::Bubble(_) | Kind::Text(_)))
             {
                 o.flip = !o.flip;
             }
@@ -3516,17 +3538,13 @@ impl App {
 
     /// Close-up, bust or whole figure for the selected characters.
     pub fn shoot(&mut self, s: aim::Shot) {
-        for id in self.picked() {
+        for id in self.picked_free() {
             let home = self
                 .page()
                 .owner(id)
                 .and_then(|k| self.page().panel(k))
                 .map_or(self.page().safe(), |k| k.bbox());
-            if let Some(o) = self
-                .page_mut()
-                .object_mut(id)
-                .filter(|o| !o.locked && o.is_person())
-            {
+            if let Some(o) = self.page_mut().object_mut(id).filter(|o| o.is_person()) {
                 aim::frame(o, s, home);
             }
         }
@@ -3534,7 +3552,7 @@ impl App {
 
     /// Gives every selected character the change made on one of them.
     pub fn change_looks(&mut self, old: &CharSpec, new: &CharSpec) {
-        for id in self.picked() {
+        for id in self.picked_free() {
             if let Some(o) = self.page_mut().object_mut(id)
                 && let Kind::Character(c) = &o.kind
             {
@@ -4108,7 +4126,18 @@ pub fn file_name(name: &str) -> String {
             }
         })
         .collect();
-    if s.is_empty() { "comic".into() } else { s }
+    // Windows keeps a few names for devices, and a path has a limited length.
+    let s = s.chars().take(80).collect::<String>().trim().to_string();
+    let up = s.to_uppercase();
+    let device = ["CON", "PRN", "AUX", "NUL"].contains(&&*up)
+        || (up.len() == 4
+            && (up.starts_with("COM") || up.starts_with("LPT"))
+            && up.ends_with(|c: char| c.is_ascii_digit()));
+    match s {
+        s if s.is_empty() => "comic".into(),
+        s if device => format!("{s}_"),
+        s => s,
+    }
 }
 
 /// Objects that fill the panel take its place and size.
@@ -4276,11 +4305,25 @@ impl eframe::App for App {
         if closing {
             self.keep_open_card();
         }
-        if closing && self.unsaved() && !self.quitting {
+        if self.close_later && self.export.job.is_none() {
+            self.close_later = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        if closing && self.export.job.is_some() {
+            // Leaving now would cut the files in the middle. A second try ends the export early.
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            if self.close_later {
+                let stop = &self.export.track.stop;
+                stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            self.close_later = true;
+            self.say("The export is still running. The program will close when it ends. Close it again to stop the export");
+            self.status.1 = 600.0;
+        } else if closing && self.unsaved() && !self.quitting {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.ask_save = Some(AfterSave::Quit);
         }
-        if self.quitting && !closing {
+        if self.quitting && !closing && self.export.job.is_none() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         let title = format!(

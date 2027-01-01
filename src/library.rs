@@ -88,42 +88,69 @@ fn set_aside(d: &std::path::Path, name: &str, data: &[u8]) -> Option<PathBuf> {
     None
 }
 
+/// None when there is no such file. A file held by another program is not an empty one,
+/// and after a moment it can often be read.
+fn read_held(d: &std::path::Path, name: &str) -> Result<Option<Vec<u8>>> {
+    let mut left = 8;
+    loop {
+        match std::fs::read(d.join(name)) {
+            Ok(b) => return Ok(Some(b)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(_) if left > 0 => {
+                left -= 1;
+                std::thread::sleep(std::time::Duration::from_millis(40));
+            }
+            Err(_) => anyhow::bail!(crate::i18n::tf(
+                "Another program holds the file {name} of your library, so nothing was changed. Try again in a moment",
+                &[&name]
+            )),
+        }
+    }
+}
+
 /// A saved list. One broken thing does not take the others with it.
 fn read_list<T: serde::de::DeserializeOwned>(
     d: &std::path::Path,
     name: &str,
     damaged: &mut Vec<PathBuf>,
-) -> Option<Vec<T>> {
-    let b = std::fs::read(d.join(name)).ok()?;
+) -> Result<Option<Vec<T>>> {
+    let Some(b) = read_held(d, name)? else {
+        return Ok(None);
+    };
     if let Ok(all) = serde_json::from_slice(&b) {
-        return Some(all);
+        return Ok(Some(all));
     }
     damaged.extend(set_aside(d, name, &b));
     let all: Vec<serde_json::Value> = serde_json::from_slice(&b).unwrap_or_default();
-    Some(
+    Ok(Some(
         (all.into_iter()
             .filter_map(|v| serde_json::from_value(v).ok()))
         .collect(),
-    )
+    ))
 }
 
-fn read_brushes(d: &std::path::Path, damaged: &mut Vec<PathBuf>) -> Brushes {
+fn read_brushes(d: &std::path::Path, damaged: &mut Vec<PathBuf>) -> Result<Brushes> {
     let name = "brushes.json";
-    let Ok(b) = std::fs::read(d.join(name)) else {
-        return Brushes::default();
+    let Some(b) = read_held(d, name)? else {
+        return Ok(Brushes::default());
+    };
+    let whole = |mut b: Brushes| {
+        b.rows.iter_mut().for_each(|r| r.0.mend());
+        b.rows.retain(|r| !r.0.own.is_empty() && r.1.is_finite());
+        b
     };
     if let Ok(all) = serde_json::from_slice(&b) {
-        return all;
+        return Ok(whole(all));
     }
     damaged.extend(set_aside(d, name, &b));
     let all: serde_json::Value = serde_json::from_slice(&b).unwrap_or_default();
     let rows = all["rows"].as_array().cloned().unwrap_or_default();
-    Brushes {
+    Ok(whole(Brushes {
         rows: (rows.into_iter())
             .filter_map(|v| serde_json::from_value(v).ok())
             .collect(),
         pictures: serde_json::from_value(all["pictures"].clone()).unwrap_or_default(),
-    }
+    }))
 }
 
 /// Characters saved by a version without hero cards. Their file stays as it was.
@@ -145,6 +172,10 @@ struct Brushes {
 pub struct Library {
     /// Copies of files that could not be read as a whole.
     pub damaged: Vec<PathBuf>,
+    /// Why a list could not be read at all.
+    pub held: Option<String>,
+    /// The brushes that this window knows; others in the file come from another window.
+    known: Vec<(Row, f32)>,
     dir: Option<PathBuf>,
     pub items: Vec<Asset>,
     pub layouts: Vec<MyLayout>,
@@ -173,17 +204,18 @@ impl Library {
             letters: vec![],
             stamps: vec![],
             damaged: vec![],
+            held: None,
+            known: vec![],
         };
         if let Some(d) = &l.dir.clone() {
             let _ = std::fs::create_dir_all(d.join("fonts"));
-            l.items = read_list(d, "index.json", &mut l.damaged).unwrap_or_default();
-            l.layouts = read_list(d, "layouts.json", &mut l.damaged).unwrap_or_default();
-            l.people =
-                read_list(d, "heroes.json", &mut l.damaged).unwrap_or_else(|| before_cards(d));
+            l.items = l.look(d, "index.json").unwrap_or_default();
+            l.layouts = l.look(d, "layouts.json").unwrap_or_default();
+            l.people = l.look(d, "heroes.json").unwrap_or_else(|| before_cards(d));
             l.people.iter_mut().for_each(Hero::mend);
-            l.balloons = read_list(d, "balloons.json", &mut l.damaged).unwrap_or_default();
-            l.letters = read_list(d, "letters.json", &mut l.damaged).unwrap_or_default();
-            l.stamps = read_list(d, "stamps.json", &mut l.damaged).unwrap_or_default();
+            l.balloons = l.look(d, "balloons.json").unwrap_or_default();
+            l.letters = l.look(d, "letters.json").unwrap_or_default();
+            l.stamps = l.look(d, "stamps.json").unwrap_or_default();
             // A font is a set of files "Name.0.ttf", "Name.1.ttf".
             let mut fonts: std::collections::BTreeMap<String, Vec<PathBuf>> = Default::default();
             for e in std::fs::read_dir(d.join("fonts"))
@@ -212,7 +244,71 @@ impl Library {
         l
     }
 
+    fn look<T: serde::de::DeserializeOwned>(
+        &mut self,
+        d: &std::path::Path,
+        name: &str,
+    ) -> Option<Vec<T>> {
+        read_list(d, name, &mut self.damaged).unwrap_or_else(|e| {
+            self.held = Some(format!("{e:#}"));
+            None
+        })
+    }
+
+    /// The list as it is in the file now: another window may have changed it, and a change
+    /// must not take away what is there.
+    fn latest<T: serde::de::DeserializeOwned>(&mut self, name: &str) -> Result<Option<Vec<T>>> {
+        match self.dir.clone() {
+            Some(d) => read_list(&d, name, &mut self.damaged),
+            None => Ok(None),
+        }
+    }
+
+    fn latest_items(&mut self) -> Result<()> {
+        if let Some(v) = self.latest("index.json")? {
+            self.items = v;
+        }
+        Ok(())
+    }
+
+    fn latest_layouts(&mut self) -> Result<()> {
+        if let Some(v) = self.latest("layouts.json")? {
+            self.layouts = v;
+        }
+        Ok(())
+    }
+
+    fn latest_people(&mut self) -> Result<()> {
+        if let Some(mut v) = self.latest::<Hero>("heroes.json")? {
+            v.iter_mut().for_each(Hero::mend);
+            self.people = v;
+        }
+        Ok(())
+    }
+
+    fn latest_balloons(&mut self) -> Result<()> {
+        if let Some(v) = self.latest("balloons.json")? {
+            self.balloons = v;
+        }
+        Ok(())
+    }
+
+    fn latest_letters(&mut self) -> Result<()> {
+        if let Some(v) = self.latest("letters.json")? {
+            self.letters = v;
+        }
+        Ok(())
+    }
+
+    fn latest_stamps(&mut self) -> Result<()> {
+        if let Some(v) = self.latest("stamps.json")? {
+            self.stamps = v;
+        }
+        Ok(())
+    }
+
     pub fn add(&mut self, a: &Asset) -> Result<()> {
+        self.latest_items()?;
         if self.items.iter().any(|i| i.id == a.id) {
             return Ok(());
         }
@@ -252,6 +348,7 @@ impl Library {
     }
 
     pub fn remove(&mut self, id: &str) -> Result<()> {
+        self.latest_items()?;
         let Some(i) = self.items.iter().position(|a| a.id == id) else {
             return Ok(());
         };
@@ -270,20 +367,23 @@ impl Library {
 
     /// Adds a layout; the same name replaces the previous one.
     pub fn add_layout(&mut self, l: MyLayout) -> Result<()> {
+        self.latest_layouts()?;
         self.layouts.retain(|x| x.name != l.name);
         self.layouts.insert(0, l);
         self.save_layouts()
     }
 
     pub fn remove_layout(&mut self, i: usize) -> Result<()> {
-        if i < self.layouts.len() {
-            self.layouts.remove(i);
+        if let Some(old) = self.layouts.get(i).cloned() {
+            self.latest_layouts()?;
+            self.layouts.retain(|x| x.name != old.name);
         }
         self.save_layouts()
     }
 
     /// Adds a character. Under a name already taken only the main look changes.
     pub fn add_person(&mut self, name: &str, c: crate::assets::CharSpec) -> Result<()> {
+        self.latest_people()?;
         match self.people.iter_mut().find(|x| x.name == name) {
             Some(h) => h.look = c,
             None => self.people.insert(0, Hero::new(name, c)),
@@ -293,6 +393,7 @@ impl Library {
 
     /// Saves a card in place of the one with the name `old`, or as a new one.
     pub fn put_hero(&mut self, old: Option<&str>, h: Hero) -> Result<()> {
+        self.latest_people()?;
         match old.and_then(|n| self.people.iter().position(|x| x.name == n)) {
             Some(i) => self.people[i] = h,
             None => self.people.insert(0, h),
@@ -310,22 +411,28 @@ impl Library {
     }
 
     pub fn remove_person(&mut self, i: usize) -> Result<()> {
-        if i < self.people.len() {
-            self.people.remove(i);
+        if let Some(old) = self.people.get(i).cloned() {
+            self.latest_people()?;
+            let same = self.people.iter().position(|x| *x == old);
+            if let Some(i) = same.or_else(|| self.people.iter().position(|x| x.name == old.name)) {
+                self.people.remove(i);
+            }
         }
         self.save_people()
     }
 
     /// Adds a look of a balloon; the same name replaces the previous one.
     pub fn add_balloon(&mut self, name: &str, b: crate::model::BubbleObj) -> Result<()> {
+        self.latest_balloons()?;
         self.balloons.retain(|x| x.0 != name);
         self.balloons.insert(0, (name.into(), b));
         self.save_balloons()
     }
 
     pub fn remove_balloon(&mut self, i: usize) -> Result<()> {
-        if i < self.balloons.len() {
-            self.balloons.remove(i);
+        if let Some(old) = self.balloons.get(i).map(|x| x.0.clone()) {
+            self.latest_balloons()?;
+            self.balloons.retain(|x| x.0 != old);
         }
         self.save_balloons()
     }
@@ -344,14 +451,16 @@ impl Library {
 
     /// Adds a look of letters; the same name replaces the previous one.
     pub fn add_letters(&mut self, name: &str, b: crate::model::Letters) -> Result<()> {
+        self.latest_letters()?;
         self.letters.retain(|x| x.0 != name);
         self.letters.insert(0, (name.into(), b));
         self.save_letters()
     }
 
     pub fn remove_letters(&mut self, i: usize) -> Result<()> {
-        if i < self.letters.len() {
-            self.letters.remove(i);
+        if let Some(old) = self.letters.get(i).map(|x| x.0.clone()) {
+            self.latest_letters()?;
+            self.letters.retain(|x| x.0 != old);
         }
         self.save_letters()
     }
@@ -370,6 +479,7 @@ impl Library {
 
     /// Adds things cut out of a picture; the newest come first.
     pub fn add_stamps(&mut self, new: Vec<Asset>) -> Result<()> {
+        self.latest_stamps()?;
         let d = self
             .dir
             .clone()
@@ -410,7 +520,10 @@ impl Library {
     /// Brushes made of one's own things. Their pictures go to the store.
     pub fn brushes(&mut self, store: &crate::render::Store) -> Vec<(Row, f32)> {
         let Some(d) = &self.dir else { return vec![] };
-        let b = read_brushes(d, &mut self.damaged);
+        let b = read_brushes(d, &mut self.damaged).unwrap_or_else(|e| {
+            self.held = Some(format!("{e:#}"));
+            Brushes::default()
+        });
         for a in b.pictures {
             if let Ok(data) = std::fs::read(d.join(format!("brush-{}.{}", a.id, a.ext))) {
                 store.put(Asset {
@@ -419,18 +532,27 @@ impl Library {
                 });
             }
         }
-        let mut rows = b.rows;
-        rows.iter_mut().for_each(|r| r.0.mend());
-        rows.retain(|r| !r.0.own.is_empty() && r.1.is_finite());
-        rows
+        self.known = b.rows.clone();
+        b.rows
     }
 
-    pub fn save_brushes(&self, rows: Vec<(Row, f32)>, store: &crate::render::Store) -> Result<()> {
+    pub fn save_brushes(
+        &mut self,
+        mut rows: Vec<(Row, f32)>,
+        store: &crate::render::Store,
+    ) -> Result<()> {
         let d = self
             .dir
             .as_ref()
             .context(crate::i18n::tr("No data folder"))?;
-        let old = read_brushes(d, &mut vec![]);
+        let old = read_brushes(d, &mut vec![])?;
+        // Brushes made in another window stay.
+        let known = std::mem::replace(&mut self.known, rows.clone());
+        for r in old.rows {
+            if !known.contains(&r) && !rows.contains(&r) {
+                rows.push(r);
+            }
+        }
         let used: std::collections::BTreeSet<&String> = (rows.iter())
             .flat_map(|r| &r.0.own)
             .flat_map(|m| &m.parts)
@@ -439,9 +561,14 @@ impl Library {
                 _ => None,
             })
             .collect();
-        let pictures: Vec<Asset> = used.iter().filter_map(|id| store.get(id)).collect();
+        let mut pictures: Vec<Asset> = used.iter().filter_map(|id| store.get(id)).collect();
         for a in &pictures {
             write_whole(d.join(format!("brush-{}.{}", a.id, a.ext)), &**a.data)?;
+        }
+        for a in &old.pictures {
+            if used.contains(&a.id) && !pictures.iter().any(|p| p.id == a.id) {
+                pictures.push(a.clone());
+            }
         }
         // Pictures of deleted brushes are not needed any more.
         for a in old.pictures.iter().filter(|a| !used.contains(&a.id)) {
@@ -455,6 +582,7 @@ impl Library {
     }
 
     pub fn remove_stamp(&mut self, id: &str) -> Result<()> {
+        self.latest_stamps()?;
         let Some(i) = self.stamps.iter().position(|a| a.id == id) else {
             return Ok(());
         };
@@ -516,6 +644,69 @@ mod tests {
     use super::*;
 
     #[test]
+    fn two_windows_do_not_take_heroes_from_each_other() {
+        let dir = std::env::temp_dir().join(format!("kadrino-two-{}", std::process::id()));
+        let look = |i: usize| crate::assets::cast()[i].1.clone();
+        let (mut a, mut b) = (
+            Library::at(Some(dir.clone())),
+            Library::at(Some(dir.clone())),
+        );
+        a.add_person("Zoe", look(0)).unwrap();
+        b.add_person("Max", look(1)).unwrap();
+        a.add_person("Ida", look(2)).unwrap();
+        let names = |l: &Library| {
+            let mut v: Vec<_> = l.people.iter().map(|h| h.name.clone()).collect();
+            v.sort();
+            v
+        };
+        assert_eq!(names(&a), ["Ida", "Max", "Zoe"]);
+        // The place on an old list does not point at somebody else.
+        let max = b.people.iter().position(|h| h.name == "Max").unwrap();
+        b.remove_person(max).unwrap();
+        assert_eq!(names(&Library::at(Some(dir.clone()))), ["Ida", "Zoe"]);
+        // The same for brushes.
+        let store = crate::render::Store::default();
+        let brush = |i: usize| {
+            let o = crate::model::Object::new(
+                "",
+                [20.0, 20.0],
+                [10.0, 30.0],
+                crate::model::Kind::Character(look(i)),
+            );
+            (Row::of_own(crate::own::models(&[o])), 20.0)
+        };
+        a.save_brushes(vec![brush(0)], &store).unwrap();
+        b.save_brushes(vec![brush(1)], &store).unwrap();
+        assert_eq!(Library::at(Some(dir.clone())).brushes(&store).len(), 2);
+        a.save_brushes(vec![], &store).unwrap();
+        assert_eq!(Library::at(Some(dir.clone())).brushes(&store).len(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_held_file_is_not_an_empty_one() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("kadrino-held-{}", std::process::id()));
+        let look = || crate::assets::cast()[0].1.clone();
+        Library::at(Some(dir.clone()))
+            .add_person("Zoe", look())
+            .unwrap();
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(dir.join("heroes.json"))
+            .unwrap();
+        let mut l = Library::at(Some(dir.clone()));
+        assert!(l.held.is_some() && l.people.is_empty());
+        assert!(l.add_person("Max", look()).is_err());
+        drop(file);
+        l.add_person("Max", look()).unwrap();
+        assert_eq!(Library::at(Some(dir.clone())).people.len(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn items_persist_between_runs() {
         let d = std::env::temp_dir().join(format!("kadrino-lib-{}", std::process::id()));
         let mut l = Library::at(Some(d.clone()));
@@ -546,7 +737,9 @@ mod tests {
             .unwrap();
         assert_eq!(Library::at(Some(dir.clone())).people, l.people);
         // The same name keeps the card and changes the look.
-        l.people[0].about = "Likes tea".into();
+        let mut h = l.people[0].clone();
+        h.about = "Likes tea".into();
+        l.put_hero(Some("Zoe"), h).unwrap();
         l.add_person("Zoe", crate::assets::cast()[1].1.clone())
             .unwrap();
         assert_eq!(l.people.len(), 1);

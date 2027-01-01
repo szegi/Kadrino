@@ -1043,7 +1043,24 @@ impl Solid {
         self.turned(s.head.z)[2]
     }
 
+    /// The room that a character takes. Asked for every frame, so the last answers are kept.
     fn outline_of(&self, who: &crate::assets::CharSpec) -> Rect {
+        type Kept = std::sync::Mutex<Vec<(Solid, Rect)>>;
+        static KEPT: Kept = Kept::new(vec![]);
+        let lock = || KEPT.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, r)) = lock().iter().find(|k| k.0 == *self) {
+            return *r;
+        }
+        let r = self.measured(who);
+        let mut all = lock();
+        if all.len() > 60 {
+            all.remove(0);
+        }
+        all.push((self.clone(), r));
+        r
+    }
+
+    fn measured(&self, who: &crate::assets::CharSpec) -> Rect {
         let p = puppet::build(who, &self.stance(), 0.0);
         let eye = self.eye();
         let all: Vec<P> = (p.nets.iter().flat_map(|n| n.kept()))

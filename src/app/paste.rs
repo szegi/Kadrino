@@ -762,18 +762,33 @@ impl App {
                 .all_objects()
                 .any(|o| !o.fills_panel() && (o.pos[0] - s[0]).hypot(o.pos[1] - s[1]) < 0.5)
         };
-        let mut d = 0.0;
-        for _ in 0..12 {
-            if made
-                .iter()
-                .any(|(.., o)| !o.fills_panel() && taken(add(o.pos, [d, d])))
-            {
-                d += shift.max(3.0);
-            }
-        }
+        // At the edge of a panel the copies go on in another direction.
+        let seen = |d: P| {
+            made.iter().all(|(to, _, o)| {
+                let r = (to.and_then(|t| self.page().panel(t)))
+                    .map_or(self.page().bleed_rect(), |k| k.bbox());
+                let b = o.bounds();
+                // As much as stays of a thing that is dragged out.
+                let part = |lo: f32, hi: f32, a: f32, z: f32| {
+                    hi.min(z) - lo.max(a) >= ((hi - lo) * 0.25).min((z - a) * 0.5)
+                };
+                o.fills_panel()
+                    || o.pop != Pop::None
+                    || part(b.x0 + d[0], b.x1 + d[0], r.x0, r.x1)
+                        && part(b.y0 + d[1], b.y1 + d[1], r.y0, r.y1)
+            })
+        };
+        let free = |d: P| (made.iter()).all(|(.., o)| o.fills_panel() || !taken(add(o.pos, d)));
+        let step = shift.max(3.0);
+        let ways = [[1.0, 1.0], [-1.0, 1.0], [1.0, -1.0], [-1.0, -1.0]];
+        let d = ways
+            .iter()
+            .flat_map(|w| (0..40).map(move |i| [w[0] * step * i as f32, w[1] * step * i as f32]))
+            .find(|d| free(*d) && (*d == [0.0; 2] || seen(*d)))
+            .unwrap_or([step, step]);
         let ids = made.iter().map(|x| x.2.id).collect();
         for (to, layer, mut o) in made {
-            o.pos = add(o.pos, [d, d]);
+            o.pos = add(o.pos, d);
             self.page_mut().insert(to, &layer, o);
             self.uncover(to, &layer);
         }
@@ -960,8 +975,8 @@ mod tests {
         let at: Vec<P> = a.page().all_objects().map(|o| o.pos).collect();
         assert_eq!(
             at,
-            [[90.0, 40.0], [96.0, 46.0], [102.0, 52.0]],
-            "copies do not hide each other"
+            [[90.0, 40.0], [96.0, 46.0], [84.0, 46.0]],
+            "copies do not hide each other and stay in the panel"
         );
         a.go_to(1);
         a.panels = vec![a.page().panels[1].id];

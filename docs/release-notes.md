@@ -1,5 +1,17 @@
 Kadrino is a native comic editor for Windows, macOS and Linux, in English and Polish.
 
+New in 0.7.2:
+
+- Several 3D characters on one page no longer slow the program down when a balloon points at somebody
+- Two open windows keep each other's heroes, brushes and automatic copies, and a library file held by another program is not overwritten
+- Saving asks first when the project's file was changed elsewhere; closing the window waits for a running export
+- An automatic copy that cannot be read stays under another name, and a project opens without a font or picture that it lost
+- A straight line gets shorter by its corner instead of growing into a wedge
+- A crowd begun outside a panel makes room for the characters in it
+- A locked object or layer is safe from mirroring, new poses, 3D and the panel on the right
+- Many copies of one thing stay in sight, and Esc leaves drawing every time
+- JPG pictures in CMYK keep their colours; an SVG file with endless groups is refused instead of closing the program
+
 New in 0.7.1:
 
 - Selecting a crowd, a wall or a forest no longer fills the undo history with empty steps

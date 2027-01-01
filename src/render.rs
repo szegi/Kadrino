@@ -58,7 +58,84 @@ fn foreign_options(with_fonts: bool) -> Options<'static> {
     o
 }
 
+/// True for a JPG in CMYK: its frame says that a pixel has four parts.
+fn four_inks(jpg: &[u8]) -> bool {
+    let mut i = 2;
+    while let Some(&[0xff, mark, a, b]) = jpg.get(i..i + 4) {
+        match mark {
+            0xff => i += 1,
+            0xc0..=0xcf if !matches!(mark, 0xc4 | 0xc8 | 0xcc) => {
+                return jpg.get(i + 9) == Some(&4);
+            }
+            _ => i += 2 + u16::from_be_bytes([a, b]) as usize,
+        }
+    }
+    false
+}
+
+/// Groups in groups without end: reading such a drawing would take the whole stack and close
+/// the program.
+pub fn too_deep(data: &[u8]) -> bool {
+    const MOST: i32 = 150;
+    let whole;
+    let data = if data.starts_with(&[0x1f, 0x8b]) {
+        match resvg::usvg::decompress_svgz(data) {
+            Ok(d) => {
+                whole = d;
+                &whole[..]
+            }
+            Err(_) => return false,
+        }
+    } else {
+        data
+    };
+    let (mut i, mut deep) = (0, 0i32);
+    let find = |from: usize, what: &[u8]| {
+        (data[from..].windows(what.len()).position(|w| w == what))
+            .map_or(data.len(), |p| from + p + what.len())
+    };
+    while i < data.len() {
+        let rest = &data[i..];
+        if rest[0] != b'<' {
+            i += 1;
+        } else if rest.starts_with(b"<!--") {
+            i = find(i + 4, b"-->");
+        } else if rest.starts_with(b"<![CDATA[") {
+            i = find(i, b"]]>");
+        } else if rest.starts_with(b"</") {
+            deep -= 1;
+            i += 2;
+        } else if rest.starts_with(b"<!") || rest.starts_with(b"<?") {
+            i += 2;
+        } else {
+            // The end of a tag inside quotation marks does not count.
+            let mut quote = 0;
+            i += 1;
+            while i < data.len() && (quote != 0 || data[i] != b'>') {
+                match data[i] {
+                    c @ (b'"' | b'\'') if quote == 0 => quote = c,
+                    c if c == quote => quote = 0,
+                    _ => {}
+                }
+                i += 1;
+            }
+            if i < data.len() && data[i - 1] != b'/' {
+                deep += 1;
+            }
+            if deep > MOST {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn parse_svg(data: &[u8]) -> Result<Tree> {
+    if too_deep(data) {
+        bail!(crate::i18n::tr(
+            "This SVG file has too many groups inside one another"
+        ));
+    }
     let has_text = data.windows(5).any(|w| w == b"<text");
     Tree::from_data(data, &foreign_options(has_text))
         .context(crate::i18n::tr("Could not read the SVG file"))
@@ -118,6 +195,8 @@ impl Store {
                 .ok()
                 .and_then(|r| r.into_decoder().ok())
                 .and_then(|mut d| image::ImageDecoder::orientation(&mut d).ok());
+            // The renderer does not know the colours of print.
+            let press = fmt == image::ImageFormat::Jpeg && four_inks(&data);
             let turn = turn.filter(|t| *t != image::metadata::Orientation::NoTransforms);
             if let Some(t) = turn {
                 img.apply_orientation(t);
@@ -133,8 +212,8 @@ impl Store {
                     )?;
                     ("jpg", out)
                 }
-                _ if turn.is_some() => ("png", encode_png(&img)?),
-                image::ImageFormat::Jpeg => ("jpg", data),
+                _ if turn.is_some() || press => ("png", encode_png(&img)?),
+                image::ImageFormat::Jpeg if !press => ("jpg", data),
                 image::ImageFormat::Png => ("png", data),
                 image::ImageFormat::WebP => ("webp", data),
                 image::ImageFormat::Gif => ("gif", data),
@@ -868,6 +947,39 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn groups_without_end_and_colours_of_print() {
+        let deep = |n: usize| {
+            format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><!-- <g> -->{}<rect id="a>b" width="9" height="9"/>{}</svg>"#,
+                "<g>".repeat(n),
+                "</g>".repeat(n)
+            )
+        };
+        let store = Store::default();
+        let add = |s: String| store.import("x", s.into_bytes(), "", "", "");
+        assert!(add(deep(100)).is_ok());
+        assert!(add(deep(900)).is_err());
+        assert!(add(deep(200_000)).is_err());
+        let flat = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9">{}</svg>"#,
+            "<g><rect width='9' height='9'/></g>".repeat(400)
+        );
+        assert!(add(flat).is_ok());
+        let a = store
+            .import(
+                "x",
+                include_bytes!("../tests/files/cmyk.jpg").to_vec(),
+                "",
+                "",
+                "",
+            )
+            .unwrap();
+        assert_eq!((a.ext.as_str(), a.w, a.h), ("png", 24.0, 16.0));
+        let c = decode(&a.data).unwrap().to_rgb8().get_pixel(20, 8).0;
+        assert!(c[0] > 180 && c[1] < 90 && c[2] < 90, "{c:?}");
+    }
 
     #[test]
     fn recolor_swaps_without_chaining() {

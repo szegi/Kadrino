@@ -153,30 +153,48 @@ pub fn load(path: &Path, store: &Store) -> Result<Project> {
         f.take(MAX_ENTRY).read_to_end(&mut v)?;
         Ok(v)
     };
-    let mut project: Project = serde_json::from_slice(&tame(&read("project.json")?))
-        .context(tr("Damaged project description"))?;
-    if project.version > crate::model::VERSION {
+    #[derive(serde::Deserialize)]
+    struct Made {
+        #[serde(default)]
+        version: u32,
+    }
+    let text = read("project.json")?;
+    // A newer project can hold things unknown here, so its number is read before the rest.
+    if serde_json::from_slice::<Made>(&text).is_ok_and(|m| m.version > crate::model::VERSION) {
         bail!(tr(
             "The project was saved in a newer version of the program"
         ));
     }
+    let mut project: Project =
+        serde_json::from_slice(&tame(&text)).context(tr("Damaged project description"))?;
     if project.pages.is_empty() {
         bail!(tr("The project has no pages"));
     }
     project.mend();
-    let assets: Vec<Asset> = serde_json::from_slice(&read("assets.json")?)?;
-    for mut a in assets {
-        // One missing image does not close the way to the rest of the work.
+    // One missing image or font does not close the way to the rest of the work.
+    let assets: Vec<serde_json::Value> = read("assets.json")
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    for mut a in assets
+        .into_iter()
+        .filter_map(|v| serde_json::from_value::<Asset>(v).ok())
+    {
         if let Ok(data) = read(&format!("assets/{}.{}", a.id, a.ext)) {
+            if a.ext == "svg" && crate::render::too_deep(&data) {
+                continue;
+            }
             a.data = Arc::new(data);
             store.put(a);
         }
     }
     if let Ok(f) = read("fonts.json") {
-        let fonts: BTreeMap<String, Vec<String>> = serde_json::from_slice(&f)?;
+        let fonts: BTreeMap<String, Vec<String>> = serde_json::from_slice(&f).unwrap_or_default();
         for (name, files) in fonts {
-            let data = files.iter().map(|f| read(f)).collect::<Result<Vec<_>>>()?;
-            text::add_font(&name, data);
+            let data: Vec<_> = files.iter().filter_map(|f| read(f).ok()).collect();
+            if !data.is_empty() {
+                text::add_font(&name, data);
+            }
         }
     }
     reserve_ids(project.max_id());
@@ -188,6 +206,10 @@ pub fn load(path: &Path, store: &Store) -> Result<Project> {
 pub fn data_dir() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("KADRINO_DATA") {
         return Some(d.into());
+    }
+    // Tests must never write to the folder of the person who runs them.
+    if cfg!(test) {
+        return Some(std::env::temp_dir().join(format!("kadrino-tests-{}", std::process::id())));
     }
     static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     DIR.get_or_init(|| {
@@ -472,16 +494,106 @@ pub fn rename_old_files() {
     }
 }
 
+/// The place of the automatic copy. Every open window has one of its own, and a window takes
+/// over a copy left by one that did not close properly.
 pub fn autosave_path() -> Option<PathBuf> {
-    let d = data_dir()?;
-    std::fs::create_dir_all(&d).ok()?;
-    Some(d.join("autosave.comic"))
+    static MINE: std::sync::OnceLock<Option<(PathBuf, Option<std::fs::File>)>> =
+        std::sync::OnceLock::new();
+    MINE.get_or_init(|| {
+        let d = data_dir()?;
+        std::fs::create_dir_all(&d).ok()?;
+        Some(free_copy(&d).unwrap_or_else(|| (d.join("autosave.comic"), None)))
+    })
+    .as_ref()
+    .map(|m| m.0.clone())
+}
+
+/// A copy that no open window holds: first one with something in it.
+fn free_copy(d: &Path) -> Option<(PathBuf, Option<std::fs::File>)> {
+    let all: Vec<PathBuf> = (1..=50)
+        .map(|n| match n {
+            1 => d.join("autosave.comic"),
+            n => d.join(format!("autosave-{n}.comic")),
+        })
+        .collect();
+    let (full, empty): (Vec<_>, Vec<_>) = all.into_iter().partition(|p| p.exists());
+    full.into_iter().chain(empty).find_map(|p| {
+        let f = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(p.with_extension("lock"))
+            .ok()?;
+        // The system lets go of the lock also after a crash.
+        match f.try_lock() {
+            Err(std::fs::TryLockError::WouldBlock) => None,
+            _ => Some((p, Some(f))),
+        }
+    })
+}
+
+/// Puts an automatic copy that cannot be read under another name, so that the next copy does
+/// not replace it.
+pub fn keep_bad_copy(p: &Path) -> Option<PathBuf> {
+    (1..1000)
+        .map(|n| p.with_file_name(format!("autosave-damaged-{n}.comic")))
+        .find(|q| !q.exists())
+        .filter(|q| std::fs::rename(p, q).is_ok())
+}
+
+/// When and how big a file was, to notice that another program has changed it.
+pub fn stamp(p: &Path) -> Option<(std::time::SystemTime, u64)> {
+    let m = std::fs::metadata(p).ok()?;
+    Some((m.modified().ok()?, m.len()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::*;
+
+    #[test]
+    fn every_window_has_its_own_copy_and_takes_over_a_lost_one() {
+        let d = std::env::temp_dir().join(format!("kadrino-copies-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let a = free_copy(&d).unwrap();
+        let b = free_copy(&d).unwrap();
+        assert!(a.0 != b.0);
+        std::fs::write(&b.0, "work").unwrap();
+        assert!(free_copy(&d).unwrap().0 != b.0);
+        let lost = b.0.clone();
+        drop((a, b));
+        assert_eq!(free_copy(&d).unwrap().0, lost);
+        // A copy that cannot be read makes room for the next one and stays.
+        let kept = keep_bad_copy(&lost).unwrap();
+        assert!(!lost.exists() && std::fs::read(kept).unwrap() == b"work");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_lost_font_or_picture_does_not_close_the_project() {
+        use std::io::Write;
+        let p = std::env::temp_dir().join(format!("kadrino-lost-{}.comic", std::process::id()));
+        let write = |project: &str| {
+            let mut z = zip::ZipWriter::new(std::fs::File::create(&p).unwrap());
+            for (name, text) in [
+                ("project.json", project),
+                ("assets.json", r#"[{"id": 5}]"#),
+                ("fonts.json", r#"{"Gone": ["fonts/0-0.ttf"]}"#),
+            ] {
+                z.start_file(name, SimpleFileOptions::default()).unwrap();
+                z.write_all(text.as_bytes()).unwrap();
+            }
+            z.finish().unwrap();
+        };
+        let store = Store::default();
+        write(&serde_json::to_string(&Project::new("A")).unwrap());
+        assert_eq!(load(&p, &store).unwrap().name, "A");
+        write(r#"{"version": 9999, "pages": [{"kind": "Hologram"}]}"#);
+        let e = format!("{:#}", load(&p, &store).unwrap_err());
+        assert!(e.contains("newer version"), "{e}");
+        std::fs::remove_file(p).unwrap();
+    }
 
     #[test]
     fn project_survives_save_and_load() {

@@ -1653,7 +1653,7 @@ impl App {
         })
     }
 
-    fn continue_drag(&mut self, m: &Map, at: P, delta: P, shift: bool, alt: bool) {
+    pub(super) fn continue_drag(&mut self, m: &Map, at: P, delta: P, shift: bool, alt: bool) {
         let Some(mut drag) = self.drag.take() else {
             return;
         };
@@ -1781,6 +1781,12 @@ impl App {
                     (l[0] * sx + w / 2.0).max(3.0),
                     (l[1] * sy + h / 2.0).max(3.0),
                 ];
+                // The thin side of a straight line says nothing about the size: a hair more
+                // of it would be many times more.
+                let thin = |a: f32, b: f32| {
+                    matches!(orig.kind, Kind::Stroke(_)) && a < (b * 0.12).max(1.0) && a < b
+                };
+                let (flat, tall) = (thin(h, w), thin(w, h));
                 let keep = matches!(
                     orig.kind,
                     Kind::Image(_)
@@ -1790,8 +1796,16 @@ impl App {
                         | Kind::Bubble(_)
                 ) != shift;
                 if keep {
-                    let k = (n[0] / w).max(n[1] / h);
+                    let k = match (flat, tall) {
+                        (true, _) => n[0] / w,
+                        (_, true) => n[1] / h,
+                        _ => (n[0] / w).max(n[1] / h),
+                    };
                     n = [w * k, h * k];
+                } else if flat {
+                    n[1] = h;
+                } else if tall {
+                    n[0] = w;
                 }
                 // The opposite corner stays in place.
                 let c = orig.to_page([(n[0] - w) / 2.0 * sx, (n[1] - h) / 2.0 * sy]);
@@ -1828,7 +1842,8 @@ impl App {
                         Kind::Text(t) if !t.stretch => refit(o),
                         Kind::Stroke(s) => {
                             if let Kind::Stroke(os) = &orig.kind {
-                                s.width = os.width * n[0] / old[0];
+                                s.width =
+                                    os.width * if tall { n[1] / old[1] } else { n[0] / old[0] };
                             }
                             if !keep {
                                 o.fit_row();
@@ -1990,6 +2005,7 @@ impl App {
 
     fn finish_drag(&mut self, at: Option<P>, shift: bool, alt: bool) {
         let Some(drag) = self.drag.take() else { return };
+        self.before_drag = None;
         match (drag, at) {
             (Drag::Knife { start }, Some(p)) => {
                 let end = if alt {

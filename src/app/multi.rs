@@ -4,6 +4,9 @@ use super::*;
 use crate::geom::bbox;
 use egui::{RichText, Ui};
 
+pub(super) const LOCKED: &str =
+    "This is locked or lies on a locked layer, so nothing has changed. Unlock it in Layers";
+
 impl App {
     /// All selected objects, the main one first.
     pub fn picked(&self) -> Vec<u64> {
@@ -11,6 +14,18 @@ impl App {
             .into_iter()
             .chain(self.more.iter().copied())
             .collect()
+    }
+
+    /// The selected things that may be changed. Says so when none of them may.
+    pub fn picked_free(&mut self) -> Vec<u64> {
+        let all = self.picked();
+        let free: Vec<u64> = (all.iter().copied())
+            .filter(|id| !self.page().fixed(*id))
+            .collect();
+        if free.is_empty() && !all.is_empty() {
+            self.say(LOCKED);
+        }
+        free
     }
 
     pub fn picked_objects(&self) -> Vec<Object> {

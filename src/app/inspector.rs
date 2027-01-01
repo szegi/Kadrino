@@ -1013,6 +1013,18 @@ impl App {
                 self.last_text = Some(look(b));
             }
         }
+        // What is locked can only be unlocked, shown or hidden.
+        if o != orig && self.page().fixed(orig.id) {
+            let only = Object {
+                locked: o.locked,
+                visible: o.visible,
+                ..orig.clone()
+            };
+            if o != only {
+                self.say(super::multi::LOCKED);
+                o = only;
+            }
+        }
         if o != orig
             && let Some(x) = self.page_mut().object_mut(orig.id)
         {

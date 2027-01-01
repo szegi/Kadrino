@@ -503,9 +503,18 @@ pub fn follow(page: &mut Page) {
     if !page.all_objects_mut().any(|o| used(o)) {
         return;
     }
+    // A figure in space takes long to measure, so only those who speak are asked.
+    let wanted: std::collections::HashSet<u64> = page
+        .all_objects()
+        .filter_map(|o| match &o.kind {
+            Kind::Bubble(b) => Some(b.tails.iter().map(|t| t.to)),
+            _ => None,
+        })
+        .flatten()
+        .collect();
     let mouths: HashMap<u64, [f32; 3]> = page
         .all_objects_mut()
-        .filter(|o| speaks(o))
+        .filter(|o| wanted.contains(&o.id) && speaks(o))
         .map(|o| (o.id, mouth(o)))
         .collect();
     for o in page.all_objects_mut().filter(|o| used(o)) {

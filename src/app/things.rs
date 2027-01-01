@@ -365,7 +365,10 @@ impl App {
         let page = self.page();
         let near: Vec<&Object> = match panel.and_then(|id| page.panel(id)) {
             Some(k) => k.objects().collect(),
-            None => page.objects.iter().collect(),
+            // What lies on the page itself also covers the characters in panels.
+            None => (page.panels.iter().flat_map(|k| k.objects()))
+                .chain(&page.objects)
+                .collect(),
         };
         let b = o.bounds();
         let middle = if o.row().is_some_and(|r| r.fills()) {
@@ -825,6 +828,100 @@ mod tests {
             b.x0 + 1.5 < head[0] && head[0] < b.x1 - 1.5 && b.y0 < head[1] && head[1] < b.y1
         };
         assert!(!row.row_apart().iter().any(hides));
+    }
+
+    #[test]
+    fn a_crowd_begun_outside_a_panel_makes_room_too() {
+        let mut a = app(What::Crowd);
+        a.page_mut().panels = vec![Panel::new(Rect::new(30.0, 20.0, 170.0, 110.0).poly())];
+        let i = a.brush.thing;
+        (a.brush.rows[i].0.area, a.brush.rows[i].0.shy) = (true, true);
+        let panel = a.page().panels[0].id;
+        let who = hero(100.0, 75.0, 30.0);
+        a.page_mut().insert(Some(panel), crate::model::L_COLOR, who);
+        a.commit_stroke(
+            &[
+                [10.0, 30.0],
+                [190.0, 30.0],
+                [190.0, 105.0],
+                [10.0, 105.0],
+                [10.0, 30.0],
+            ],
+            true,
+        );
+        a.heed_all();
+        assert_eq!(a.page().objects.len(), 1);
+        assert_eq!(a.page().objects[0].row().unwrap().gaps.len(), 1);
+    }
+
+    #[test]
+    fn a_straight_line_gets_shorter_and_not_huge() {
+        let mut a = app(What::Crowd);
+        a.brush.things = false;
+        a.commit_stroke(&[[40.0, 60.0], [80.0, 60.0], [120.0, 60.0]], true);
+        let o = all(&a)[0].clone();
+        let wide = |o: &Object| match &o.kind {
+            Kind::Stroke(s) => s.width,
+            _ => panic!(),
+        };
+        let m = Map {
+            rect: egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0)),
+            center: [100.0, 60.0],
+            zoom: 3.0,
+        };
+        let c = o.to_page([o.size[0] / 2.0, o.size[1] / 2.0]);
+        for (shift, by) in [
+            (false, [-10.0, 0.0]),
+            (false, [0.0, 8.0]),
+            (true, [-10.0, 6.0]),
+        ] {
+            a.drag = Some(Drag::Resize {
+                orig: o.clone(),
+                corner: 2,
+            });
+            a.continue_drag(&m, add(c, by), by, shift, false);
+            a.drag = None;
+            let n = a.page().object(o.id).unwrap();
+            assert!((n.size[0] - o.size[0] - by[0]).abs() < 0.5, "{:?}", n.size);
+            assert!(wide(n) <= wide(&o) + 0.01 && wide(n) > wide(&o) * 0.7);
+        }
+    }
+
+    #[test]
+    fn what_lies_on_a_locked_layer_does_not_change() {
+        let mut a = app(What::Crowd);
+        let id = put(&mut a, hero(70.0, 75.0, 30.0));
+        for l in &mut a.page_mut().panels[0].layers {
+            l.locked = true;
+        }
+        a.select_object(Some(id));
+        let was = a.page().clone();
+        a.mirror();
+        a.shoot(aim::Shot::Face);
+        a.change_space(id);
+        let c = was.object(id).unwrap().person().unwrap().clone();
+        let mut new = c.clone();
+        new.face = assets::Face::ALL[3].0;
+        a.change_looks(&c, &new);
+        assert!(*a.page() == was && a.status.0.contains("locked"));
+    }
+
+    #[test]
+    fn copies_stay_in_sight() {
+        let mut a = app(What::Crowd);
+        let id = put(&mut a, hero(100.0, 75.0, 30.0));
+        a.select_object(Some(id));
+        for _ in 0..25 {
+            let o = a.page().object(a.object.unwrap()).unwrap().clone();
+            a.duplicate(&o, 5.0);
+        }
+        let v = all(&a);
+        assert_eq!(v.len(), 26);
+        for (i, o) in v.iter().enumerate() {
+            let b = o.bounds();
+            assert!(b.x1 > 3.0 && b.x0 < 197.0 && b.y1 > 7.0 && b.y0 < 113.0);
+            assert!(v[..i].iter().all(|p| len(sub(p.pos, o.pos)) > 0.4));
+        }
     }
 
     #[test]

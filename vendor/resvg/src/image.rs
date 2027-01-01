@@ -179,6 +179,14 @@ pub(crate) mod raster_images {
 
         let info = decoder.info()?;
 
+        // A CMYK file gives three bytes a pixel, whatever was asked for.
+        let img_data = if img_data.len() == info.width as usize * info.height as usize * 3 {
+            (img_data.chunks_exact(3))
+                .flat_map(|p| [p[0], p[1], p[2], 255])
+                .collect()
+        } else {
+            img_data
+        };
         let size = tiny_skia::IntSize::from_wh(info.width as u32, info.height as u32)?;
         tiny_skia::Pixmap::from_vec(img_data, size)
     }

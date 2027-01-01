@@ -300,6 +300,9 @@ impl App {
 
     /// Changes a flat character into one in space or the other way round.
     pub(super) fn change_space(&mut self, id: u64) {
+        if self.page().fixed(id) {
+            return self.say(super::multi::LOCKED);
+        }
         let new = self
             .page()
             .object(id)

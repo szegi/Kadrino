@@ -12,6 +12,30 @@ pub const POLISH: &str = "ąćęłńóśźżĄĆĘŁŃÓŚŹŻ";
 /// One typeface; several files, because Fontsource splits characters into subsets.
 type Files = Arc<Vec<Arc<Vec<u8>>>>;
 
+/// The pieces of a line in the order they are drawn. Without letters written from right to
+/// left it is the line itself.
+fn by_direction(run: &str) -> Vec<(&str, Option<rustybuzz::Direction>)> {
+    use rustybuzz::Direction::{LeftToRight, RightToLeft};
+    use unicode_bidi::{BidiClass, BidiInfo, bidi_class};
+    if !(run.chars()).any(|c| matches!(bidi_class(c), BidiClass::R | BidiClass::AL)) {
+        return vec![(run, None)];
+    }
+    let all = BidiInfo::new(run, None);
+    let mut parts = vec![];
+    for p in &all.paragraphs {
+        let (levels, runs) = all.visual_runs(p, p.range.clone());
+        for r in runs {
+            let d = if levels[r.start].is_rtl() {
+                RightToLeft
+            } else {
+                LeftToRight
+            };
+            parts.push((&run[r], Some(d)));
+        }
+    }
+    parts
+}
+
 fn registry() -> &'static RwLock<BTreeMap<String, Files>> {
     static R: OnceLock<RwLock<BTreeMap<String, Files>>> = OnceLock::new();
     R.get_or_init(|| {
@@ -404,11 +428,20 @@ impl Fonts {
             };
             // The space after a bigger word is bigger too.
             let k = size_mm * own.or(word).map_or(1.0, |w| other[w].1) / face.units_per_em() as f32;
-            let mut b = UnicodeBuffer::new();
-            b.push_str(run);
-            b.guess_segment_properties();
-            let g = rustybuzz::shape(face, &features, b);
-            for (i, p) in g.glyph_infos().iter().zip(g.glyph_positions()) {
+            let shaped: Vec<_> = (by_direction(run).into_iter())
+                .map(|(part, back)| {
+                    let mut b = UnicodeBuffer::new();
+                    b.push_str(part);
+                    b.guess_segment_properties();
+                    if let Some(d) = back {
+                        b.set_direction(d);
+                    }
+                    rustybuzz::shape(face, &features, b)
+                })
+                .collect();
+            let glyphs =
+                (shaped.iter()).flat_map(|g| g.glyph_infos().iter().zip(g.glyph_positions()));
+            for (i, p) in glyphs {
                 if let Some(out) = out.as_deref_mut() {
                     let o = [*x + p.x_offset as f32 * k, -p.y_offset as f32 * k];
                     let from = out.len();
@@ -847,6 +880,16 @@ pub fn layout_in(st: &TextStyle, size_pt: f32, w: f32) -> Option<Layout> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn latin_words_beside_hebrew_keep_their_order() {
+        let parts = by_direction("abc");
+        assert!(parts.len() == 1 && parts[0].1.is_none());
+        let parts = by_direction("\u{5d0}\u{5d1} Zażółć");
+        let latin = parts.iter().find(|p| p.0.contains("Zażółć")).unwrap();
+        assert_eq!(latin.1, Some(rustybuzz::Direction::LeftToRight));
+        assert!(parts.len() > 1);
+    }
 
     #[test]
     fn polish_letters_have_no_accidental_holes() {

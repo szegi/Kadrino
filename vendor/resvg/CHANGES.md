@@ -14,6 +14,9 @@ File `src/image.rs`, function `known_raster`. Unpacked pictures are kept for a w
 File `src/image.rs`, function `render_vector`. The layer for a picture that is itself an SVG is only as big
 as its drawing on the canvas, and a drawing that lies outside is skipped.
 
+File `src/image.rs`, function `decode_jpeg`. A CMYK JPG comes out of the decoder with three bytes
+a pixel although four were asked for, and the picture was garbage. Now the fourth is added.
+
 The command line program (`main.rs`) is removed too.
 
 When a newer resvg does the same and matches svg2pdf, this folder can be removed together

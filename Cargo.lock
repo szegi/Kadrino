@@ -1965,7 +1965,7 @@ dependencies = [
 
 [[package]]
 name = "kadrino"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "anyhow",
  "arboard",
@@ -1985,6 +1985,7 @@ dependencies = [
  "serde",
  "serde_json",
  "svg2pdf",
+ "unicode-bidi",
  "ureq",
  "winresource",
  "zip",

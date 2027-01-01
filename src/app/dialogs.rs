@@ -261,9 +261,30 @@ impl App {
                         }
                         // A long message leaves room for the zoom buttons.
                         let w = (ui.available_width() - 220.0).max(60.0);
-                        ui.allocate_ui(vec2(w, 24.0), |ui| ui.add(egui::Label::new(t).truncate()))
+                        let whole = egui::WidgetText::from(t.clone()).into_galley(
+                            ui,
+                            Some(egui::TextWrapMode::Extend),
+                            f32::INFINITY,
+                            egui::TextStyle::Body,
+                        );
+                        let r = ui
+                            .allocate_ui(vec2(w, 24.0), |ui| ui.add(egui::Label::new(t).truncate()))
                             .inner
                             .on_hover_text(s);
+                        // What went wrong has to be readable as a whole.
+                        if *bad && whole.size().x > w {
+                            egui::Area::new(egui::Id::unique("whole-message"))
+                                .order(egui::Order::Tooltip)
+                                .interactable(false)
+                                .pivot(egui::Align2::LEFT_BOTTOM)
+                                .fixed_pos(r.rect.left_top() - vec2(0.0, 8.0))
+                                .show(ui.ctx(), |ui| {
+                                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                                        ui.set_width(460.0);
+                                        ui.label(s);
+                                    });
+                                });
+                        }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.button(tr("Fit")).on_hover_text(tr("Key F")).clicked() {
@@ -688,14 +709,27 @@ impl App {
                 ui.horizontal(|ui| {
                     if ui.add(super::widgets::main_button("Recover")).clicked() {
                         self.recovery = None;
-                        self.waiting = None;
+                        let open = self.waiting.take();
                         match storage::load(&p, &self.store) {
                             Ok(q) => {
                                 self.reset(q, None);
                                 self.dirty = true;
                                 self.say("Project recovered. Save it under a name of your own");
                             }
-                            Err(e) => self.fail(tf("The copy cannot be read: {e:#}", &[&format!("{:#}", e)])),
+                            Err(e) => {
+                                // The next copy would replace it, and it may still be mended.
+                                let kept = storage::keep_bad_copy(&p);
+                                if let Some(p) = open {
+                                    self.open_path(p);
+                                }
+                                self.fail(match kept {
+                                    Some(q) => tf(
+                                        "The copy cannot be read: {}. It stays here: {}",
+                                        &[&format!("{e:#}"), &q.display()],
+                                    ),
+                                    None => tf("The copy cannot be read: {e:#}", &[&format!("{:#}", e)]),
+                                });
+                            }
                         }
                     }
                     if ui.button(tr("Delete the copy")).clicked() {
@@ -708,7 +742,30 @@ impl App {
                 });
             });
         }
-        if self.ask_save.is_some() {
+        if self.ask_over {
+            egui::Modal::new(egui::Id::unique("ask-over")).show(ctx, |ui| {
+                ui.set_width(380.0);
+                ui.heading(tr("The file has changed on the disk"));
+                ui.label(tr("Another window or program has changed this project since you opened it. Saving here replaces that version."));
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let other = ui.add(super::widgets::main_button("Save as…")).clicked();
+                    let over = ui.button(tr("Replace it")).clicked();
+                    if over {
+                        self.seen = self.path.as_deref().and_then(storage::stamp);
+                    }
+                    if other || over || ui.button(tr("Cancel")).clicked() {
+                        self.ask_over = false;
+                    }
+                    if (other || over)
+                        && self.save(other)
+                        && let Some(t) = self.ask_save.take()
+                    {
+                        self.finish_leave(t);
+                    }
+                });
+            });
+        } else if self.ask_save.is_some() {
             let m = egui::Modal::new(egui::Id::unique("ask-save")).show(ctx, |ui| {
                 ui.set_width(380.0);
                 ui.heading(tr("Save changes?"));
